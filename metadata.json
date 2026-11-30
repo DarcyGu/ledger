@@ -1,6 +1,6 @@
 {
-  "name": "拾光账本",
-  "description": "以月历为核心的个人记账应用，支持左右滑动切换月份、每日总支出总览及单日分类统计详情。",
+  "name": "达西记账",
+  "description": "以月历与列表为核心的极简个人记账应用，支持左右滑动切换月份、每日表格直接编辑与本地自动保存。",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
