@@ -1,0 +1,6 @@
+{
+  "name": "拾光账本",
+  "description": "以月历为核心的个人记账应用，支持左右滑动切换月份、每日总支出总览及单日分类统计详情。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
