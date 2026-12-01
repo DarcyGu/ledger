@@ -7,15 +7,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { DayDetailModal } from './components/DayDetailModal';
 import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { SEED_EXPENSES } from './data/seedExpenses';
 import type { Expense } from './types/expense';
 import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
 
-const STORAGE_KEY = 'calendar_ledger_expenses_v1';
+const STORAGE_KEY = 'daxi_ledger_expenses_v1';
 
 function loadInitialExpenses(): Expense[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
+    if (!raw) return SEED_EXPENSES;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return parsed
@@ -30,14 +32,17 @@ function loadInitialExpenses(): Expense[] {
         .map((item) => ({
           id: item.id,
           date: item.date,
-          title: item.title,
+          title:
+            item.id === 'init-1125-10' && item.title === '學食'
+              ? '零食'
+              : item.title,
           amount: item.amount,
         }));
     }
   } catch {
-    // Fallback to empty array
+    // Fallback to seed data
   }
-  return [];
+  return SEED_EXPENSES;
 }
 
 export default function App() {
@@ -125,7 +130,7 @@ export default function App() {
   }, [deletedUndo]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#0F172A]">
+    <div className="min-h-screen flex flex-col bg-white text-[#0F172A] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <main className="flex-1 w-full">
         <MonthCalendar
           year={activeYm.year}
@@ -169,6 +174,7 @@ export default function App() {
           </button>
         </div>
       )}
+      <OfflineIndicator />
     </div>
   );
 }

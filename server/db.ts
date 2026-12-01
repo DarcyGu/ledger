@@ -1,0 +1,895 @@
+import crypto from 'node:crypto';
+import { Pool } from 'pg';
+
+export type DbBackendMode = 'cloudbase-pg-api' | 'cloudbase-postgresql' | 'memory';
+
+export interface StoredUser {
+  id: string;
+  username: string;
+  normalizedUsername: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+export interface SessionRecord {
+  userId: string;
+  username: string;
+  expiresAt: Date;
+}
+
+export interface ExpenseRecord {
+  id: string;
+  date: string;
+  title: string;
+  amount: number;
+}
+
+export interface LedgerDatabase {
+  readonly mode: DbBackendMode;
+  init(): Promise<void>;
+  createUser(params: {
+    id: string;
+    username: string;
+    normalizedUsername: string;
+    passwordHash: string;
+  }): Promise<boolean>;
+  findUserByNormalizedUsername(normalizedUsername: string): Promise<StoredUser | null>;
+  createSession(params: {
+    tokenHash: string;
+    userId: string;
+    username: string;
+    ttlSeconds: number;
+  }): Promise<void>;
+  findValidSession(tokenHash: string): Promise<SessionRecord | null>;
+  deleteSession(tokenHash: string): Promise<void>;
+  listExpensesByUser(userId: string): Promise<ExpenseRecord[]>;
+  createExpense(params: {
+    id: string;
+    userId: string;
+    date: string;
+    title: string;
+    amount: number;
+  }): Promise<ExpenseRecord>;
+  updateExpense(params: {
+    id: string;
+    userId: string;
+    date?: string;
+    title?: string;
+    amount?: number;
+  }): Promise<ExpenseRecord | null>;
+  deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null>;
+}
+
+const ENV_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
+
+function extractEnvFromApiKey(apiKey: string): string | null {
+  const parts = apiKey.split('.');
+  if (parts.length !== 3 || !parts[1]) {
+    return null;
+  }
+  try {
+    const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
+    const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+    const candidate =
+      typeof payload.env === 'string'
+        ? payload.env
+        : typeof payload.envId === 'string'
+          ? payload.envId
+          : typeof payload.tcb_env === 'string'
+            ? payload.tcb_env
+            : '';
+    const trimmed = candidate.trim();
+    return ENV_ID_PATTERN.test(trimmed) ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+class MemoryLedgerDatabase implements LedgerDatabase {
+  public readonly mode: DbBackendMode = 'memory';
+  private readonly users = new Map<string, StoredUser>();
+  private readonly sessions = new Map<string, SessionRecord>();
+  private readonly expenses = new Map<string, ExpenseRecord[]>();
+
+  async init(): Promise<void> {
+    // No initialization needed for in-memory preview fallback
+  }
+
+  async createUser(params: {
+    id: string;
+    username: string;
+    normalizedUsername: string;
+    passwordHash: string;
+  }): Promise<boolean> {
+    if (this.users.has(params.normalizedUsername)) {
+      return false;
+    }
+    this.users.set(params.normalizedUsername, {
+      ...params,
+      createdAt: new Date().toISOString(),
+    });
+    this.expenses.set(params.id, []);
+    return true;
+  }
+
+  async findUserByNormalizedUsername(
+    normalizedUsername: string,
+  ): Promise<StoredUser | null> {
+    return this.users.get(normalizedUsername) ?? null;
+  }
+
+  async createSession(params: {
+    tokenHash: string;
+    userId: string;
+    username: string;
+    ttlSeconds: number;
+  }): Promise<void> {
+    this.sessions.set(params.tokenHash, {
+      userId: params.userId,
+      username: params.username,
+      expiresAt: new Date(Date.now() + params.ttlSeconds * 1000),
+    });
+  }
+
+  async findValidSession(tokenHash: string): Promise<SessionRecord | null> {
+    const rec = this.sessions.get(tokenHash);
+    if (!rec) return null;
+    if (rec.expiresAt.getTime() <= Date.now()) {
+      this.sessions.delete(tokenHash);
+      return null;
+    }
+    return rec;
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    this.sessions.delete(tokenHash);
+  }
+
+  async listExpensesByUser(userId: string): Promise<ExpenseRecord[]> {
+    return [...(this.expenses.get(userId) ?? [])];
+  }
+
+  async createExpense(params: {
+    id: string;
+    userId: string;
+    date: string;
+    title: string;
+    amount: number;
+  }): Promise<ExpenseRecord> {
+    const list = this.expenses.get(params.userId) ?? [];
+    const created: ExpenseRecord = {
+      id: params.id,
+      date: params.date,
+      title: params.title,
+      amount: params.amount,
+    };
+    list.push(created);
+    this.expenses.set(params.userId, list);
+    return created;
+  }
+
+  async updateExpense(params: {
+    id: string;
+    userId: string;
+    date?: string;
+    title?: string;
+    amount?: number;
+  }): Promise<ExpenseRecord | null> {
+    const list = this.expenses.get(params.userId) ?? [];
+    const index = list.findIndex((item) => item.id === params.id);
+    if (index === -1) return null;
+    const current = list[index];
+    const updated: ExpenseRecord = {
+      ...current,
+      date: params.date ?? current.date,
+      title: params.title ?? current.title,
+      amount: params.amount ?? current.amount,
+    };
+    list[index] = updated;
+    return updated;
+  }
+
+  async deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null> {
+    const list = this.expenses.get(userId) ?? [];
+    const index = list.findIndex((item) => item.id === id);
+    if (index === -1) return null;
+    const [deleted] = list.splice(index, 1);
+    return deleted;
+  }
+}
+
+class CloudBasePgRestDatabase implements LedgerDatabase {
+  public readonly mode: DbBackendMode = 'cloudbase-pg-api';
+  private readonly restBaseUrl: string;
+  private readonly apiKey: string;
+
+  constructor(restBaseUrl: string, apiKey: string) {
+    this.restBaseUrl = restBaseUrl.replace(/\/+$/, '');
+    this.apiKey = apiKey;
+  }
+
+  private async request<T>(
+    tableWithQuery: string,
+    options: {
+      method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+      body?: unknown;
+      prefer?: string;
+    },
+  ): Promise<{ status: number; data: T; rawText: string }> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.apiKey}`,
+      Accept: 'application/json',
+    };
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (options.prefer) {
+      headers.Prefer = options.prefer;
+    }
+
+    const response = await fetch(`${this.restBaseUrl}/${tableWithQuery}`, {
+      method: options.method,
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const rawText = await response.text();
+    let parsed: unknown = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = rawText;
+      }
+    }
+
+    return {
+      status: response.status,
+      data: parsed as T,
+      rawText,
+    };
+  }
+
+  private assertOk(status: number, rawText: string, action: string): void {
+    if (status >= 200 && status < 300) {
+      return;
+    }
+    throw new Error(`CloudBase PG API ${action} failed (${status}): ${rawText}`);
+  }
+
+  async init(): Promise<void> {
+    for (const table of ['users?select=id&limit=1', 'sessions?select=token_hash&limit=1', 'expenses?select=id&limit=1']) {
+      const res = await this.request<unknown>(table, { method: 'GET' });
+      if (res.status === 404 || res.rawText.includes('RESOURCE_NOT_FOUND')) {
+        console.warn(
+          '[CloudBasePG-API] 数据表尚未创建，请在 CloudBase 控制台 PostgreSQL SQL 编辑器中执行 cloudbase/schema.sql',
+        );
+        return;
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(
+          `[CloudBasePG-API] API Key 鉴权失败 (${res.status})，请检查 CLOUDBASE_APIKEY 与 TCB_ENV`,
+        );
+      }
+      if (res.status < 200 || res.status >= 300) {
+        console.warn(
+          `[CloudBasePG-API] 启动检查返回状态 ${res.status}: ${res.rawText}`,
+        );
+        return;
+      }
+    }
+  }
+
+  async createUser(params: {
+    id: string;
+    username: string;
+    normalizedUsername: string;
+    passwordHash: string;
+  }): Promise<boolean> {
+    const res = await this.request<unknown>('users', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: {
+        id: params.id,
+        username: params.username,
+        normalized_username: params.normalizedUsername,
+        password_hash: params.passwordHash,
+      },
+    });
+
+    if (
+      res.status === 409 ||
+      res.rawText.includes('23505') ||
+      res.rawText.toLowerCase().includes('duplicate')
+    ) {
+      return false;
+    }
+
+    this.assertOk(res.status, res.rawText, 'createUser');
+    return true;
+  }
+
+  async findUserByNormalizedUsername(
+    normalizedUsername: string,
+  ): Promise<StoredUser | null> {
+    const query =
+      `users?select=id,username,normalized_username,password_hash,created_at` +
+      `&normalized_username=eq.${encodeURIComponent(normalizedUsername)}&limit=1`;
+    const res = await this.request<
+      Array<{
+        id: string;
+        username: string;
+        normalized_username: string;
+        password_hash: string;
+        created_at: string;
+      }>
+    >(query, { method: 'GET' });
+
+    this.assertOk(res.status, res.rawText, 'findUserByNormalizedUsername');
+    const row = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!row) return null;
+
+    return {
+      id: row.id,
+      username: row.username,
+      normalizedUsername: row.normalized_username,
+      passwordHash: row.password_hash,
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+
+  async createSession(params: {
+    tokenHash: string;
+    userId: string;
+    username: string;
+    ttlSeconds: number;
+  }): Promise<void> {
+    const expiresAt = new Date(Date.now() + params.ttlSeconds * 1000).toISOString();
+    const res = await this.request<unknown>('sessions', {
+      method: 'POST',
+      prefer: 'return=representation,resolution=merge-duplicates',
+      body: {
+        token_hash: params.tokenHash,
+        user_id: params.userId,
+        username: params.username,
+        expires_at: expiresAt,
+      },
+    });
+    this.assertOk(res.status, res.rawText, 'createSession');
+  }
+
+  async findValidSession(tokenHash: string): Promise<SessionRecord | null> {
+    const nowIso = new Date().toISOString();
+    const query =
+      `sessions?select=user_id,username,expires_at` +
+      `&token_hash=eq.${encodeURIComponent(tokenHash)}` +
+      `&expires_at=gt.${encodeURIComponent(nowIso)}&limit=1`;
+    const res = await this.request<
+      Array<{
+        user_id: string;
+        username: string;
+        expires_at: string;
+      }>
+    >(query, { method: 'GET' });
+
+    this.assertOk(res.status, res.rawText, 'findValidSession');
+    const row = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!row) return null;
+
+    return {
+      userId: row.user_id,
+      username: row.username,
+      expiresAt: new Date(row.expires_at),
+    };
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    const query = `sessions?token_hash=eq.${encodeURIComponent(tokenHash)}`;
+    const res = await this.request<unknown>(query, { method: 'DELETE' });
+    this.assertOk(res.status, res.rawText, 'deleteSession');
+  }
+
+  async listExpensesByUser(userId: string): Promise<ExpenseRecord[]> {
+    const query =
+      `expenses?select=id,expense_date,title,amount` +
+      `&user_id=eq.${encodeURIComponent(userId)}` +
+      `&order=expense_date.asc,created_at.asc,id.asc&limit=5000`;
+    const res = await this.request<
+      Array<{
+        id: string;
+        expense_date: string;
+        title: string;
+        amount: number | string;
+      }>
+    >(query, { method: 'GET' });
+
+    this.assertOk(res.status, res.rawText, 'listExpensesByUser');
+    if (!Array.isArray(res.data)) return [];
+
+    return res.data.map((row) => ({
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    }));
+  }
+
+  async createExpense(params: {
+    id: string;
+    userId: string;
+    date: string;
+    title: string;
+    amount: number;
+  }): Promise<ExpenseRecord> {
+    const res = await this.request<
+      Array<{
+        id: string;
+        expense_date: string;
+        title: string;
+        amount: number | string;
+      }>
+    >('expenses', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: {
+        id: params.id,
+        user_id: params.userId,
+        expense_date: params.date,
+        title: params.title,
+        amount: params.amount,
+      },
+    });
+
+    this.assertOk(res.status, res.rawText, 'createExpense');
+    const row = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!row) {
+      return {
+        id: params.id,
+        date: params.date,
+        title: params.title,
+        amount: params.amount,
+      };
+    }
+    return {
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    };
+  }
+
+  async updateExpense(params: {
+    id: string;
+    userId: string;
+    date?: string;
+    title?: string;
+    amount?: number;
+  }): Promise<ExpenseRecord | null> {
+    const patchBody: Record<string, unknown> = {};
+    if (params.date !== undefined) patchBody.expense_date = params.date;
+    if (params.title !== undefined) patchBody.title = params.title;
+    if (params.amount !== undefined) patchBody.amount = params.amount;
+
+    const filter =
+      `expenses?id=eq.${encodeURIComponent(params.id)}` +
+      `&user_id=eq.${encodeURIComponent(params.userId)}`;
+
+    if (Object.keys(patchBody).length === 0) {
+      const readRes = await this.request<
+        Array<{
+          id: string;
+          expense_date: string;
+          title: string;
+          amount: number | string;
+        }>
+      >(`${filter}&select=id,expense_date,title,amount&limit=1`, { method: 'GET' });
+      this.assertOk(readRes.status, readRes.rawText, 'updateExpense(read)');
+      const row = Array.isArray(readRes.data) ? readRes.data[0] : undefined;
+      if (!row) return null;
+      return {
+        id: row.id,
+        date: row.expense_date,
+        title: row.title,
+        amount: Number(row.amount),
+      };
+    }
+
+    const res = await this.request<
+      Array<{
+        id: string;
+        expense_date: string;
+        title: string;
+        amount: number | string;
+      }>
+    >(filter, {
+      method: 'PATCH',
+      prefer: 'return=representation',
+      body: patchBody,
+    });
+
+    this.assertOk(res.status, res.rawText, 'updateExpense');
+    const row = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    };
+  }
+
+  async deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null> {
+    const query =
+      `expenses?id=eq.${encodeURIComponent(id)}` +
+      `&user_id=eq.${encodeURIComponent(userId)}`;
+    const res = await this.request<
+      Array<{
+        id: string;
+        expense_date: string;
+        title: string;
+        amount: number | string;
+      }>
+    >(query, {
+      method: 'DELETE',
+      prefer: 'return=representation',
+    });
+
+    this.assertOk(res.status, res.rawText, 'deleteExpense');
+    const row = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    };
+  }
+}
+
+class CloudBasePostgresDatabase implements LedgerDatabase {
+  public readonly mode: DbBackendMode = 'cloudbase-postgresql';
+  private readonly pool: Pool;
+
+  constructor(pool: Pool) {
+    this.pool = pool;
+    this.pool.on('error', (err) => {
+      console.error('[CloudBasePG] Pool error:', err.message);
+    });
+  }
+
+  async init(): Promise<void> {
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        normalized_username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        username TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at
+      ON sessions (expires_at);
+    `);
+
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expense_date TEXT NOT NULL,
+        title TEXT NOT NULL,
+        amount NUMERIC(12, 2) NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_expenses_user_date
+      ON expenses (user_id, expense_date, created_at);
+    `);
+  }
+
+  async createUser(params: {
+    id: string;
+    username: string;
+    normalizedUsername: string;
+    passwordHash: string;
+  }): Promise<boolean> {
+    const result = await this.pool.query(
+      `
+      INSERT INTO users (id, username, normalized_username, password_hash)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (normalized_username) DO NOTHING
+      RETURNING id
+      `,
+      [params.id, params.username, params.normalizedUsername, params.passwordHash],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async findUserByNormalizedUsername(
+    normalizedUsername: string,
+  ): Promise<StoredUser | null> {
+    const result = await this.pool.query<{
+      id: string;
+      username: string;
+      normalized_username: string;
+      password_hash: string;
+      created_at: Date;
+    }>(
+      `
+      SELECT id, username, normalized_username, password_hash, created_at
+      FROM users
+      WHERE normalized_username = $1
+      LIMIT 1
+      `,
+      [normalizedUsername],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      normalizedUsername: row.normalized_username,
+      passwordHash: row.password_hash,
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+
+  async createSession(params: {
+    tokenHash: string;
+    userId: string;
+    username: string;
+    ttlSeconds: number;
+  }): Promise<void> {
+    const expiresAt = new Date(Date.now() + params.ttlSeconds * 1000);
+    await this.pool.query(
+      `
+      INSERT INTO sessions (token_hash, user_id, username, expires_at)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (token_hash) DO UPDATE
+      SET user_id = EXCLUDED.user_id,
+          username = EXCLUDED.username,
+          expires_at = EXCLUDED.expires_at
+      `,
+      [params.tokenHash, params.userId, params.username, expiresAt],
+    );
+  }
+
+  async findValidSession(tokenHash: string): Promise<SessionRecord | null> {
+    const result = await this.pool.query<{
+      user_id: string;
+      username: string;
+      expires_at: Date;
+    }>(
+      `
+      SELECT user_id, username, expires_at
+      FROM sessions
+      WHERE token_hash = $1 AND expires_at > NOW()
+      LIMIT 1
+      `,
+      [tokenHash],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      userId: row.user_id,
+      username: row.username,
+      expiresAt: new Date(row.expires_at),
+    };
+  }
+
+  async deleteSession(tokenHash: string): Promise<void> {
+    await this.pool.query(`DELETE FROM sessions WHERE token_hash = $1`, [tokenHash]);
+  }
+
+  async listExpensesByUser(userId: string): Promise<ExpenseRecord[]> {
+    const result = await this.pool.query<{
+      id: string;
+      expense_date: string;
+      title: string;
+      amount: string;
+    }>(
+      `
+      SELECT id, expense_date, title, amount
+      FROM expenses
+      WHERE user_id = $1
+      ORDER BY expense_date ASC, created_at ASC, id ASC
+      `,
+      [userId],
+    );
+
+    return result.rows.map((row) => ({
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    }));
+  }
+
+  async createExpense(params: {
+    id: string;
+    userId: string;
+    date: string;
+    title: string;
+    amount: number;
+  }): Promise<ExpenseRecord> {
+    const result = await this.pool.query<{
+      id: string;
+      expense_date: string;
+      title: string;
+      amount: string;
+    }>(
+      `
+      INSERT INTO expenses (id, user_id, expense_date, title, amount)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING id, expense_date, title, amount
+      `,
+      [params.id, params.userId, params.date, params.title, params.amount],
+    );
+    const row = result.rows[0];
+    return {
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    };
+  }
+
+  async updateExpense(params: {
+    id: string;
+    userId: string;
+    date?: string;
+    title?: string;
+    amount?: number;
+  }): Promise<ExpenseRecord | null> {
+    const result = await this.pool.query<{
+      id: string;
+      expense_date: string;
+      title: string;
+      amount: string;
+    }>(
+      `
+      UPDATE expenses
+      SET expense_date = COALESCE($3, expense_date),
+          title = COALESCE($4, title),
+          amount = COALESCE($5, amount)
+      WHERE id = $1 AND user_id = $2
+      RETURNING id, expense_date, title, amount
+      `,
+      [
+        params.id,
+        params.userId,
+        params.date ?? null,
+        params.title ?? null,
+        params.amount ?? null,
+      ],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    };
+  }
+
+  async deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null> {
+    const result = await this.pool.query<{
+      id: string;
+      expense_date: string;
+      title: string;
+      amount: string;
+    }>(
+      `
+      DELETE FROM expenses
+      WHERE id = $1 AND user_id = $2
+      RETURNING id, expense_date, title, amount
+      `,
+      [id, userId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      date: row.expense_date,
+      title: row.title,
+      amount: Number(row.amount),
+    };
+  }
+}
+
+export function generateExpenseId(): string {
+  return `exp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+export function createLedgerDatabase(): LedgerDatabase {
+  const apiKey = (process.env.CLOUDBASE_APIKEY ?? process.env.TCB_APIKEY ?? '').trim();
+  const explicitBaseUrl = process.env.CLOUDBASE_HTTP_API_BASE_URL?.trim();
+  const rawEnvId = (
+    process.env.TCB_ENV ??
+    process.env.CLOUDBASE_ENV_ID ??
+    ''
+  ).trim();
+
+  if (apiKey) {
+    if (explicitBaseUrl) {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(explicitBaseUrl);
+      } catch {
+        throw new Error('CLOUDBASE_HTTP_API_BASE_URL 格式无效');
+      }
+      if (parsedUrl.protocol !== 'https:') {
+        throw new Error('CLOUDBASE_HTTP_API_BASE_URL 必须使用 HTTPS');
+      }
+      const base = explicitBaseUrl.replace(/\/+$/, '');
+      const restBaseUrl = base.endsWith('/v1/rdb/rest') ? base : `${base}/v1/rdb/rest`;
+      return new CloudBasePgRestDatabase(restBaseUrl, apiKey);
+    }
+
+    const envId = rawEnvId || extractEnvFromApiKey(apiKey) || '';
+    if (envId) {
+      if (!ENV_ID_PATTERN.test(envId)) {
+        throw new Error('TCB_ENV / CLOUDBASE_ENV_ID 格式无效');
+      }
+      const isIntl = process.env.TCB_IS_INTL === 'true';
+      const domain = isIntl ? 'api.intl.tcloudbasegateway.com' : 'api.tcloudbasegateway.com';
+      return new CloudBasePgRestDatabase(
+        `https://${envId}.${domain}/v1/rdb/rest`,
+        apiKey,
+      );
+    }
+
+    console.warn(
+      '[CloudBasePG-API] 已检测到 CLOUDBASE_APIKEY，但未能解析环境 ID，请设置 TCB_ENV（或 CLOUDBASE_ENV_ID），当前暂回退内存模式。',
+    );
+  }
+
+  const connectionString = process.env.DATABASE_URL?.trim();
+  const pgHost = process.env.PGHOST?.trim();
+
+  if (connectionString) {
+    const useSsl =
+      process.env.PGSSL === 'true' ||
+      connectionString.includes('sslmode=require') ||
+      connectionString.includes('tencent');
+    const pool = new Pool({
+      connectionString,
+      connectionTimeoutMillis: 5000,
+      max: 10,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    });
+    return new CloudBasePostgresDatabase(pool);
+  }
+
+  if (pgHost && process.env.PGUSER?.trim() && process.env.PGDATABASE?.trim()) {
+    const useSsl = process.env.PGSSL !== 'false';
+    const pool = new Pool({
+      host: pgHost,
+      port: Number(process.env.PGPORT) || 5432,
+      database: process.env.PGDATABASE.trim(),
+      user: process.env.PGUSER.trim(),
+      password: process.env.PGPASSWORD ?? '',
+      connectionTimeoutMillis: 5000,
+      max: 10,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    });
+    return new CloudBasePostgresDatabase(pool);
+  }
+
+  return new MemoryLedgerDatabase();
+}

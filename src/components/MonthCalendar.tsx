@@ -2,6 +2,7 @@ import React, { useMemo, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
 import { CalendarDays, ChevronLeft, ChevronRight, List } from 'lucide-react';
 import type { Expense } from '../types/expense';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   formatCalendarNumber,
   formatChineseMonth,
@@ -22,6 +23,8 @@ interface MonthCalendarProps {
   displayMode: CalendarDisplayMode;
   todayKey: string;
   expenses: Expense[];
+  username?: string;
+  onLogout?: () => void;
   onChangeDisplayMode: (mode: CalendarDisplayMode) => void;
   onChangeMonth: (delta: number) => void;
   onJumpToCurrentMonth: () => void;
@@ -43,6 +46,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   displayMode,
   todayKey,
   expenses,
+  username,
+  onLogout,
   onChangeDisplayMode,
   onChangeMonth,
   onJumpToCurrentMonth,
@@ -427,12 +432,32 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       )}
 
       {/* Quiet Helper Footer */}
-      <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-2.5 text-xs text-slate-500 bg-white">
-        <span>左右滑动切换月份</span>
-        <span aria-hidden="true" className="text-slate-300">
-          ·
-        </span>
-        <span>点击日期进入表格编辑</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2.5 text-xs text-slate-500 bg-white">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>左右滑动切换月份</span>
+          <span aria-hidden="true" className="text-slate-300">
+            ·
+          </span>
+          <span>点击日期进入表格编辑</span>
+        </div>
+        <div className="flex items-center gap-3 ml-auto">
+          <PWAInstallButton />
+          {username && onLogout && (
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="truncate max-w-[120px]">{username}</span>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="font-medium text-slate-700 whitespace-nowrap"
+              >
+                退出登录
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );
