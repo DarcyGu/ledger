@@ -27,7 +27,7 @@ export const SEED_EXPENSES: Expense[] = [
   { id: 'init-1125-2', date: '2026-11-25', title: '洗头', amount: 17 },
   { id: 'init-1125-3', date: '2026-11-25', title: '姨妈巾', amount: 10.9 },
   { id: 'init-1125-4', date: '2026-11-25', title: '暖宝宝', amount: 7 },
-  { id: 'init-1125-5', date: '2026-11-25', title: '和', amount: 16.56 },
+  { id: 'init-1125-5', date: '2026-11-25', title: '暖宝宝', amount: 16.56 },
   { id: 'init-1125-6', date: '2026-11-25', title: '烤肠', amount: 4.99 },
   { id: 'init-1125-7', date: '2026-11-25', title: '水', amount: 1.2 },
   { id: 'init-1125-8', date: '2026-11-25', title: '按摩', amount: 16.19 },

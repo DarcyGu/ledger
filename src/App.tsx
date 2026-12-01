@@ -30,15 +30,21 @@ function loadInitialExpenses(): Expense[] {
             typeof item.title === 'string' &&
             typeof item.amount === 'number',
         )
-        .map((item) => ({
-          id: item.id,
-          date: item.date,
-          title:
-            item.id === 'init-1125-10' && item.title === '學食'
-              ? '零食'
-              : item.title,
-          amount: item.amount,
-        }));
+        .map((item) => {
+          let title = item.title;
+          if (item.id === 'init-1125-10' && title === '學食') {
+            title = '零食';
+          }
+          if (item.id === 'init-1125-5' && title === '和') {
+            title = '暖宝宝';
+          }
+          return {
+            id: item.id,
+            date: item.date,
+            title,
+            amount: item.amount,
+          };
+        });
     }
   } catch {
     // Fallback to seed data
