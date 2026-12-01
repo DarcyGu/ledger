@@ -124,7 +124,7 @@ export async function generateMonthlyConsumptionSummary(
   // 豆包/火山方舟默认使用 Doubao-lite 或用户配置的接入点名称 (ARK_MODEL / MODEL)
   const model =
     (typeof process !== 'undefined' && (process.env?.ARK_MODEL || process.env?.MODEL)) ||
-    'doubao-lite-4k';
+    'deepseek-v4-flash-ga-260731';
 
   const sortedExpenses = [...input.expenses].sort((a, b) => a.date.localeCompare(b.date));
   const total = round2(sortedExpenses.reduce((sum, item) => sum + item.amount, 0));
