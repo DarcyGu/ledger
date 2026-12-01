@@ -400,8 +400,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         }}
                         className="w-full text-left pt-2 pb-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900"
                       >
-                        {/* Line 1: Date (slightly larger & bold) */}
-                        <div className="px-4 sm:px-6 text-[13px] sm:text-sm font-bold text-slate-900 leading-tight tabular-nums">
+                        {/* Line 1: Date (slightly larger & bold, unified font-num) */}
+                        <div className="px-4 sm:px-6 font-num text-[13px] sm:text-sm font-bold text-slate-900 leading-tight">
                           {formatChineseShortDate(day.dateKey)} {getWeekdayLabel(day.dateKey)}
                           {isToday && (
                             <span className="ml-1.5 text-[11px] font-semibold text-emerald-800">
@@ -410,8 +410,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           )}
                         </div>
 
-                        {/* Line 2: All items merged on one line separated by space */}
-                        <div className="px-4 sm:px-6 mt-0.5 pb-1.5 text-xs text-slate-600 leading-snug break-words">
+                        {/* Line 2: All items merged on one line separated by space (unified font-num) */}
+                        <div className="px-4 sm:px-6 mt-0.5 pb-1.5 font-num text-xs text-slate-600 leading-snug break-words">
                           {mergedItemsText}
                         </div>
 
