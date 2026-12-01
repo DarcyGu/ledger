@@ -1,5 +1,3 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-
 export interface SummaryExpenseInput {
   date: string;
   title: string;
@@ -107,22 +105,26 @@ export async function generateMonthlyConsumptionSummary(
   input: MonthlySummaryRequest,
   apiKeyOverride?: string,
 ): Promise<MonthlyAiSummary> {
-  const envKey = typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : undefined;
+  const envKey =
+    typeof process !== 'undefined'
+      ? process.env?.ARK_API_KEY || process.env?.GEMINI_API_KEY
+      : undefined;
   const apiKey = (apiKeyOverride ?? envKey)?.trim();
   if (!apiKey) {
-    const err = new Error('未检测到 GEMINI_API_KEY，请在环境变量中配置后重试。');
+    const err = new Error('未检测到 ARK_API_KEY (火山方舟)，请在环境变量或密钥中配置后重试。');
     (err as Error & { statusCode?: number }).statusCode = 500;
     throw err;
   }
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  const baseURL =
+    typeof process !== 'undefined' && process.env?.ARK_BASE_URL
+      ? process.env.ARK_BASE_URL.trim()
+      : 'https://ark.cn-beijing.volces.com/api/v3';
+
+  // 豆包/火山方舟默认使用 Doubao-lite 或用户配置的接入点名称 (ARK_MODEL / MODEL)
+  const model =
+    (typeof process !== 'undefined' && (process.env?.ARK_MODEL || process.env?.MODEL)) ||
+    'doubao-lite-4k';
 
   const sortedExpenses = [...input.expenses].sort((a, b) => a.date.localeCompare(b.date));
   const total = round2(sortedExpenses.reduce((sum, item) => sum + item.amount, 0));
@@ -164,7 +166,22 @@ export async function generateMonthlyConsumptionSummary(
         )}%）`
       : '上月无对比数据';
 
-  const prompt = [
+  const systemPrompt = [
+    '你是一位理性、克制、擅长洞察日常消费习惯的中文个人财务分析助手。',
+    '请严格基于提供的记账明细进行客观归类与总结，不要编造不存在的金额或消费项目。',
+    '分类原则：合并为 3 到 6 个清晰的消费类别（例如：餐饮饮食、零食饮品、日用个护、服饰穿搭、休闲娱乐、交通出行、其他支出），各类别金额之和应尽量等于本月总支出，percentage 为占总支出的百分比（0-100 保留一位小数）。',
+    '语言风格：简洁、自然、实用、无废话；highlights 写 3 到 4 条具体观察（引用真实日期、品名与金额）；suggestions 写 2 到 3 条贴合本账单习惯的可执行建议。',
+    '【极度重要】你必须只输出标准的 JSON 格式对象，不要包含任何 markdown 代码块符号（如 ```json 或 ```），直接输出纯 JSON 字符串，结构如下：',
+    '{',
+    '  "headline": "...",',
+    '  "overview": "...",',
+    '  "categories": [{"name": "...", "total": 0, "percentage": 0.0, "items": ["..."]}],',
+    '  "highlights": ["..."],',
+    '  "suggestions": ["..."]',
+    '}',
+  ].join('\n');
+
+  const userPrompt = [
     `请分析「${input.monthLabel}」的个人记账消费数据并输出结构化月度消费总结：`,
     `本月总支出：¥${total}`,
     `记账天数：${dayTotals.size} 天，共 ${sortedExpenses.length} 笔`,
@@ -176,95 +193,57 @@ export async function generateMonthlyConsumptionSummary(
     dailyGroupedLines,
   ].join('\n');
 
-  let response;
+  let rawText = '';
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction: [
-            '你是一位理性、克制、擅长洞察日常消费习惯的中文个人财务分析助手。',
-            '请严格基于提供的记账明细进行客观归类与总结，不要编造不存在的金额或消费项目。',
-            '分类原则：合并为 3 到 6 个清晰的消费类别（例如：餐饮饮食、零食饮品、日用个护、服饰穿搭、休闲娱乐、交通出行、其他支出），各类别金额之和应尽量等于本月总支出，percentage 为占总支出的百分比（0-100 保留一位小数）。',
-            '语言风格：简洁、自然、实用、无废话；highlights 写 3 到 4 条具体观察（引用真实日期、品名与金额）；suggestions 写 2 到 3 条贴合本账单习惯的可执行建议。',
-          ].join('\n'),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              headline: {
-                type: Type.STRING,
-                description: '一句话高度概括本月消费结论（不超过28个汉字）',
-              },
-              overview: {
-                type: Type.STRING,
-                description: '2到3句话总结本月消费节奏、支出重心与峰值分布',
-              },
-              categories: {
-                type: Type.ARRAY,
-                description: '按消费金额从高到低排列的分类统计（3到6类）',
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    name: { type: Type.STRING, description: '分类名称，2到5字' },
-                    total: { type: Type.NUMBER, description: '该分类累计金额' },
-                    percentage: { type: Type.NUMBER, description: '占本月总支出百分比，如 42.5' },
-                    items: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                      description: '该分类下最多4个代表性消费品名',
-                    },
-                  },
-                  required: ['name', 'total', 'percentage', 'items'],
-                },
-              },
-              highlights: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '3到4条基于真实数据的消费观察',
-              },
-              suggestions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '2到3条务实具体的消费优化建议',
-              },
-            },
-            required: ['headline', 'overview', 'categories', 'highlights', 'suggestions'],
-          },
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
+      const resp = await fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
         },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: 0.3,
+          response_format: { type: 'json_object' },
+        }),
       });
-      break;
-    } catch (err) {
-      const errObj = err as { status?: number; message?: string };
-      const isTransient503 =
-        errObj?.status === 503 || Boolean(errObj?.message?.includes('UNAVAILABLE'));
-      if (isTransient503 && attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, attempt * 800));
-        continue;
+
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        throw new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
       }
-      throw err;
+
+      const data = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      rawText = data.choices?.[0]?.message?.content?.trim() ?? '';
+      if (rawText) break;
+    } catch (err) {
+      if (attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
     }
   }
 
-  if (!response) {
-    throw new Error('AI 服务暂时繁忙，请稍后重试。');
+  if (!rawText) {
+    throw new Error('火山方舟 AI 未返回有效响应，请稍后重试。');
   }
 
-  const rawText = (response.text ?? '').trim();
-  if (!rawText) {
-    throw new Error('AI 未返回有效分析结果，请稍后重试。');
-  }
+  // Strip potential markdown code fences if model included them despite instruction
+  const cleanJsonText = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/\s*```$/, '').trim();
 
   let parsed: Partial<MonthlyAiSummary>;
   try {
-    parsed = JSON.parse(rawText) as Partial<MonthlyAiSummary>;
+    parsed = JSON.parse(cleanJsonText) as Partial<MonthlyAiSummary>;
   } catch {
-    throw new Error('AI 返回格式解析失败，请点击重试。');
+    throw new Error('AI 返回的 JSON 格式解析失败，请点击重试。');
   }
 
   const categories: MonthlySummaryCategory[] = Array.isArray(parsed.categories)

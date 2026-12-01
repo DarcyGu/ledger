@@ -7,7 +7,10 @@ interface WorkerEnv {
   ASSETS: {
     fetch(request: Request): Promise<Response>;
   };
+  ARK_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  ARK_BASE_URL?: string;
+  ARK_MODEL?: string;
 }
 
 export default {
@@ -34,7 +37,7 @@ export default {
       try {
         const summary = await generateMonthlyConsumptionSummary(
           parsed.data,
-          env.GEMINI_API_KEY,
+          env.ARK_API_KEY || env.GEMINI_API_KEY,
         );
         return Response.json({ summary });
       } catch (err) {
@@ -45,22 +48,17 @@ export default {
 
         if (
           upstreamStatus === 403 ||
-          msg.includes('PERMISSION_DENIED') ||
-          msg.includes('API_KEY_INVALID')
+          msg.includes('403') ||
+          msg.includes('UNAUTHORIZED') ||
+          msg.includes('API_KEY')
         ) {
           return Response.json(
-            { error: 'Gemini API 密钥无效或无权限，请检查 Cloudflare 变量 GEMINI_API_KEY。' },
+            { error: '火山方舟 API Key 无效或无权限，请检查 Cloudflare 变量 ARK_API_KEY。' },
             { status: 403 },
           );
         }
-        if (upstreamStatus === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
-          return Response.json({ error: 'AI 请求配额已达上限，请稍后再试。' }, { status: 429 });
-        }
-        if (upstreamStatus === 503 || msg.includes('UNAVAILABLE')) {
-          return Response.json(
-            { error: 'AI 模型当前请求较多，请稍后点击重试。' },
-            { status: 503 },
-          );
+        if (upstreamStatus === 429 || msg.includes('429') || msg.includes('QUOTA')) {
+          return Response.json({ error: '火山方舟请求配额已达上限，请稍后再试。' }, { status: 429 });
         }
 
         const status =
