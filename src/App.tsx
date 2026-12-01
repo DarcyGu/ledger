@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { DayDetailModal } from './components/DayDetailModal';
 import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
+import { MonthSummaryModal } from './components/MonthSummaryModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SEED_EXPENSES } from './data/seedExpenses';
 import type { Expense } from './types/expense';
@@ -58,6 +59,7 @@ export default function App() {
   });
   const [monthDirection, setMonthDirection] = useState<number>(1);
   const [modalDateKey, setModalDateKey] = useState<string | null>(null);
+  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
 
   // Undo Delete Toast State
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
@@ -143,6 +145,7 @@ export default function App() {
           onChangeMonth={handleChangeMonth}
           onJumpToCurrentMonth={handleJumpToCurrentMonth}
           onSelectDate={handleOpenDayModal}
+          onOpenMonthSummary={() => setIsSummaryOpen(true)}
         />
       </main>
 
@@ -153,6 +156,14 @@ export default function App() {
         onAddRow={handleAddRow}
         onUpdateRow={handleUpdateRow}
         onDeleteRow={handleDeleteRow}
+      />
+
+      <MonthSummaryModal
+        isOpen={isSummaryOpen}
+        year={activeYm.year}
+        monthIndex={activeYm.monthIndex}
+        expenses={expenses}
+        onClose={() => setIsSummaryOpen(false)}
       />
 
       {/* Undo Toast */}
