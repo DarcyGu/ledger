@@ -1,0 +1,813 @@
+2026-12-01T03:06:21.157Z	Initializing build environment...
+2026-12-01T03:07:12.424Z	Success: Finished initializing build environment
+2026-12-01T03:07:13.816Z	Cloning repository...
+2026-12-01T03:07:14.993Z	No build output detected to cache. Skipping.
+2026-12-01T03:07:14.993Z	No dependencies detected to cache. Skipping.
+2026-12-01T03:07:14.998Z	Detected the following tools from environment: bun@1.4.4, nodejs@24.22.1
+2026-12-01T03:07:15.001Z	Installing project dependencies: bun install
+2026-12-01T03:07:15.208Z	bun install v1.4.4 (38afee6c8)
+2026-12-01T03:07:15.216Z	Resolving dependencies
+2026-12-01T03:07:17.494Z	Resolved, downloaded and extracted [2129]
+2026-12-01T03:07:17.945Z	Saved lockfile
+2026-12-01T03:07:17.945Z	
+2026-12-01T03:07:17.945Z	+ @types/express@4.17.25 (v5.0.6 available)
+2026-12-01T03:07:17.945Z	+ @types/node@22.20.7 (v26.6.11 available)
+2026-12-01T03:07:17.945Z	+ @types/react@19.3.3
+2026-12-01T03:07:17.945Z	+ @types/react-dom@19.3.0
+2026-12-01T03:07:17.945Z	+ autoprefixer@10.7.1
+2026-12-01T03:07:17.945Z	+ esbuild@0.28.2
+2026-12-01T03:07:17.945Z	+ tailwindcss@4.3.5
+2026-12-01T03:07:17.945Z	+ tsx@4.23.15
+2026-12-01T03:07:17.946Z	+ typescript@7.0.2
+2026-12-01T03:07:17.946Z	+ vite-plugin-pwa@2.0.0
+2026-12-01T03:07:17.946Z	+ @google/genai@2.32.0 (v3.6.1 available)
+2026-12-01T03:07:17.946Z	+ @tailwindcss/vite@4.3.5
+2026-12-01T03:07:17.946Z	+ @types/pg@8.23.1
+2026-12-01T03:07:17.946Z	+ @vitejs/plugin-react@6.3.0
+2026-12-01T03:07:17.946Z	+ dotenv@17.4.2 (v18.0.10 available)
+2026-12-01T03:07:17.946Z	+ express@4.22.3 (v5.3.0 available)
+2026-12-01T03:07:17.946Z	+ lucide-react@0.546.0 (v1.84.0 available)
+2026-12-01T03:07:17.946Z	+ motion@12.43.0 (v14.14.0 available)
+2026-12-01T03:07:17.946Z	+ pg@8.23.1
+2026-12-01T03:07:17.946Z	+ react@19.3.1
+2026-12-01T03:07:17.946Z	+ react-dom@19.3.1
+2026-12-01T03:07:17.946Z	+ vite@8.4.0
+2026-12-01T03:07:17.947Z	
+2026-12-01T03:07:17.947Z	481 packages installed [2.76s]
+2026-12-01T03:07:17.947Z	
+2026-12-01T03:07:17.947Z	Blocked 2 postinstalls. Run `bun pm untrusted` for details.
+2026-12-01T03:07:18.248Z	Executing user build command: npm run build
+2026-12-01T03:07:18.609Z	
+2026-12-01T03:07:18.609Z	> react-example@0.0.0 build
+2026-12-01T03:07:18.609Z	> vite build
+2026-12-01T03:07:18.609Z	
+2026-12-01T03:07:18.901Z	(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+2026-12-01T03:07:18.901Z	  - `__dirname` (vite.config.ts:106:40). Use `import.meta.dirname` instead
+2026-12-01T03:07:18.902Z	Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+2026-12-01T03:07:18.940Z	vite v8.4.0 building client environment for production...
+2026-12-01T03:07:18.950Z	transforming...
+2026-12-01T03:07:19.210Z	✓ 2074 modules transformed.
+2026-12-01T03:07:19.275Z	rendering chunks...
+2026-12-01T03:07:19.359Z	computing gzip size...
+2026-12-01T03:07:19.365Z	dist/manifest.webmanifest                          0.59 kB
+2026-12-01T03:07:19.365Z	dist/index.html                                    1.92 kB │ gzip:   0.87 kB
+2026-12-01T03:07:19.365Z	dist/assets/index-P0ktqMTk.css                    30.55 kB │ gzip:   6.49 kB
+2026-12-01T03:07:19.365Z	dist/assets/workbox-window.prod.es5-Bd17z0YL.js    5.65 kB │ gzip:   2.20 kB
+2026-12-01T03:07:19.365Z	dist/assets/index-CSBe1sgj.js                    388.77 kB │ gzip: 122.17 kB
+2026-12-01T03:07:19.365Z	
+2026-12-01T03:07:19.370Z	✓ built in 430ms
+2026-12-01T03:07:21.335Z	
+2026-12-01T03:07:21.335Z	PWA v2.0.0
+2026-12-01T03:07:21.335Z	mode      generateSW
+2026-12-01T03:07:21.335Z	precache  15 entries (433.96 KiB)
+2026-12-01T03:07:21.335Z	files generated
+2026-12-01T03:07:21.336Z	  dist/sw.js
+2026-12-01T03:07:21.336Z	  dist/workbox-e5929aca.js
+2026-12-01T03:07:21.460Z	Success: Build command completed
+2026-12-01T03:07:21.760Z	Executing user deploy command: npx wrangler deploy
+2026-12-01T03:07:22.823Z	npm warn exec The following package was not found and will be installed: wrangler@4.169.1
+2026-12-01T03:07:30.727Z	npm warn deprecated node-domexception@1.0.0: Use your platform's native DOMException instead
+2026-12-01T03:07:35.454Z	
+2026-12-01T03:07:35.454Z	 ⛅️ wrangler 4.169.1
+2026-12-01T03:07:35.454Z	────────────────────
+2026-12-01T03:07:35.577Z	▲ [WARNING] Failed to match Worker name. Your config file is using the Worker name "daxi-ledger", but the CI system expected "ledgertest". Overriding using the CI provided Worker name. Workers Builds connected builds will attempt to open a pull request to resolve this config name mismatch.
+2026-12-01T03:07:35.577Z	
+2026-12-01T03:07:35.577Z	
+2026-12-01T03:07:36.012Z	▲ [WARNING] 						The package "node:crypto" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.013Z	
+2026-12-01T03:07:36.015Z	  						Your Worker may throw errors at runtime unless you enable the "nodejs_compat" compatibility flag. Refer to https://developers.cloudflare.com/workers/runtime-apis/nodejs/ for more details. Imported from:
+2026-12-01T03:07:36.015Z	  						 - server.ts
+2026-12-01T03:07:36.015Z	  - server/auth.ts
+2026-12-01T03:07:36.015Z	  - server/db.ts
+2026-12-01T03:07:36.015Z	
+2026-12-01T03:07:36.017Z	
+2026-12-01T03:07:36.018Z	▲ [WARNING] The package "node:http" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.018Z	
+2026-12-01T03:07:36.018Z	  Your Worker may throw errors at runtime unless you enable the "nodejs_compat" compatibility flag. Refer to https://developers.cloudflare.com/workers/runtime-apis/nodejs/ for more details. Imported from:
+2026-12-01T03:07:36.018Z	   - server.ts
+2026-12-01T03:07:36.018Z	
+2026-12-01T03:07:36.018Z	
+2026-12-01T03:07:36.018Z	▲ [WARNING] The package "node:path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.018Z	
+2026-12-01T03:07:36.018Z	  Your Worker may throw errors at runtime unless you enable the "nodejs_compat" compatibility flag. Refer to https://developers.cloudflare.com/workers/runtime-apis/nodejs/ for more details. Imported from:
+2026-12-01T03:07:36.019Z	   - server.ts
+2026-12-01T03:07:36.019Z	
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	▲ [WARNING] The package "node:url" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	  Your Worker may throw errors at runtime unless you enable the "nodejs_compat" compatibility flag. Refer to https://developers.cloudflare.com/workers/runtime-apis/nodejs/ for more details. Imported from:
+2026-12-01T03:07:36.020Z	   - server.ts
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	▲ [WARNING] "import.meta" is not available with the "iife" output format and will be empty [empty-import-meta]
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	    server.ts:33:45:
+2026-12-01T03:07:36.020Z	      33 │ const __dirname = path.dirname(fileURLToPath(import.meta.url));
+2026-12-01T03:07:36.020Z	         ╵                                              ~~~~~~~~~~~
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	  You need to set the output format to "esm" for "import.meta" to work correctly.
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.020Z	
+2026-12-01T03:07:36.021Z	Cloudflare collects anonymous telemetry about your usage of Wrangler. Learn more at https://github.com/cloudflare/workers-sdk/tree/main/packages/wrangler/telemetry.md
+2026-12-01T03:07:36.021Z	
+2026-12-01T03:07:36.034Z	✘ [ERROR] Build failed with 63 errors:
+2026-12-01T03:07:36.034Z	
+2026-12-01T03:07:36.034Z	  ✘ [ERROR] Could not resolve "zlib"
+2026-12-01T03:07:36.034Z	  
+2026-12-01T03:07:36.034Z	      node_modules/body-parser/lib/read.js:20:19:
+2026-12-01T03:07:36.034Z	        20 │ var zlib = require('zlib')
+2026-12-01T03:07:36.034Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.034Z	  
+2026-12-01T03:07:36.034Z	    The package "zlib" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.035Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.035Z	    
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	  ✘ [ERROR] Could not resolve "querystring"
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	      node_modules/body-parser/lib/types/urlencoded.js:247:20:
+2026-12-01T03:07:36.035Z	        247 │       mod = require('querystring')
+2026-12-01T03:07:36.035Z	            ╵                     ~~~~~~~~~~~~~
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	    The package "querystring" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.035Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.035Z	    
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.035Z	  
+2026-12-01T03:07:36.035Z	      node_modules/content-disposition/index.js:22:23:
+2026-12-01T03:07:36.036Z	        22 │ var basename = require('path').basename
+2026-12-01T03:07:36.036Z	           ╵                        ~~~~~~
+2026-12-01T03:07:36.036Z	  
+2026-12-01T03:07:36.036Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.036Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.036Z	    
+2026-12-01T03:07:36.036Z	  
+2026-12-01T03:07:36.036Z	  
+2026-12-01T03:07:36.036Z	  ✘ [ERROR] Could not resolve "crypto"
+2026-12-01T03:07:36.036Z	  
+2026-12-01T03:07:36.036Z	      node_modules/cookie-signature/index.js:5:21:
+2026-12-01T03:07:36.037Z	        5 │ var crypto = require('crypto');
+2026-12-01T03:07:36.037Z	          ╵                      ~~~~~~~~
+2026-12-01T03:07:36.038Z	  
+2026-12-01T03:07:36.038Z	    The package "crypto" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.038Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.038Z	    
+2026-12-01T03:07:36.038Z	  
+2026-12-01T03:07:36.038Z	  
+2026-12-01T03:07:36.038Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.038Z	  
+2026-12-01T03:07:36.038Z	      node_modules/destroy/index.js:15:27:
+2026-12-01T03:07:36.038Z	        15 │ var EventEmitter = require('events').EventEmitter
+2026-12-01T03:07:36.038Z	           ╵                            ~~~~~~~~
+2026-12-01T03:07:36.038Z	  
+2026-12-01T03:07:36.038Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.038Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.038Z	    
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	      node_modules/destroy/index.js:16:25:
+2026-12-01T03:07:36.039Z	        16 │ var ReadStream = require('fs').ReadStream
+2026-12-01T03:07:36.039Z	           ╵                          ~~~~
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.039Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.039Z	    
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	  ✘ [ERROR] Could not resolve "stream"
+2026-12-01T03:07:36.039Z	  
+2026-12-01T03:07:36.039Z	      node_modules/destroy/index.js:17:21:
+2026-12-01T03:07:36.040Z	        17 │ var Stream = require('stream')
+2026-12-01T03:07:36.040Z	           ╵                      ~~~~~~~~
+2026-12-01T03:07:36.040Z	  
+2026-12-01T03:07:36.040Z	    The package "stream" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.040Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.040Z	    
+2026-12-01T03:07:36.040Z	  
+2026-12-01T03:07:36.040Z	  
+2026-12-01T03:07:36.040Z	  ✘ [ERROR] Could not resolve "zlib"
+2026-12-01T03:07:36.040Z	  
+2026-12-01T03:07:36.040Z	      node_modules/destroy/index.js:18:19:
+2026-12-01T03:07:36.040Z	        18 │ var Zlib = require('zlib')
+2026-12-01T03:07:36.040Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.041Z	  
+2026-12-01T03:07:36.041Z	    The package "zlib" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.041Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.041Z	    
+2026-12-01T03:07:36.041Z	  
+2026-12-01T03:07:36.041Z	  
+2026-12-01T03:07:36.042Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.042Z	  
+2026-12-01T03:07:36.042Z	      node_modules/dotenv/lib/main.js:2:21:
+2026-12-01T03:07:36.042Z	        2 │ const path = require('path')
+2026-12-01T03:07:36.042Z	          ╵                      ~~~~~~
+2026-12-01T03:07:36.042Z	  
+2026-12-01T03:07:36.043Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.043Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.043Z	    
+2026-12-01T03:07:36.043Z	  
+2026-12-01T03:07:36.043Z	  
+2026-12-01T03:07:36.043Z	  ✘ [ERROR] Could not resolve "os"
+2026-12-01T03:07:36.043Z	  
+2026-12-01T03:07:36.043Z	      node_modules/dotenv/lib/main.js:3:19:
+2026-12-01T03:07:36.044Z	        3 │ const os = require('os')
+2026-12-01T03:07:36.044Z	          ╵                    ~~~~
+2026-12-01T03:07:36.044Z	  
+2026-12-01T03:07:36.044Z	    The package "os" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.044Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.044Z	    
+2026-12-01T03:07:36.044Z	  
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	  ✘ [ERROR] Could not resolve "crypto"
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	      node_modules/dotenv/lib/main.js:4:23:
+2026-12-01T03:07:36.045Z	        4 │ const crypto = require('crypto')
+2026-12-01T03:07:36.045Z	          ╵                        ~~~~~~~~
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	    The package "crypto" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.045Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.045Z	    
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	  ✘ [ERROR] Could not resolve "crypto"
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	      node_modules/etag/index.js:21:21:
+2026-12-01T03:07:36.045Z	        21 │ var crypto = require('crypto')
+2026-12-01T03:07:36.045Z	           ╵                      ~~~~~~~~
+2026-12-01T03:07:36.045Z	  
+2026-12-01T03:07:36.045Z	    The package "crypto" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.046Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.046Z	    
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	      node_modules/etag/index.js:22:20:
+2026-12-01T03:07:36.046Z	        22 │ var Stats = require('fs').Stats
+2026-12-01T03:07:36.046Z	           ╵                     ~~~~
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.046Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.046Z	    
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  ✘ [ERROR] Could not resolve "http"
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	      node_modules/express/lib/application.js:23:19:
+2026-12-01T03:07:36.046Z	        23 │ var http = require('http');
+2026-12-01T03:07:36.046Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	    The package "http" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.046Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.046Z	    
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	      node_modules/express/lib/application.js:30:22:
+2026-12-01T03:07:36.046Z	        30 │ var resolve = require('path').resolve;
+2026-12-01T03:07:36.046Z	           ╵                       ~~~~~~
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.046Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.046Z	    
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.046Z	  
+2026-12-01T03:07:36.047Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.047Z	  
+2026-12-01T03:07:36.047Z	      node_modules/express/lib/express.js:16:27:
+2026-12-01T03:07:36.047Z	        16 │ var EventEmitter = require('events').EventEmitter;
+2026-12-01T03:07:36.047Z	           ╵                            ~~~~~~~~
+2026-12-01T03:07:36.047Z	  
+2026-12-01T03:07:36.047Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.047Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.047Z	    
+2026-12-01T03:07:36.047Z	  
+2026-12-01T03:07:36.047Z	  
+2026-12-01T03:07:36.047Z	  ✘ [ERROR] Could not resolve "net"
+2026-12-01T03:07:36.047Z	  
+2026-12-01T03:07:36.048Z	      node_modules/express/lib/request.js:18:19:
+2026-12-01T03:07:36.048Z	        18 │ var isIP = require('net').isIP;
+2026-12-01T03:07:36.048Z	           ╵                    ~~~~~
+2026-12-01T03:07:36.048Z	  
+2026-12-01T03:07:36.048Z	    The package "net" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.048Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.048Z	    
+2026-12-01T03:07:36.048Z	  
+2026-12-01T03:07:36.048Z	  
+2026-12-01T03:07:36.048Z	  ✘ [ERROR] Could not resolve "http"
+2026-12-01T03:07:36.048Z	  
+2026-12-01T03:07:36.048Z	      node_modules/express/lib/request.js:20:19:
+2026-12-01T03:07:36.048Z	        20 │ var http = require('http');
+2026-12-01T03:07:36.048Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.048Z	  
+2026-12-01T03:07:36.048Z	    The package "http" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.048Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.048Z	    
+2026-12-01T03:07:36.048Z	  
+2026-12-01T03:07:36.049Z	  
+2026-12-01T03:07:36.049Z	  ✘ [ERROR] Could not resolve "http"
+2026-12-01T03:07:36.049Z	  
+2026-12-01T03:07:36.049Z	      node_modules/express/lib/response.js:21:19:
+2026-12-01T03:07:36.049Z	        21 │ var http = require('http');
+2026-12-01T03:07:36.049Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.049Z	  
+2026-12-01T03:07:36.049Z	    The package "http" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.049Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.049Z	    
+2026-12-01T03:07:36.049Z	  
+2026-12-01T03:07:36.049Z	  
+2026-12-01T03:07:36.049Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.049Z	  
+2026-12-01T03:07:36.049Z	      node_modules/express/lib/response.js:24:19:
+2026-12-01T03:07:36.049Z	        24 │ var path = require('path');
+2026-12-01T03:07:36.049Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.050Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.050Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.050Z	    
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.050Z	  ✘ [ERROR] Could not resolve "querystring"
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.050Z	      node_modules/express/lib/utils.js:24:26:
+2026-12-01T03:07:36.050Z	        24 │ var querystring = require('querystring');
+2026-12-01T03:07:36.050Z	           ╵                           ~~~~~~~~~~~~~
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.050Z	    The package "querystring" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.050Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.050Z	    
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.050Z	  
+2026-12-01T03:07:36.051Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.051Z	  
+2026-12-01T03:07:36.051Z	      node_modules/express/lib/view.js:17:19:
+2026-12-01T03:07:36.051Z	        17 │ var path = require('path');
+2026-12-01T03:07:36.051Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.051Z	  
+2026-12-01T03:07:36.051Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.051Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.051Z	    
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	      node_modules/express/lib/view.js:18:17:
+2026-12-01T03:07:36.052Z	        18 │ var fs = require('fs');
+2026-12-01T03:07:36.052Z	           ╵                  ~~~~
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.052Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.052Z	    
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	  ✘ [ERROR] Could not resolve "string_decoder"
+2026-12-01T03:07:36.052Z	  
+2026-12-01T03:07:36.052Z	      node_modules/iconv-lite/encodings/internal.js:49:28:
+2026-12-01T03:07:36.052Z	        49 │ var StringDecoder = require('string_decoder').StringDecoder;
+2026-12-01T03:07:36.052Z	           ╵                             ~~~~~~~~~~~~~~~~
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	    The package "string_decoder" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.053Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.053Z	    
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	      node_modules/mime-types/index.js:16:22:
+2026-12-01T03:07:36.053Z	        16 │ var extname = require('path').extname
+2026-12-01T03:07:36.053Z	           ╵                       ~~~~~~
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.053Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.053Z	    
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	      node_modules/mime/mime.js:1:19:
+2026-12-01T03:07:36.053Z	        1 │ var path = require('path');
+2026-12-01T03:07:36.053Z	          ╵                    ~~~~~~
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.053Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.053Z	    
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.053Z	  
+2026-12-01T03:07:36.054Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	      node_modules/mime/mime.js:2:17:
+2026-12-01T03:07:36.054Z	        2 │ var fs = require('fs');
+2026-12-01T03:07:36.054Z	          ╵                  ~~~~
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.054Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.054Z	    
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	  ✘ [ERROR] Could not resolve "url"
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	      node_modules/parseurl/index.js:15:18:
+2026-12-01T03:07:36.054Z	        15 │ var url = require('url')
+2026-12-01T03:07:36.054Z	           ╵                   ~~~~~
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	    The package "url" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.054Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.054Z	    
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	  
+2026-12-01T03:07:36.054Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.055Z	      node_modules/pg-cloudflare/dist/index.js:4:25:
+2026-12-01T03:07:36.055Z	        4 │ const events_1 = require("events");
+2026-12-01T03:07:36.055Z	          ╵                          ~~~~~~~~
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.055Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.055Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.055Z	    
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.055Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.055Z	      node_modules/pg-connection-string/index.js:88:77:
+2026-12-01T03:07:36.055Z	        88 │ ...cert || config.sslkey || config.sslrootcert ? require('fs') : null
+2026-12-01T03:07:36.055Z	           ╵                                                          ~~~~
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.055Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.055Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.055Z	    
+2026-12-01T03:07:36.055Z	  
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	      node_modules/pg-pool/index.js:2:29:
+2026-12-01T03:07:36.056Z	        2 │ const EventEmitter = require('events').EventEmitter
+2026-12-01T03:07:36.056Z	          ╵                              ~~~~~~~~
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.056Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.056Z	    
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	      node_modules/pg/lib/client.js:1:29:
+2026-12-01T03:07:36.056Z	        1 │ const EventEmitter = require('events').EventEmitter
+2026-12-01T03:07:36.056Z	          ╵                              ~~~~~~~~
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.056Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.056Z	    
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	  ✘ [ERROR] Could not resolve "util"
+2026-12-01T03:07:36.056Z	  
+2026-12-01T03:07:36.056Z	      node_modules/pg/lib/client.js:3:26:
+2026-12-01T03:07:36.056Z	        3 │ const nodeUtils = require('util')
+2026-12-01T03:07:36.057Z	          ╵                           ~~~~~~
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	    The package "util" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.057Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.057Z	    
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	  ✘ [ERROR] Could not resolve "dns"
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	      node_modules/pg/lib/connection-parameters.js:3:20:
+2026-12-01T03:07:36.057Z	        3 │ const dns = require('dns')
+2026-12-01T03:07:36.057Z	          ╵                     ~~~~~
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	    The package "dns" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.057Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.057Z	    
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.057Z	      node_modules/pg/lib/connection.js:3:29:
+2026-12-01T03:07:36.057Z	        3 │ const EventEmitter = require('events').EventEmitter
+2026-12-01T03:07:36.057Z	          ╵                              ~~~~~~~~
+2026-12-01T03:07:36.057Z	  
+2026-12-01T03:07:36.058Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.058Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.058Z	    
+2026-12-01T03:07:36.058Z	  
+2026-12-01T03:07:36.058Z	  
+2026-12-01T03:07:36.058Z	  ✘ [ERROR] Could not resolve "net"
+2026-12-01T03:07:36.058Z	  
+2026-12-01T03:07:36.058Z	      node_modules/pg/lib/connection.js:122:24:
+2026-12-01T03:07:36.058Z	        122 │     const net = require('net')
+2026-12-01T03:07:36.058Z	            ╵                         ~~~~~
+2026-12-01T03:07:36.058Z	  
+2026-12-01T03:07:36.058Z	    The package "net" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.058Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.058Z	    
+2026-12-01T03:07:36.058Z	  
+2026-12-01T03:07:36.058Z	  
+2026-12-01T03:07:36.058Z	  ✘ [ERROR] Could not resolve "crypto"
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.059Z	      node_modules/pg/lib/crypto/utils.js:1:27:
+2026-12-01T03:07:36.059Z	        1 │ const nodeCrypto = require('crypto')
+2026-12-01T03:07:36.059Z	          ╵                            ~~~~~~~~
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.059Z	    The package "crypto" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.059Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.059Z	    
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.059Z	  ✘ [ERROR] Could not resolve "util"
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.059Z	      node_modules/pg/lib/native/client.js:1:26:
+2026-12-01T03:07:36.059Z	        1 │ const nodeUtils = require('util')
+2026-12-01T03:07:36.059Z	          ╵                           ~~~~~~
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.059Z	    The package "util" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.059Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.059Z	    
+2026-12-01T03:07:36.059Z	  
+2026-12-01T03:07:36.060Z	  
+2026-12-01T03:07:36.060Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.060Z	  
+2026-12-01T03:07:36.060Z	      node_modules/pg/lib/native/client.js:12:29:
+2026-12-01T03:07:36.060Z	        12 │ const EventEmitter = require('events').EventEmitter
+2026-12-01T03:07:36.060Z	           ╵                              ~~~~~~~~
+2026-12-01T03:07:36.060Z	  
+2026-12-01T03:07:36.060Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.060Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.060Z	    
+2026-12-01T03:07:36.060Z	  
+2026-12-01T03:07:36.060Z	  
+2026-12-01T03:07:36.061Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.061Z	  
+2026-12-01T03:07:36.061Z	      node_modules/pg/lib/native/query.js:3:29:
+2026-12-01T03:07:36.061Z	        3 │ const EventEmitter = require('events').EventEmitter
+2026-12-01T03:07:36.061Z	          ╵                              ~~~~~~~~
+2026-12-01T03:07:36.061Z	  
+2026-12-01T03:07:36.061Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.061Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.061Z	    
+2026-12-01T03:07:36.061Z	  
+2026-12-01T03:07:36.061Z	  
+2026-12-01T03:07:36.061Z	  ✘ [ERROR] Could not resolve "util"
+2026-12-01T03:07:36.062Z	  
+2026-12-01T03:07:36.062Z	      node_modules/pg/lib/native/query.js:4:21:
+2026-12-01T03:07:36.062Z	        4 │ const util = require('util')
+2026-12-01T03:07:36.062Z	          ╵                      ~~~~~~
+2026-12-01T03:07:36.062Z	  
+2026-12-01T03:07:36.062Z	    The package "util" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.062Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.062Z	    
+2026-12-01T03:07:36.062Z	  
+2026-12-01T03:07:36.063Z	  
+2026-12-01T03:07:36.063Z	  ✘ [ERROR] Could not resolve "events"
+2026-12-01T03:07:36.063Z	  
+2026-12-01T03:07:36.063Z	      node_modules/pg/lib/query.js:3:33:
+2026-12-01T03:07:36.063Z	        3 │ const { EventEmitter } = require('events')
+2026-12-01T03:07:36.063Z	          ╵                                  ~~~~~~~~
+2026-12-01T03:07:36.063Z	  
+2026-12-01T03:07:36.064Z	    The package "events" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.064Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.064Z	    
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	  ✘ [ERROR] Could not resolve "net"
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	      node_modules/pg/lib/stream.js:22:24:
+2026-12-01T03:07:36.064Z	        22 │     const net = require('net')
+2026-12-01T03:07:36.064Z	           ╵                         ~~~~~
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	    The package "net" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.064Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.064Z	    
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	  ✘ [ERROR] Could not resolve "tls"
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	      node_modules/pg/lib/stream.js:27:24:
+2026-12-01T03:07:36.064Z	        27 │     const tls = require('tls')
+2026-12-01T03:07:36.064Z	           ╵                         ~~~~~
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	    The package "tls" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.064Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.064Z	    
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.064Z	  
+2026-12-01T03:07:36.065Z	  ✘ [ERROR] Could not resolve "util"
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	      node_modules/pg/lib/utils.js:4:26:
+2026-12-01T03:07:36.065Z	        4 │ const nodeUtils = require('util')
+2026-12-01T03:07:36.065Z	          ╵                           ~~~~~~
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	    The package "util" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.065Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.065Z	    
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	  ✘ [ERROR] Could not resolve "util/types"
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	      node_modules/pg/lib/utils.js:6:27:
+2026-12-01T03:07:36.065Z	        6 │ const { isDate } = require('util/types')
+2026-12-01T03:07:36.065Z	          ╵                            ~~~~~~~~~~~~
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	    The package "util/types" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.065Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.065Z	    
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.065Z	      node_modules/pgpass/lib/helper.js:3:19:
+2026-12-01T03:07:36.065Z	        3 │ var path = require('path')
+2026-12-01T03:07:36.065Z	          ╵                    ~~~~~~
+2026-12-01T03:07:36.065Z	  
+2026-12-01T03:07:36.068Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.068Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.068Z	    
+2026-12-01T03:07:36.068Z	  
+2026-12-01T03:07:36.068Z	  
+2026-12-01T03:07:36.068Z	  ✘ [ERROR] Could not resolve "stream"
+2026-12-01T03:07:36.068Z	  
+2026-12-01T03:07:36.068Z	      node_modules/pgpass/lib/helper.js:4:21:
+2026-12-01T03:07:36.068Z	        4 │   , Stream = require('stream').Stream
+2026-12-01T03:07:36.069Z	          ╵                      ~~~~~~~~
+2026-12-01T03:07:36.069Z	  
+2026-12-01T03:07:36.069Z	    The package "stream" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.069Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.069Z	    
+2026-12-01T03:07:36.069Z	  
+2026-12-01T03:07:36.069Z	  
+2026-12-01T03:07:36.069Z	  ✘ [ERROR] Could not resolve "util"
+2026-12-01T03:07:36.069Z	  
+2026-12-01T03:07:36.069Z	      node_modules/pgpass/lib/helper.js:6:19:
+2026-12-01T03:07:36.069Z	        6 │   , util = require('util')
+2026-12-01T03:07:36.069Z	          ╵                    ~~~~~~
+2026-12-01T03:07:36.069Z	  
+2026-12-01T03:07:36.069Z	    The package "util" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.070Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.070Z	    
+2026-12-01T03:07:36.071Z	  
+2026-12-01T03:07:36.071Z	  
+2026-12-01T03:07:36.071Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.071Z	  
+2026-12-01T03:07:36.071Z	      node_modules/pgpass/lib/index.js:3:19:
+2026-12-01T03:07:36.071Z	        3 │ var path = require('path')
+2026-12-01T03:07:36.071Z	          ╵                    ~~~~~~
+2026-12-01T03:07:36.071Z	  
+2026-12-01T03:07:36.071Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.071Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.071Z	    
+2026-12-01T03:07:36.071Z	  
+2026-12-01T03:07:36.071Z	  
+2026-12-01T03:07:36.071Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.072Z	  
+2026-12-01T03:07:36.072Z	      node_modules/pgpass/lib/index.js:4:17:
+2026-12-01T03:07:36.072Z	        4 │   , fs = require('fs')
+2026-12-01T03:07:36.072Z	          ╵                  ~~~~
+2026-12-01T03:07:36.072Z	  
+2026-12-01T03:07:36.072Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.072Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.072Z	    
+2026-12-01T03:07:36.072Z	  
+2026-12-01T03:07:36.072Z	  
+2026-12-01T03:07:36.072Z	  ✘ [ERROR] Could not resolve "buffer"
+2026-12-01T03:07:36.072Z	  
+2026-12-01T03:07:36.073Z	      node_modules/safe-buffer/index.js:3:21:
+2026-12-01T03:07:36.073Z	        3 │ var buffer = require('buffer')
+2026-12-01T03:07:36.073Z	          ╵                      ~~~~~~~~
+2026-12-01T03:07:36.073Z	  
+2026-12-01T03:07:36.073Z	    The package "buffer" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.073Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.073Z	    
+2026-12-01T03:07:36.073Z	  
+2026-12-01T03:07:36.073Z	  
+2026-12-01T03:07:36.073Z	  ✘ [ERROR] Could not resolve "buffer"
+2026-12-01T03:07:36.073Z	  
+2026-12-01T03:07:36.073Z	      node_modules/safer-buffer/safer.js:5:21:
+2026-12-01T03:07:36.073Z	        5 │ var buffer = require('buffer')
+2026-12-01T03:07:36.073Z	          ╵                      ~~~~~~~~
+2026-12-01T03:07:36.073Z	  
+2026-12-01T03:07:36.073Z	    The package "buffer" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.074Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.074Z	    
+2026-12-01T03:07:36.074Z	  
+2026-12-01T03:07:36.074Z	  
+2026-12-01T03:07:36.074Z	  ✘ [ERROR] Could not resolve "fs"
+2026-12-01T03:07:36.074Z	  
+2026-12-01T03:07:36.074Z	      node_modules/send/index.js:23:17:
+2026-12-01T03:07:36.074Z	        23 │ var fs = require('fs')
+2026-12-01T03:07:36.074Z	           ╵                  ~~~~
+2026-12-01T03:07:36.074Z	  
+2026-12-01T03:07:36.074Z	    The package "fs" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.074Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.074Z	    
+2026-12-01T03:07:36.074Z	  
+2026-12-01T03:07:36.074Z	  
+2026-12-01T03:07:36.074Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.075Z	  
+2026-12-01T03:07:36.075Z	      node_modules/send/index.js:28:19:
+2026-12-01T03:07:36.075Z	        28 │ var path = require('path')
+2026-12-01T03:07:36.075Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.075Z	  
+2026-12-01T03:07:36.075Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.075Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.075Z	    
+2026-12-01T03:07:36.075Z	  
+2026-12-01T03:07:36.075Z	  
+2026-12-01T03:07:36.075Z	  ✘ [ERROR] Could not resolve "stream"
+2026-12-01T03:07:36.075Z	  
+2026-12-01T03:07:36.075Z	      node_modules/send/index.js:30:21:
+2026-12-01T03:07:36.075Z	        30 │ var Stream = require('stream')
+2026-12-01T03:07:36.075Z	           ╵                      ~~~~~~~~
+2026-12-01T03:07:36.075Z	  
+2026-12-01T03:07:36.075Z	    The package "stream" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.075Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.075Z	    
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	  ✘ [ERROR] Could not resolve "util"
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	      node_modules/send/index.js:31:19:
+2026-12-01T03:07:36.076Z	        31 │ var util = require('util')
+2026-12-01T03:07:36.076Z	           ╵                    ~~~~~~
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	    The package "util" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.076Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.076Z	    
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	  ✘ [ERROR] Could not resolve "path"
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	      node_modules/serve-static/index.js:19:22:
+2026-12-01T03:07:36.076Z	        19 │ var resolve = require('path').resolve
+2026-12-01T03:07:36.076Z	           ╵                       ~~~~~~
+2026-12-01T03:07:36.076Z	  
+2026-12-01T03:07:36.076Z	    The package "path" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.076Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.076Z	    
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	  ✘ [ERROR] Could not resolve "url"
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	      node_modules/serve-static/index.js:21:18:
+2026-12-01T03:07:36.077Z	        21 │ var url = require('url')
+2026-12-01T03:07:36.077Z	           ╵                   ~~~~~
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	    The package "url" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.077Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.077Z	    
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	  ✘ [ERROR] Could not resolve "stream"
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	      node_modules/split2/index.js:19:30:
+2026-12-01T03:07:36.077Z	        19 │ const { Transform } = require('stream')
+2026-12-01T03:07:36.077Z	           ╵                               ~~~~~~~~
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	    The package "stream" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.077Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.077Z	    
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	  
+2026-12-01T03:07:36.077Z	  ✘ [ERROR] Could not resolve "string_decoder"
+2026-12-01T03:07:36.078Z	  
+2026-12-01T03:07:36.079Z	      node_modules/split2/index.js:20:34:
+2026-12-01T03:07:36.079Z	        20 │ const { StringDecoder } = require('string_decoder')
+2026-12-01T03:07:36.079Z	           ╵                                   ~~~~~~~~~~~~~~~~
+2026-12-01T03:07:36.079Z	  
+2026-12-01T03:07:36.079Z	    The package "string_decoder" wasn't found on the file system but is built into node.
+2026-12-01T03:07:36.079Z	    - Add the "nodejs_compat" compatibility flag to your project.
+2026-12-01T03:07:36.079Z	    
+2026-12-01T03:07:36.079Z	  
+2026-12-01T03:07:36.079Z	  
+2026-12-01T03:07:36.079Z	  ✘ [ERROR] Unexpected external import of "node:crypto", "node:http", "node:path", and "node:url".
+2026-12-01T03:07:36.079Z	  Your worker has no default export, which means it is assumed to be a Service Worker format Worker.
+2026-12-01T03:07:36.079Z	  Did you mean to create a ES Module format Worker?
+2026-12-01T03:07:36.079Z	  If so, try adding `export default { ... }` in your entry-point.
+2026-12-01T03:07:36.079Z	  See https://developers.cloudflare.com/workers/reference/migrate-to-module-workers/ [plugin nodejs_compat-imports]
+2026-12-01T03:07:36.079Z	  
+2026-12-01T03:07:36.079Z	  
+2026-12-01T03:07:36.079Z	  ✘ [ERROR] Unexpected external import of "cloudflare:sockets".
+2026-12-01T03:07:36.079Z	  Your worker has no default export, which means it is assumed to be a Service Worker format Worker.
+2026-12-01T03:07:36.079Z	  Did you mean to create a ES Module format Worker?
+2026-12-01T03:07:36.080Z	  If so, try adding `export default { ... }` in your entry-point.
+2026-12-01T03:07:36.080Z	  See https://developers.cloudflare.com/workers/reference/migrate-to-module-workers/ [plugin cloudflare-internal-imports]
+2026-12-01T03:07:36.080Z	  
+2026-12-01T03:07:36.080Z	  
+2026-12-01T03:07:36.080Z	
+2026-12-01T03:07:36.081Z	
+2026-12-01T03:07:36.082Z	▲ [WARNING] "import.meta" is not available with the "iife" output format and will be empty [empty-import-meta]
+2026-12-01T03:07:36.082Z	
+2026-12-01T03:07:36.082Z	    server.ts:33:45:
+2026-12-01T03:07:36.082Z	      33 │ const __dirname = path.dirname(fileURLToPath(import.meta.url));
+2026-12-01T03:07:36.082Z	         ╵                                              ~~~~~~~~~~~
+2026-12-01T03:07:36.082Z	
+2026-12-01T03:07:36.082Z	  You need to set the output format to "esm" for "import.meta" to work correctly.
+2026-12-01T03:07:36.082Z	
+2026-12-01T03:07:36.082Z	
+2026-12-01T03:07:36.082Z	🪵  Logs were written to "/opt/buildhome/.config/.wrangler/logs/wrangler-2026-12-01_03-07-35_350.log"
+2026-12-01T03:07:36.172Z	Failed: error occurred while running deploy command

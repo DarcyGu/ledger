@@ -105,10 +105,12 @@ export function validateMonthlySummaryRequest(
 
 export async function generateMonthlyConsumptionSummary(
   input: MonthlySummaryRequest,
+  apiKeyOverride?: string,
 ): Promise<MonthlyAiSummary> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const envKey = typeof process !== 'undefined' ? process.env?.GEMINI_API_KEY : undefined;
+  const apiKey = (apiKeyOverride ?? envKey)?.trim();
   if (!apiKey) {
-    const err = new Error('未检测到 GEMINI_API_KEY，请在 Settings > Secrets 中配置后重试。');
+    const err = new Error('未检测到 GEMINI_API_KEY，请在环境变量中配置后重试。');
     (err as Error & { statusCode?: number }).statusCode = 500;
     throw err;
   }
