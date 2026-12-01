@@ -1,0 +1,10 @@
+name = "daxi-ledger"
+main = "server.ts"
+compatibility_date = "2026-03-01"
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+
+[vars]
+NODE_ENV = "production"
