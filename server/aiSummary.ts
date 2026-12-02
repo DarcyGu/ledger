@@ -213,6 +213,7 @@ export async function generateMonthlyConsumptionSummary(
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
+        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(22_000) : undefined,
         body: JSON.stringify({
           model,
           messages: [
@@ -237,8 +238,15 @@ export async function generateMonthlyConsumptionSummary(
       rawText = data.choices?.[0]?.message?.content?.trim() ?? '';
       if (rawText) break;
     } catch (err) {
-      const status = (err as { statusCode?: number })?.statusCode;
+      const errObj = err as { statusCode?: number; cause?: { code?: string }; message?: string };
+      const status = errObj?.statusCode;
       if ((status && status >= 400 && status < 500 && status !== 429) || attempt === maxAttempts) {
+        const causeCode = errObj?.cause?.code;
+        if (causeCode && errObj?.message && !errObj.message.includes(causeCode)) {
+          const wrapped = new Error(`${errObj.message} (${causeCode})`) as Error & { statusCode?: number };
+          wrapped.statusCode = status ?? (causeCode === 'ETIMEDOUT' ? 504 : 500);
+          throw wrapped;
+        }
         throw err;
       }
       await new Promise((resolve) => setTimeout(resolve, attempt * 1000));

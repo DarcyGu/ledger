@@ -153,33 +153,58 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       setError(null);
 
       try {
-        const response = await fetch('/api/ai/monthly-summary', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            monthKey,
-            monthLabel,
-            expenses: monthExpenses.map((item) => ({
-              date: item.date,
-              title: item.title,
-              amount: item.amount,
-            })),
-            previousMonthTotal: previousMonthTotal > 0 ? previousMonthTotal : undefined,
-          }),
-        });
+        const postSummary = async (endpoint: string) => {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              monthKey,
+              monthLabel,
+              expenses: monthExpenses.map((item) => ({
+                date: item.date,
+                title: item.title,
+                amount: item.amount,
+              })),
+              previousMonthTotal: previousMonthTotal > 0 ? previousMonthTotal : undefined,
+            }),
+          });
 
-        const contentType = response.headers.get('content-type') || '';
-        const isJson = contentType.toLowerCase().includes('application/json');
-        const payload = isJson
-          ? ((await response.json().catch(() => null)) as {
-              summary?: MonthlyAiSummary;
-              error?: string;
-            } | null)
-          : null;
+          const contentType = response.headers.get('content-type') || '';
+          const isJson = contentType.toLowerCase().includes('application/json');
+          const payload = isJson
+            ? ((await response.json().catch(() => null)) as {
+                summary?: MonthlyAiSummary;
+                error?: string;
+              } | null)
+            : null;
+          return { response, isJson, payload };
+        };
 
-        if (!isJson || (response.ok && !payload?.summary)) {
+        let result = await postSummary('/api/ai/monthly-summary');
+        const missingKeyError = result.payload?.error?.includes('未检测到 ARK_API_KEY');
+        const shouldTryEdgeFallback =
+          !missingKeyError &&
+          ((result.response.ok && (!result.isJson || !result.payload?.summary)) ||
+            result.response.status >= 500);
+
+        if (shouldTryEdgeFallback) {
+          const edgeResult = await postSummary('/api/ai/edge-summary').catch(() => null);
+          if (edgeResult && edgeResult.isJson && edgeResult.response.status !== 404) {
+            result = edgeResult;
+          }
+        }
+
+        const { response, isJson, payload } = result;
+
+        if (response.ok && (!isJson || !payload?.summary)) {
           throw new Error('AI 服务未就绪，请检查部署配置');
+        }
+
+        if (!isJson) {
+          throw new Error(
+            `服务端响应异常（${response.status}），请检查环境变量 ARK_API_KEY 或平台函数日志`,
+          );
         }
 
         if (!response.ok || !payload?.summary) {

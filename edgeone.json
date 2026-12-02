@@ -1,9 +1,5 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "./dist",
-  "cloudFunctions": {
-    "nodejs": {
-      "maxDuration": 30
-    }
-  }
+  "nodeVersion": "20.18.0"
 }
