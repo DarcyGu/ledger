@@ -169,10 +169,18 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           }),
         });
 
-        const payload = (await response.json().catch(() => null)) as {
-          summary?: MonthlyAiSummary;
-          error?: string;
-        } | null;
+        const contentType = response.headers.get('content-type') || '';
+        const isJson = contentType.toLowerCase().includes('application/json');
+        const payload = isJson
+          ? ((await response.json().catch(() => null)) as {
+              summary?: MonthlyAiSummary;
+              error?: string;
+            } | null)
+          : null;
+
+        if (!isJson || (response.ok && !payload?.summary)) {
+          throw new Error('AI 服务未就绪，请检查部署配置');
+        }
 
         if (!response.ok || !payload?.summary) {
           throw new Error(payload?.error || `分析请求失败（${response.status}）`);

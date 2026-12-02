@@ -35,10 +35,11 @@ export default {
       }
 
       try {
-        const summary = await generateMonthlyConsumptionSummary(
-          parsed.data,
-          env.ARK_API_KEY || env.GEMINI_API_KEY,
-        );
+        const summary = await generateMonthlyConsumptionSummary(parsed.data, {
+          apiKey: env.ARK_API_KEY || env.GEMINI_API_KEY,
+          baseURL: env.ARK_BASE_URL,
+          model: env.ARK_MODEL,
+        });
         return Response.json({ summary });
       } catch (err) {
         console.error('[Worker AI Summary] Error:', err);

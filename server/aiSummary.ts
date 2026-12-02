@@ -101,30 +101,40 @@ export function validateMonthlySummaryRequest(
   };
 }
 
+export interface AiSummaryRuntimeOptions {
+  apiKey?: string;
+  baseURL?: string;
+  model?: string;
+}
+
 export async function generateMonthlyConsumptionSummary(
   input: MonthlySummaryRequest,
-  apiKeyOverride?: string,
+  options?: string | AiSummaryRuntimeOptions,
 ): Promise<MonthlyAiSummary> {
+  const opts: AiSummaryRuntimeOptions =
+    typeof options === 'string' ? { apiKey: options } : (options ?? {});
+
   const envKey =
     typeof process !== 'undefined'
       ? process.env?.ARK_API_KEY || process.env?.GEMINI_API_KEY
       : undefined;
-  const apiKey = (apiKeyOverride ?? envKey)?.trim();
+  const apiKey = (opts.apiKey ?? envKey)?.trim();
   if (!apiKey) {
     const err = new Error('未检测到 ARK_API_KEY (火山方舟)，请在环境变量或密钥中配置后重试。');
     (err as Error & { statusCode?: number }).statusCode = 500;
     throw err;
   }
 
+  const envBaseURL = typeof process !== 'undefined' ? process.env?.ARK_BASE_URL : undefined;
   const baseURL =
-    typeof process !== 'undefined' && process.env?.ARK_BASE_URL
-      ? process.env.ARK_BASE_URL.trim()
-      : 'https://ark.cn-beijing.volces.com/api/v3';
+    (opts.baseURL ?? envBaseURL)?.trim() || 'https://ark.cn-beijing.volces.com/api/v3';
 
-  // 豆包/火山方舟默认使用 Doubao-lite 或用户配置的接入点名称 (ARK_MODEL / MODEL)
-  const model =
-    (typeof process !== 'undefined' && (process.env?.ARK_MODEL || process.env?.MODEL)) ||
-    'deepseek-v4-flash-ga-260731';
+  // 豆包/火山方舟默认使用 deepseek-v4-flash-ga-260731 或用户配置的接入点名称 (ARK_MODEL / MODEL)
+  const envModel =
+    typeof process !== 'undefined'
+      ? process.env?.ARK_MODEL || process.env?.MODEL
+      : undefined;
+  const model = (opts.model ?? envModel)?.trim() || 'deepseek-v4-flash-ga-260731';
 
   const sortedExpenses = [...input.expenses].sort((a, b) => a.date.localeCompare(b.date));
   const total = round2(sortedExpenses.reduce((sum, item) => sum + item.amount, 0));
@@ -216,7 +226,9 @@ export async function generateMonthlyConsumptionSummary(
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
-        throw new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
+        const err = new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
+        (err as Error & { statusCode?: number }).statusCode = resp.status;
+        throw err;
       }
 
       const data = (await resp.json()) as {
@@ -225,7 +237,8 @@ export async function generateMonthlyConsumptionSummary(
       rawText = data.choices?.[0]?.message?.content?.trim() ?? '';
       if (rawText) break;
     } catch (err) {
-      if (attempt === maxAttempts) {
+      const status = (err as { statusCode?: number })?.statusCode;
+      if ((status && status >= 400 && status < 500 && status !== 429) || attempt === maxAttempts) {
         throw err;
       }
       await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
