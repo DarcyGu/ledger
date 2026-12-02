@@ -204,30 +204,52 @@ export async function generateMonthlyConsumptionSummary(
   ].join('\n');
 
   let rawText = '';
-  const maxAttempts = 3;
+  const maxAttempts = 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const resp = await fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(22_000) : undefined,
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.3,
-          response_format: { type: 'json_object' },
-        }),
-      });
+      const callArk = (withThinkingDisabled: boolean) =>
+        fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(22_000) : undefined,
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature: 0.3,
+            max_tokens: 1200,
+            response_format: { type: 'json_object' },
+            ...(withThinkingDisabled ? { thinking: { type: 'disabled' } } : {}),
+          }),
+        });
+
+      let resp = await callArk(true);
+      if (resp.status === 400) {
+        const errBody = await resp.text().catch(() => '');
+        if (errBody.includes('thinking')) {
+          resp = await callArk(false);
+        } else {
+          const err = new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
+          (err as Error & { statusCode?: number }).statusCode = resp.status;
+          throw err;
+        }
+      }
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
-        const err = new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
+        const trimmed = errBody.trim();
+        const message =
+          trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')
+            ? resp.status === 504
+              ? 'AI 分析请求超时（504），请点击重试。'
+              : `AI 服务网关异常（${resp.status}），请稍后重试。`
+            : `火山方舟 API 请求失败 (${resp.status}): ${trimmed || resp.statusText}`;
+        const err = new Error(message);
         (err as Error & { statusCode?: number }).statusCode = resp.status;
         throw err;
       }
@@ -249,7 +271,7 @@ export async function generateMonthlyConsumptionSummary(
         }
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+      await new Promise((resolve) => setTimeout(resolve, attempt * 800));
     }
   }
 

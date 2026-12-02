@@ -74,6 +74,20 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
+function sanitizeUpstreamError(status: number, bodyText: string, statusText: string): string {
+  const trimmed = bodyText.trim();
+  if (!trimmed) {
+    return `火山方舟 API 请求失败 (${status}): ${statusText || '未知错误'}`;
+  }
+  if (trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')) {
+    if (status === 504) {
+      return 'AI 分析请求超时（504），请点击重试。';
+    }
+    return `AI 服务网关异常（${status}），请稍后重试。`;
+  }
+  return `火山方舟 API 请求失败 (${status}): ${trimmed.slice(0, 300)}`;
+}
+
 function validateMonthlySummaryRequest(
   body: unknown,
 ): { ok: true; data: MonthlySummaryRequest } | { ok: false; error: string } {
@@ -152,11 +166,55 @@ function readEnvValue(contextEnv: EdgeOneEnv, key: keyof EdgeOneEnv): string {
   return typeof fromProcess === 'string' ? fromProcess.trim() : '';
 }
 
+function parseSseText(rawBody: string): string {
+  let content = '';
+  for (const rawLine of rawBody.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || !line.startsWith('data:')) continue;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(dataStr) as {
+        error?: { message?: string };
+        choices?: Array<{
+          delta?: { content?: string };
+          message?: { content?: string };
+        }>;
+      };
+      if (parsed.error?.message) {
+        throw new Error(parsed.error.message);
+      }
+      const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content;
+      if (typeof delta === 'string' && delta.length > 0) {
+        content += delta;
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes('JSON')) {
+        throw err;
+      }
+    }
+  }
+
+  if (content.trim()) {
+    return content.trim();
+  }
+
+  try {
+    const direct = JSON.parse(rawBody) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return direct.choices?.[0]?.message?.content?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
 function postJsonIpv4(
   urlString: string,
   headers: Record<string, string>,
   bodyStr: string,
-  timeoutMs = 22_000,
+  connectTimeoutMs = 4_000,
+  readTimeoutMs = 22_000,
 ): Promise<{ status: number; statusText: string; text: string }> {
   return new Promise((resolve, reject) => {
     const parsedUrl = new URL(urlString);
@@ -175,7 +233,7 @@ function postJsonIpv4(
           ...headers,
           'Content-Length': String(Buffer.byteLength(bodyStr, 'utf8')),
         },
-        timeout: timeoutMs,
+        timeout: readTimeoutMs,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -192,8 +250,34 @@ function postJsonIpv4(
       },
     );
 
+    let connected = false;
+    const connectTimer = setTimeout(() => {
+      if (!connected) {
+        const timeoutErr = new Error(`连接火山方舟网络超时 (${connectTimeoutMs}ms)`) as Error & {
+          code?: string;
+          statusCode?: number;
+        };
+        timeoutErr.code = 'ETIMEDOUT';
+        timeoutErr.statusCode = 504;
+        req.destroy(timeoutErr);
+      }
+    }, connectTimeoutMs);
+
+    req.on('socket', (socket) => {
+      if (!socket.connecting) {
+        connected = true;
+        clearTimeout(connectTimer);
+        return;
+      }
+      socket.once('connect', () => {
+        connected = true;
+        clearTimeout(connectTimer);
+      });
+    });
+
     req.on('timeout', () => {
-      const timeoutErr = new Error(`连接火山方舟超时 (${timeoutMs}ms)`) as Error & {
+      clearTimeout(connectTimer);
+      const timeoutErr = new Error(`请求火山方舟响应超时 (${readTimeoutMs}ms)`) as Error & {
         code?: string;
         statusCode?: number;
       };
@@ -203,6 +287,7 @@ function postJsonIpv4(
     });
 
     req.on('error', (err) => {
+      clearTimeout(connectTimer);
       reject(err);
     });
 
@@ -314,55 +399,51 @@ async function generateSummary(
   ].join('\n');
 
   const endpoint = `${baseURL.replace(/\/+$/, '')}/chat/completions`;
-  const requestBody = JSON.stringify({
-    model,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
-    temperature: 0.3,
-    response_format: { type: 'json_object' },
-  });
+  const buildBody = (withThinkingDisabled: boolean) =>
+    JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.3,
+      max_tokens: 1200,
+      stream: true,
+      response_format: { type: 'json_object' },
+      ...(withThinkingDisabled ? { thinking: { type: 'disabled' } } : {}),
+    });
 
-  let rawText = '';
-  const maxAttempts = 2;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const resp = await postJsonIpv4(
-        endpoint,
-        {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        requestBody,
-        20_000,
-      );
+  let resp = await postJsonIpv4(
+    endpoint,
+    {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    buildBody(true),
+    2_500,
+    22_000,
+  );
 
-      if (resp.status < 200 || resp.status >= 300) {
-        const err = new Error(
-          `火山方舟 API 请求失败 (${resp.status}): ${resp.text || resp.statusText}`,
-        );
-        (err as Error & { statusCode?: number }).statusCode = resp.status;
-        throw err;
-      }
-
-      const data = JSON.parse(resp.text) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      rawText = data.choices?.[0]?.message?.content?.trim() ?? '';
-      if (rawText) break;
-    } catch (err) {
-      const { statusCode } = formatErrorDetails(err);
-      if (
-        (statusCode && statusCode >= 400 && statusCode < 500 && statusCode !== 429) ||
-        attempt === maxAttempts
-      ) {
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    }
+  if (resp.status === 400 && resp.text.includes('thinking')) {
+    resp = await postJsonIpv4(
+      endpoint,
+      {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      buildBody(false),
+      2_500,
+      22_000,
+    );
   }
 
+  if (resp.status < 200 || resp.status >= 300) {
+    const err = new Error(sanitizeUpstreamError(resp.status, resp.text, resp.statusText));
+    (err as Error & { statusCode?: number }).statusCode = resp.status;
+    throw err;
+  }
+
+  const rawText = parseSseText(resp.text);
   if (!rawText) {
     throw new Error('火山方舟 AI 未返回有效响应，请稍后重试。');
   }

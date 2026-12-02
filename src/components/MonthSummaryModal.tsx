@@ -197,6 +197,10 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
         const { response, isJson, payload } = result;
 
+        if (payload?.error) {
+          throw new Error(payload.error);
+        }
+
         if (response.ok && (!isJson || !payload?.summary)) {
           throw new Error('AI 服务未就绪，请检查部署配置');
         }
@@ -208,7 +212,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
         }
 
         if (!response.ok || !payload?.summary) {
-          throw new Error(payload?.error || `分析请求失败（${response.status}）`);
+          throw new Error(`分析请求失败（${response.status}）`);
         }
 
         if (controller.signal.aborted) return;
