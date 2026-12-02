@@ -1,0 +1,504 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, X } from 'lucide-react';
+import type { Expense, MonthlyAiSummary } from '../types/expense';
+import {
+  addMonthsToYm,
+  formatChineseMonth,
+  formatChineseShortDate,
+  formatCurrencyExact,
+  getMonthKey,
+} from '../utils/date';
+
+interface MonthSummaryModalProps {
+  isOpen: boolean;
+  year: number;
+  monthIndex: number;
+  expenses: Expense[];
+  onClose: () => void;
+}
+
+interface CachedSummaryRecord {
+  signature: string;
+  updatedAt: number;
+  summary: MonthlyAiSummary;
+}
+
+const SUMMARY_CACHE_KEY = 'daxi_ledger_ai_summary_v1';
+
+function buildExpenseSignature(items: Expense[]): string {
+  const sorted = [...items].sort((a, b) =>
+    a.date === b.date ? a.id.localeCompare(b.id) : a.date.localeCompare(b.date),
+  );
+  return sorted
+    .map((item) => `${item.date}:${item.title}:${item.amount.toFixed(2)}`)
+    .join('|');
+}
+
+function readCachedSummary(monthKey: string): CachedSummaryRecord | null {
+  try {
+    const raw = window.localStorage.getItem(SUMMARY_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, CachedSummaryRecord>;
+    return parsed?.[monthKey] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedSummary(monthKey: string, record: CachedSummaryRecord): void {
+  try {
+    const raw = window.localStorage.getItem(SUMMARY_CACHE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, CachedSummaryRecord>) : {};
+    parsed[monthKey] = record;
+    window.localStorage.setItem(SUMMARY_CACHE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
+  isOpen,
+  year,
+  monthIndex,
+  expenses,
+  onClose,
+}) => {
+  const monthKey = getMonthKey(year, monthIndex);
+  const monthLabel = formatChineseMonth(year, monthIndex);
+
+  const prevYm = useMemo(() => addMonthsToYm(year, monthIndex, -1), [year, monthIndex]);
+  const prevMonthKey = getMonthKey(prevYm.year, prevYm.monthIndex);
+
+  const {
+    monthExpenses,
+    monthTotal,
+    previousMonthTotal,
+    activeDays,
+    dailyAverage,
+    peakDay,
+    topExpense,
+    signature,
+  } = useMemo(() => {
+    const currentItems: Expense[] = [];
+    let currentSum = 0;
+    let prevSum = 0;
+    const dayMap = new Map<string, number>();
+
+    for (const item of expenses) {
+      if (item.date.startsWith(monthKey)) {
+        currentItems.push(item);
+        currentSum += item.amount;
+        dayMap.set(item.date, (dayMap.get(item.date) ?? 0) + item.amount);
+      } else if (item.date.startsWith(prevMonthKey)) {
+        prevSum += item.amount;
+      }
+    }
+
+    let bestDay: { date: string; total: number } | null = null;
+    for (const [date, sum] of dayMap.entries()) {
+      if (!bestDay || sum > bestDay.total) {
+        bestDay = { date, total: sum };
+      }
+    }
+
+    let maxItem: Expense | null = null;
+    for (const item of currentItems) {
+      if (!maxItem || item.amount > maxItem.amount) {
+        maxItem = item;
+      }
+    }
+
+    const daysCount = dayMap.size;
+    return {
+      monthExpenses: currentItems,
+      monthTotal: Math.round(currentSum * 100) / 100,
+      previousMonthTotal: Math.round(prevSum * 100) / 100,
+      activeDays: daysCount,
+      dailyAverage: daysCount > 0 ? Math.round((currentSum / daysCount) * 100) / 100 : 0,
+      peakDay: bestDay,
+      topExpense: maxItem,
+      signature: buildExpenseSignature(currentItems),
+    };
+  }, [expenses, monthKey, prevMonthKey]);
+
+  const [summary, setSummary] = useState<MonthlyAiSummary | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const requestSummary = useCallback(
+    async (forceRefresh = false) => {
+      if (monthExpenses.length === 0) {
+        setSummary(null);
+        setError(null);
+        setLoading(false);
+        return;
+      }
+
+      if (!forceRefresh) {
+        const cached = readCachedSummary(monthKey);
+        if (cached && cached.signature === signature) {
+          setSummary(cached.summary);
+          setError(null);
+          setLoading(false);
+          return;
+        }
+      }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const postSummary = async (endpoint: string) => {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              monthKey,
+              monthLabel,
+              expenses: monthExpenses.map((item) => ({
+                date: item.date,
+                title: item.title,
+                amount: item.amount,
+              })),
+              previousMonthTotal: previousMonthTotal > 0 ? previousMonthTotal : undefined,
+            }),
+          });
+
+          const contentType = response.headers.get('content-type') || '';
+          const isJson = contentType.toLowerCase().includes('application/json');
+          const payload = isJson
+            ? ((await response.json().catch(() => null)) as {
+                summary?: MonthlyAiSummary;
+                error?: string;
+              } | null)
+            : null;
+          return { response, isJson, payload };
+        };
+
+        let result = await postSummary('/api/ai/monthly-summary');
+        const missingKeyError = result.payload?.error?.includes('未检测到 ARK_API_KEY');
+        const shouldTryEdgeFallback =
+          !missingKeyError &&
+          ((result.response.ok && (!result.isJson || !result.payload?.summary)) ||
+            result.response.status >= 500);
+
+        if (shouldTryEdgeFallback) {
+          const edgeResult = await postSummary('/api/ai/edge-summary').catch(() => null);
+          if (edgeResult && edgeResult.isJson && edgeResult.response.status !== 404) {
+            result = edgeResult;
+          }
+        }
+
+        const { response, isJson, payload } = result;
+
+        if (payload?.error) {
+          throw new Error(payload.error);
+        }
+
+        if (response.ok && (!isJson || !payload?.summary)) {
+          throw new Error('AI 服务未就绪，请检查部署配置');
+        }
+
+        if (!isJson) {
+          throw new Error(
+            `服务端响应异常（${response.status}），请检查环境变量 ARK_API_KEY 或平台函数日志`,
+          );
+        }
+
+        if (!response.ok || !payload?.summary) {
+          throw new Error(`分析请求失败（${response.status}）`);
+        }
+
+        if (controller.signal.aborted) return;
+
+        setSummary(payload.summary);
+        setError(null);
+        writeCachedSummary(monthKey, {
+          signature,
+          updatedAt: Date.now(),
+          summary: payload.summary,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        setError(err instanceof Error ? err.message : 'AI 分析失败，请稍后重试');
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [monthExpenses, monthKey, monthLabel, previousMonthTotal, signature],
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      abortControllerRef.current?.abort();
+      return;
+    }
+    void requestSummary(false);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [isOpen, requestSummary]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  const momDiffPct =
+    previousMonthTotal > 0
+      ? Math.round(((monthTotal - previousMonthTotal) / previousMonthTotal) * 1000) / 10
+      : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-950/45 backdrop-blur-xs sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${monthLabel} AI 消费分析`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+        {/* Mobile Sheet Handle */}
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-slate-200" />
+        </div>
+
+        {/* Sticky Header */}
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-white shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+              {monthLabel} 消费总结
+            </h2>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-num">
+              <span>{activeDays} 天记账</span>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span>共 {monthExpenses.length} 笔</span>
+              {momDiffPct !== null && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <span>
+                    较上月 {momDiffPct >= 0 ? `+${momDiffPct}%` : `${momDiffPct}%`}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {monthExpenses.length > 0 && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void requestSummary(true)}
+                className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>重新分析</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭分析弹窗"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="overflow-y-auto flex-1 px-4 sm:px-6 py-5 space-y-6">
+          {/* Deterministic Monthly Metrics Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-xl overflow-hidden">
+            <div className="bg-white p-3.5">
+              <div className="text-[11px] text-slate-500">本月总支出</div>
+              <div className="mt-1 font-num text-base sm:text-lg font-bold text-emerald-800 truncate">
+                {formatCurrencyExact(monthTotal)}
+              </div>
+            </div>
+
+            <div className="bg-white p-3.5">
+              <div className="text-[11px] text-slate-500">记账日均</div>
+              <div className="mt-1 font-num text-base sm:text-lg font-bold text-slate-900 truncate">
+                {formatCurrencyExact(dailyAverage)}
+              </div>
+            </div>
+
+            <div className="bg-white p-3.5">
+              <div className="text-[11px] text-slate-500">
+                单日最高{peakDay ? ` · ${formatChineseShortDate(peakDay.date)}` : ''}
+              </div>
+              <div className="mt-1 font-num text-base sm:text-lg font-bold text-slate-900 truncate">
+                {peakDay ? formatCurrencyExact(peakDay.total) : '¥0.00'}
+              </div>
+            </div>
+
+            <div className="bg-white p-3.5">
+              <div className="text-[11px] text-slate-500 truncate">
+                单笔最高{topExpense ? ` · ${topExpense.title}` : ''}
+              </div>
+              <div className="mt-1 font-num text-base sm:text-lg font-bold text-slate-900 truncate">
+                {topExpense ? formatCurrencyExact(topExpense.amount) : '¥0.00'}
+              </div>
+            </div>
+          </div>
+
+          {/* Empty Month State */}
+          {monthExpenses.length === 0 ? (
+            <div className="py-10 text-center text-sm text-slate-400">
+              本月暂无消费记录，在日历点击任意日期记账后即可生成 AI 分析。
+            </div>
+          ) : loading ? (
+            /* Loading State */
+            <div className="space-y-4 py-2" aria-live="polite">
+              <div className="text-xs font-medium text-slate-500">
+                正在分析 {monthLabel} {monthExpenses.length} 笔消费明细...
+              </div>
+              <div className="space-y-2.5">
+                <div className="h-5 w-3/4 rounded bg-slate-100" />
+                <div className="h-4 w-full rounded bg-slate-100" />
+                <div className="h-4 w-5/6 rounded bg-slate-100" />
+              </div>
+              <div className="pt-2 space-y-3">
+                <div className="h-9 w-full rounded-lg bg-slate-100" />
+                <div className="h-9 w-full rounded-lg bg-slate-100" />
+                <div className="h-9 w-full rounded-lg bg-slate-100" />
+              </div>
+            </div>
+          ) : error ? (
+            /* Error State */
+            <div className="border border-rose-200 bg-rose-50/70 rounded-xl p-4 space-y-3">
+              <div className="text-sm font-medium text-rose-900">{error}</div>
+              <button
+                type="button"
+                onClick={() => void requestSummary(true)}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-900 text-white text-xs font-medium"
+              >
+                重试分析
+              </button>
+            </div>
+          ) : summary ? (
+            <>
+              {/* Headline & Narrative Overview */}
+              <div className="space-y-2">
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-snug text-balance">
+                  {summary.headline}
+                </h3>
+                <p className="text-sm text-slate-600 leading-relaxed">{summary.overview}</p>
+              </div>
+
+              {/* Category Breakdown */}
+              {summary.categories.length > 0 && (
+                <div className="border-t border-slate-100 pt-5 space-y-3.5">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span className="font-semibold text-slate-800">消费结构拆解</span>
+                    <span className="font-num">金额与占比</span>
+                  </div>
+
+                  <div className="space-y-3.5">
+                    {summary.categories.map((cat, idx) => {
+                      const barWidth = Math.max(4, Math.min(100, cat.percentage));
+                      return (
+                        <div key={`${cat.name}-${idx}`} className="space-y-1.5">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <div className="min-w-0 flex items-baseline gap-2">
+                              <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+                                {cat.name}
+                              </span>
+                              {cat.items.length > 0 && (
+                                <span className="text-xs text-slate-400 truncate">
+                                  {cat.items.join(' · ')}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-baseline gap-2.5 shrink-0 font-num">
+                              <span className="text-xs text-slate-500">
+                                {cat.percentage.toFixed(1)}%
+                              </span>
+                              <span className="text-sm font-semibold text-slate-900">
+                                {formatCurrencyExact(cat.total)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                idx === 0 ? 'bg-emerald-800' : 'bg-slate-800'
+                              }`}
+                              style={{ width: `${barWidth}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Concrete Highlights */}
+              {summary.highlights.length > 0 && (
+                <div className="border-t border-slate-100 pt-5 space-y-3">
+                  <div className="text-xs font-semibold text-slate-800">关键消费洞察</div>
+                  <ol className="divide-y divide-slate-100">
+                    {summary.highlights.map((item, idx) => (
+                      <li key={idx} className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
+                        <span className="font-num text-xs font-semibold text-emerald-800 shrink-0 mt-0.5">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="text-sm text-slate-700 leading-relaxed">{item}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
+              {/* Actionable Suggestions */}
+              {summary.suggestions.length > 0 && (
+                <div className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-900">下月优化建议</div>
+                  <ol className="space-y-2">
+                    {summary.suggestions.map((tip, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5">
+                        <span className="font-num text-xs font-semibold text-slate-500 shrink-0 mt-0.5">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="text-sm text-slate-700 leading-relaxed">{tip}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};

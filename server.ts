@@ -13,6 +13,10 @@ import {
   verifyPassword,
   verifySessionToken,
 } from './server/auth.ts';
+import {
+  generateMonthlyConsumptionSummary,
+  validateMonthlySummaryRequest,
+} from './server/aiSummary.ts';
 import { createLedgerDatabase, generateExpenseId } from './server/db.ts';
 
 dotenv.config();
@@ -105,11 +109,57 @@ async function startServer() {
 
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '128kb' }));
 
   // Health endpoint (non-sensitive mode indicator only)
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, dbMode: db.mode });
+  });
+
+  // AI monthly consumption analysis endpoint
+  app.post('/api/ai/monthly-summary', async (req, res) => {
+    const parsed = validateMonthlySummaryRequest(req.body);
+    if (!parsed.ok) {
+      res.status(400).json({ error: parsed.error });
+      return;
+    }
+
+    try {
+      const summary = await generateMonthlyConsumptionSummary(parsed.data);
+      res.json({ summary });
+    } catch (err) {
+      console.error('[AI Summary] Error:', err);
+      const errObj = err as { status?: number; statusCode?: number; message?: string };
+      const msg = errObj?.message || 'AI 分析失败，请稍后重试';
+      const upstreamStatus = errObj?.statusCode || errObj?.status;
+
+      if (
+        upstreamStatus === 403 ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('API_KEY_INVALID')
+      ) {
+        res.status(403).json({
+          error: 'Gemini API 密钥无效或无权限，请在 Settings > Secrets 中检查 GEMINI_API_KEY。',
+        });
+        return;
+      }
+      if (upstreamStatus === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'AI 请求配额已达上限，请稍后再试。',
+        });
+        return;
+      }
+      if (upstreamStatus === 503 || msg.includes('UNAVAILABLE')) {
+        res.status(503).json({
+          error: 'AI 模型当前请求较多，请稍后点击重试。',
+        });
+        return;
+      }
+
+      res.status(upstreamStatus && upstreamStatus >= 400 && upstreamStatus < 600 ? upstreamStatus : 500).json({
+        error: msg,
+      });
+    }
   });
 
   // Register new account
@@ -347,7 +397,7 @@ async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get(/^(?!\/api\/)/, (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {

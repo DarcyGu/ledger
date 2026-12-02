@@ -1,6 +1,6 @@
 import React, { useMemo, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
-import { CalendarDays, ChevronLeft, ChevronRight, List } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronLeft, ChevronRight, List } from 'lucide-react';
 import type { Expense } from '../types/expense';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
@@ -29,6 +29,7 @@ interface MonthCalendarProps {
   onChangeMonth: (delta: number) => void;
   onJumpToCurrentMonth: () => void;
   onSelectDate: (dateKey: string) => void;
+  onOpenMonthSummary: () => void;
 }
 
 const SWIPE_DISTANCE_THRESHOLD = 52;
@@ -52,6 +53,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   onChangeMonth,
   onJumpToCurrentMonth,
   onSelectDate,
+  onOpenMonthSummary,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const isDraggingRef = useRef(false);
@@ -185,40 +187,51 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           )}
         </div>
 
-        <div className="w-full sm:w-auto sm:flex-1 flex items-center justify-between gap-3">
-          {/* Calendar / List Segmented Toggle */}
-          <div
-            role="tablist"
-            aria-label="显示模式切换"
-            className="flex items-center gap-0.5 p-1 bg-slate-100 rounded-xl"
-          >
+        <div className="w-full sm:w-auto sm:flex-1 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2">
+            {/* Calendar / List Segmented Toggle */}
+            <div
+              role="tablist"
+              aria-label="显示模式切换"
+              className="flex items-center gap-0.5 p-1 bg-slate-100 rounded-xl"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={displayMode === 'calendar'}
+                onClick={() => onChangeDisplayMode('calendar')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                  displayMode === 'calendar'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500'
+                }`}
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>日历</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={displayMode === 'list'}
+                onClick={() => onChangeDisplayMode('list')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                  displayMode === 'list'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>列表</span>
+              </button>
+            </div>
+
             <button
               type="button"
-              role="tab"
-              aria-selected={displayMode === 'calendar'}
-              onClick={() => onChangeDisplayMode('calendar')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
-                displayMode === 'calendar'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500'
-              }`}
+              onClick={onOpenMonthSummary}
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-medium whitespace-nowrap shrink-0 active:scale-[0.98] transition-transform"
             >
-              <CalendarDays className="w-3.5 h-3.5" />
-              <span>日历</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={displayMode === 'list'}
-              onClick={() => onChangeDisplayMode('list')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
-                displayMode === 'list'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>列表</span>
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>AI总结</span>
             </button>
           </div>
 

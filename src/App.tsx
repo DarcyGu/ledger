@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { DayDetailModal } from './components/DayDetailModal';
 import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
+import { MonthSummaryModal } from './components/MonthSummaryModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { SEED_EXPENSES } from './data/seedExpenses';
 import type { Expense } from './types/expense';
@@ -29,15 +30,21 @@ function loadInitialExpenses(): Expense[] {
             typeof item.title === 'string' &&
             typeof item.amount === 'number',
         )
-        .map((item) => ({
-          id: item.id,
-          date: item.date,
-          title:
-            item.id === 'init-1125-10' && item.title === '學食'
-              ? '零食'
-              : item.title,
-          amount: item.amount,
-        }));
+        .map((item) => {
+          let title = item.title;
+          if (item.id === 'init-1125-10' && title === '學食') {
+            title = '零食';
+          }
+          if (item.id === 'init-1125-5' && title === '和') {
+            title = '暖宝宝';
+          }
+          return {
+            id: item.id,
+            date: item.date,
+            title,
+            amount: item.amount,
+          };
+        });
     }
   } catch {
     // Fallback to seed data
@@ -58,6 +65,7 @@ export default function App() {
   });
   const [monthDirection, setMonthDirection] = useState<number>(1);
   const [modalDateKey, setModalDateKey] = useState<string | null>(null);
+  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
 
   // Undo Delete Toast State
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
@@ -143,6 +151,7 @@ export default function App() {
           onChangeMonth={handleChangeMonth}
           onJumpToCurrentMonth={handleJumpToCurrentMonth}
           onSelectDate={handleOpenDayModal}
+          onOpenMonthSummary={() => setIsSummaryOpen(true)}
         />
       </main>
 
@@ -153,6 +162,14 @@ export default function App() {
         onAddRow={handleAddRow}
         onUpdateRow={handleUpdateRow}
         onDeleteRow={handleDeleteRow}
+      />
+
+      <MonthSummaryModal
+        isOpen={isSummaryOpen}
+        year={activeYm.year}
+        monthIndex={activeYm.monthIndex}
+        expenses={expenses}
+        onClose={() => setIsSummaryOpen(false)}
       />
 
       {/* Undo Toast */}
