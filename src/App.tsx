@@ -181,7 +181,15 @@ export default function App() {
     }
   }, [audMode]);
 
+  const audRateInfoRef = useRef(audRateInfo);
+  audRateInfoRef.current = audRateInfo;
+  const isRefreshingRateRef = useRef(false);
+  const lastAutoRateAttemptRef = useRef(0);
+
   const refreshAudRate = useCallback(async () => {
+    if (isRefreshingRateRef.current) return;
+    isRefreshingRateRef.current = true;
+    lastAutoRateAttemptRef.current = Date.now();
     setIsRefreshingRate(true);
     try {
       const info = await fetchAudCnyRateApi();
@@ -196,6 +204,7 @@ export default function App() {
     } catch {
       // Keep last cached or fallback rate
     } finally {
+      isRefreshingRateRef.current = false;
       setIsRefreshingRate(false);
     }
   }, []);
@@ -209,13 +218,16 @@ export default function App() {
 
   useEffect(() => {
     if (!audMode && !hasAudExpense) return;
+    const now = Date.now();
+    if (now - lastAutoRateAttemptRef.current < 60_000) return;
+    const currentInfo = audRateInfoRef.current;
     const isStale =
-      audRateInfo.isFallback ||
-      Date.now() - audRateInfo.updatedAt > RATE_REFRESH_INTERVAL_MS;
+      currentInfo.isFallback ||
+      now - currentInfo.updatedAt > RATE_REFRESH_INTERVAL_MS;
     if (isStale) {
       void refreshAudRate();
     }
-  }, [audMode, audRateInfo.isFallback, audRateInfo.updatedAt, hasAudExpense, refreshAudRate]);
+  }, [audMode, hasAudExpense, refreshAudRate]);
 
   const handleToggleAudMode = useCallback(
     (enabled: boolean) => {
