@@ -3,6 +3,16 @@ export interface Expense {
   date: string; // YYYY-MM-DD
   title: string;
   amount: number;
+  userId?: string;
+  ownerName?: string;
+  isMine?: boolean;
+}
+
+export type OwnerFilter = 'mine' | 'partner';
+
+export interface PartnerInfo {
+  id: string;
+  username: string;
 }
 
 export type AppView = 'calendar' | 'day';

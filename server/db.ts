@@ -8,6 +8,7 @@ export interface StoredUser {
   username: string;
   normalizedUsername: string;
   passwordHash: string;
+  partnerId?: string;
   createdAt: string;
 }
 
@@ -17,11 +18,19 @@ export interface SessionRecord {
   expiresAt: Date;
 }
 
+export interface PartnerInfo {
+  id: string;
+  username: string;
+}
+
 export interface ExpenseRecord {
   id: string;
   date: string;
   title: string;
   amount: number;
+  userId?: string;
+  ownerName?: string;
+  isMine?: boolean;
 }
 
 export interface LedgerDatabase {
@@ -34,6 +43,7 @@ export interface LedgerDatabase {
     passwordHash: string;
   }): Promise<boolean>;
   findUserByNormalizedUsername(normalizedUsername: string): Promise<StoredUser | null>;
+  findUserById(userId: string): Promise<StoredUser | null>;
   createSession(params: {
     tokenHash: string;
     userId: string;
@@ -43,6 +53,24 @@ export interface LedgerDatabase {
   findValidSession(tokenHash: string): Promise<SessionRecord | null>;
   deleteSession(tokenHash: string): Promise<void>;
   listExpensesByUser(userId: string): Promise<ExpenseRecord[]>;
+  listExpensesWithPartner(user: {
+    id: string;
+    username: string;
+  }): Promise<{ expenses: ExpenseRecord[]; partner: PartnerInfo | null }>;
+  syncExpenses(
+    userId: string,
+    items: Array<{ id?: string; date: string; title: string; amount: number }>,
+  ): Promise<number>;
+  getPartnerInfo(userId: string): Promise<PartnerInfo | null>;
+  createPairCode(user: {
+    id: string;
+    username: string;
+  }): Promise<{ code: string; expiresInSeconds: number }>;
+  joinPairCode(
+    userId: string,
+    code: string,
+  ): Promise<{ ok: true; partner: PartnerInfo } | { ok: false; status: number; error: string }>;
+  unpairUser(userId: string): Promise<void>;
   createExpense(params: {
     id: string;
     userId: string;
@@ -85,11 +113,19 @@ function extractEnvFromApiKey(apiKey: string): string | null {
   }
 }
 
+const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PAIR_TTL_SECONDS = 60 * 15;
+
 class MemoryLedgerDatabase implements LedgerDatabase {
   public readonly mode: DbBackendMode = 'memory';
   private readonly users = new Map<string, StoredUser>();
+  private readonly usersById = new Map<string, StoredUser>();
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly expenses = new Map<string, ExpenseRecord[]>();
+  private readonly pairCodes = new Map<
+    string,
+    { userId: string; username: string; expiresAt: number }
+  >();
 
   async init(): Promise<void> {
     // No initialization needed for in-memory preview fallback
@@ -104,10 +140,12 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     if (this.users.has(params.normalizedUsername)) {
       return false;
     }
-    this.users.set(params.normalizedUsername, {
+    const user: StoredUser = {
       ...params,
       createdAt: new Date().toISOString(),
-    });
+    };
+    this.users.set(params.normalizedUsername, user);
+    this.usersById.set(params.id, user);
     this.expenses.set(params.id, []);
     return true;
   }
@@ -116,6 +154,10 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     normalizedUsername: string,
   ): Promise<StoredUser | null> {
     return this.users.get(normalizedUsername) ?? null;
+  }
+
+  async findUserById(userId: string): Promise<StoredUser | null> {
+    return this.usersById.get(userId) ?? null;
   }
 
   async createSession(params: {
@@ -145,8 +187,137 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     this.sessions.delete(tokenHash);
   }
 
+  async getPartnerInfo(userId: string): Promise<PartnerInfo | null> {
+    const user = this.usersById.get(userId);
+    if (!user?.partnerId) return null;
+    const partner = this.usersById.get(user.partnerId);
+    if (!partner) return null;
+    return { id: partner.id, username: partner.username };
+  }
+
+  async createPairCode(user: {
+    id: string;
+    username: string;
+  }): Promise<{ code: string; expiresInSeconds: number }> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      let code = '';
+      const bytes = crypto.randomBytes(6);
+      for (let i = 0; i < 6; i++) {
+        code += PAIR_ALPHABET[bytes[i] % PAIR_ALPHABET.length];
+      }
+      const existing = this.pairCodes.get(code);
+      if (!existing || existing.expiresAt <= Date.now()) {
+        this.pairCodes.set(code, {
+          userId: user.id,
+          username: user.username,
+          expiresAt: Date.now() + PAIR_TTL_SECONDS * 1000,
+        });
+        return { code, expiresInSeconds: PAIR_TTL_SECONDS };
+      }
+    }
+    throw new Error('生成配对码失败，请稍后重试');
+  }
+
+  async joinPairCode(
+    userId: string,
+    rawCode: string,
+  ): Promise<
+    { ok: true; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    const code = rawCode.trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(code)) {
+      return { ok: false, status: 400, error: '请输入 6 位有效配对码' };
+    }
+    const entry = this.pairCodes.get(code);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      this.pairCodes.delete(code);
+      return { ok: false, status: 404, error: '配对码不存在或已过期' };
+    }
+    if (entry.userId === userId) {
+      return { ok: false, status: 400, error: '不能与自己配对' };
+    }
+
+    const currentUser = this.usersById.get(userId);
+    const creator = this.usersById.get(entry.userId);
+    if (!currentUser || !creator) {
+      return { ok: false, status: 404, error: '发起配对的账号不存在' };
+    }
+    if (currentUser.partnerId && currentUser.partnerId !== creator.id) {
+      return { ok: false, status: 409, error: '你已绑定其他共享账号，请先解除绑定' };
+    }
+    if (creator.partnerId && creator.partnerId !== currentUser.id) {
+      return { ok: false, status: 409, error: '对方已绑定其他共享账号' };
+    }
+
+    currentUser.partnerId = creator.id;
+    creator.partnerId = currentUser.id;
+    this.pairCodes.delete(code);
+    return { ok: true, partner: { id: creator.id, username: creator.username } };
+  }
+
+  async unpairUser(userId: string): Promise<void> {
+    const user = this.usersById.get(userId);
+    if (!user) return;
+    const oldPartnerId = user.partnerId;
+    delete user.partnerId;
+    if (oldPartnerId) {
+      const partner = this.usersById.get(oldPartnerId);
+      if (partner && partner.partnerId === userId) {
+        delete partner.partnerId;
+      }
+    }
+  }
+
   async listExpensesByUser(userId: string): Promise<ExpenseRecord[]> {
     return [...(this.expenses.get(userId) ?? [])];
+  }
+
+  async listExpensesWithPartner(user: {
+    id: string;
+    username: string;
+  }): Promise<{ expenses: ExpenseRecord[]; partner: PartnerInfo | null }> {
+    const partner = await this.getPartnerInfo(user.id);
+    const mine = (this.expenses.get(user.id) ?? []).map((item) => ({
+      ...item,
+      userId: user.id,
+      ownerName: user.username,
+      isMine: true,
+    }));
+    const theirs = partner
+      ? (this.expenses.get(partner.id) ?? []).map((item) => ({
+          ...item,
+          userId: partner.id,
+          ownerName: partner.username,
+          isMine: false,
+        }))
+      : [];
+    const merged = [...mine, ...theirs].sort((a, b) => a.date.localeCompare(b.date));
+    return { expenses: merged, partner };
+  }
+
+  async syncExpenses(
+    userId: string,
+    items: Array<{ id?: string; date: string; title: string; amount: number }>,
+  ): Promise<number> {
+    const list = this.expenses.get(userId) ?? [];
+    const byId = new Map(list.map((item) => [item.id, item]));
+    let count = 0;
+    for (let i = 0; i < items.length; i++) {
+      const raw = items[i];
+      const id =
+        raw.id && raw.id.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(raw.id)
+          ? raw.id
+          : `sync-${Date.now()}-${i}-${crypto.randomBytes(3).toString('hex')}`;
+      byId.set(id, {
+        id,
+        date: raw.date,
+        title: raw.title,
+        amount: Math.round(raw.amount * 100) / 100,
+      });
+      count++;
+    }
+    this.expenses.set(userId, Array.from(byId.values()));
+    return count;
   }
 
   async createExpense(params: {
@@ -157,13 +328,22 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     amount: number;
   }): Promise<ExpenseRecord> {
     const list = this.expenses.get(params.userId) ?? [];
+    const user = this.usersById.get(params.userId);
     const created: ExpenseRecord = {
       id: params.id,
       date: params.date,
       title: params.title,
       amount: params.amount,
+      userId: params.userId,
+      ownerName: user?.username,
+      isMine: true,
     };
-    list.push(created);
+    list.push({
+      id: params.id,
+      date: params.date,
+      title: params.title,
+      amount: params.amount,
+    });
     this.expenses.set(params.userId, list);
     return created;
   }
@@ -179,14 +359,20 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const index = list.findIndex((item) => item.id === params.id);
     if (index === -1) return null;
     const current = list[index];
-    const updated: ExpenseRecord = {
+    const updatedBase: ExpenseRecord = {
       ...current,
       date: params.date ?? current.date,
       title: params.title ?? current.title,
       amount: params.amount ?? current.amount,
     };
-    list[index] = updated;
-    return updated;
+    list[index] = updatedBase;
+    const user = this.usersById.get(params.userId);
+    return {
+      ...updatedBase,
+      userId: params.userId,
+      ownerName: user?.username,
+      isMine: true,
+    };
   }
 
   async deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null> {
@@ -194,7 +380,13 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const index = list.findIndex((item) => item.id === id);
     if (index === -1) return null;
     const [deleted] = list.splice(index, 1);
-    return deleted;
+    const user = this.usersById.get(userId);
+    return {
+      ...deleted,
+      userId,
+      ownerName: user?.username,
+      isMine: true,
+    };
   }
 }
 
@@ -337,6 +529,90 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
       passwordHash: row.password_hash,
       createdAt: new Date(row.created_at).toISOString(),
     };
+  }
+
+  async findUserById(userId: string): Promise<StoredUser | null> {
+    const query =
+      `users?select=id,username,normalized_username,password_hash,created_at` +
+      `&id=eq.${encodeURIComponent(userId)}&limit=1`;
+    const res = await this.request<
+      Array<{
+        id: string;
+        username: string;
+        normalized_username: string;
+        password_hash: string;
+        created_at: string;
+      }>
+    >(query, { method: 'GET' });
+    this.assertOk(res.status, res.rawText, 'findUserById');
+    const row = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      normalizedUsername: row.normalized_username,
+      passwordHash: row.password_hash,
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+
+  async getPartnerInfo(): Promise<PartnerInfo | null> {
+    return null;
+  }
+
+  async createPairCode(): Promise<{ code: string; expiresInSeconds: number }> {
+    throw new Error('当前数据库模式暂不支持配对，请配置 Upstash Redis');
+  }
+
+  async joinPairCode(): Promise<
+    { ok: true; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    return {
+      ok: false,
+      status: 501,
+      error: '当前数据库模式暂不支持配对，请配置 Upstash Redis',
+    };
+  }
+
+  async unpairUser(): Promise<void> {}
+
+  async listExpensesWithPartner(user: {
+    id: string;
+    username: string;
+  }): Promise<{ expenses: ExpenseRecord[]; partner: PartnerInfo | null }> {
+    const list = await this.listExpensesByUser(user.id);
+    return {
+      expenses: list.map((item) => ({
+        ...item,
+        userId: user.id,
+        ownerName: user.username,
+        isMine: true,
+      })),
+      partner: null,
+    };
+  }
+
+  async syncExpenses(
+    userId: string,
+    items: Array<{ id?: string; date: string; title: string; amount: number }>,
+  ): Promise<number> {
+    let count = 0;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const id =
+        item.id && item.id.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(item.id)
+          ? item.id
+          : generateExpenseId();
+      await this.createExpense({
+        id,
+        userId,
+        date: item.date,
+        title: item.title,
+        amount: item.amount,
+      });
+      count++;
+    }
+    return count;
   }
 
   async createSession(params: {
@@ -646,6 +922,88 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
       passwordHash: row.password_hash,
       createdAt: new Date(row.created_at).toISOString(),
     };
+  }
+
+  async findUserById(userId: string): Promise<StoredUser | null> {
+    const result = await this.pool.query<{
+      id: string;
+      username: string;
+      normalized_username: string;
+      password_hash: string;
+      created_at: Date;
+    }>(
+      `SELECT id, username, normalized_username, password_hash, created_at FROM users WHERE id = $1 LIMIT 1`,
+      [userId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      username: row.username,
+      normalizedUsername: row.normalized_username,
+      passwordHash: row.password_hash,
+      createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+
+  async getPartnerInfo(): Promise<PartnerInfo | null> {
+    return null;
+  }
+
+  async createPairCode(): Promise<{ code: string; expiresInSeconds: number }> {
+    throw new Error('当前数据库模式暂不支持配对，请配置 Upstash Redis');
+  }
+
+  async joinPairCode(): Promise<
+    { ok: true; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    return {
+      ok: false,
+      status: 501,
+      error: '当前数据库模式暂不支持配对，请配置 Upstash Redis',
+    };
+  }
+
+  async unpairUser(): Promise<void> {}
+
+  async listExpensesWithPartner(user: {
+    id: string;
+    username: string;
+  }): Promise<{ expenses: ExpenseRecord[]; partner: PartnerInfo | null }> {
+    const list = await this.listExpensesByUser(user.id);
+    return {
+      expenses: list.map((item) => ({
+        ...item,
+        userId: user.id,
+        ownerName: user.username,
+        isMine: true,
+      })),
+      partner: null,
+    };
+  }
+
+  async syncExpenses(
+    userId: string,
+    items: Array<{ id?: string; date: string; title: string; amount: number }>,
+  ): Promise<number> {
+    let count = 0;
+    for (const item of items) {
+      const id =
+        item.id && item.id.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(item.id)
+          ? item.id
+          : generateExpenseId();
+      await this.pool.query(
+        `
+        INSERT INTO expenses (id, user_id, expense_date, title, amount)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (id) DO UPDATE SET expense_date = EXCLUDED.expense_date, title = EXCLUDED.title, amount = EXCLUDED.amount
+        WHERE expenses.user_id = $2
+        `,
+        [id, userId, item.date, item.title, item.amount],
+      );
+      count++;
+    }
+    return count;
   }
 
   async createSession(params: {

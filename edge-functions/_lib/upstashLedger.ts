@@ -1,0 +1,794 @@
+export interface UpstashEnv {
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
+  SESSION_SECRET?: string;
+}
+
+export interface EdgeRequestContext {
+  request: Request;
+  env?: UpstashEnv;
+  params?: Record<string, string>;
+}
+
+export interface StoredUserRecord {
+  id: string;
+  username: string;
+  normalizedUsername: string;
+  passwordHash: string;
+  partnerId?: string;
+  createdAt: string;
+}
+
+export interface CloudExpenseRecord {
+  id: string;
+  date: string;
+  title: string;
+  amount: number;
+  userId: string;
+  ownerName: string;
+  isMine: boolean;
+  createdAt?: string;
+}
+
+export interface PublicPartnerInfo {
+  id: string;
+  username: string;
+}
+
+const SESSION_COOKIE_NAME = 'daxi_session';
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+const PAIR_TTL_SECONDS = 60 * 15; // 15 minutes
+const USERNAME_RE = /^[a-zA-Z0-9_\-\u4e00-\u9fa5]{2,32}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const PAIR_CODE_RE = /^[A-Z0-9]{6}$/;
+const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function readEnv(contextEnv: UpstashEnv | undefined, key: keyof UpstashEnv): string {
+  const fromContext = contextEnv?.[key];
+  if (typeof fromContext === 'string' && fromContext.trim()) {
+    return fromContext.trim();
+  }
+  const fromGlobal = (globalThis as Record<string, unknown>)[key];
+  if (typeof fromGlobal === 'string' && fromGlobal.trim()) {
+    return fromGlobal.trim();
+  }
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  const fromProc = proc?.env?.[key];
+  return typeof fromProc === 'string' ? fromProc.trim() : '';
+}
+
+export interface UpstashConfig {
+  url: string;
+  token: string;
+}
+
+export function getUpstashConfig(contextEnv?: UpstashEnv): UpstashConfig | null {
+  const url = readEnv(contextEnv, 'UPSTASH_REDIS_REST_URL').replace(/\/+$/, '');
+  const token = readEnv(contextEnv, 'UPSTASH_REDIS_REST_TOKEN');
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+export function jsonResponse(
+  payload: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
+  });
+}
+
+export async function readJsonBody(request: Request): Promise<unknown> {
+  const raw = await request.text();
+  if (!raw) return null;
+  return JSON.parse(raw);
+}
+
+export function verifyMutationOrigin(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+
+  // Require either same-origin Origin header or custom AJAX header on cookie-authenticated mutations
+  const customHeader = request.headers.get('x-requested-with');
+  if (customHeader === 'fetch') {
+    return true;
+  }
+
+  const origin = request.headers.get('origin');
+  const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  if (origin && host) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return Boolean(request.headers.get('authorization')?.startsWith('Bearer '));
+}
+
+async function redisCmd<T = unknown>(
+  cfg: UpstashConfig,
+  ...args: Array<string | number>
+): Promise<T> {
+  const resp = await fetch(cfg.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(args),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Upstash Redis 请求失败 (${resp.status}): ${errText || resp.statusText}`);
+  }
+
+  const data = (await resp.json()) as { result?: T; error?: string };
+  if (data.error) {
+    throw new Error(`Upstash Redis 错误: ${data.error}`);
+  }
+  return data.result as T;
+}
+
+async function redisPipeline(
+  cfg: UpstashConfig,
+  commands: Array<Array<string | number>>,
+): Promise<Array<{ result?: unknown; error?: string }>> {
+  if (commands.length === 0) return [];
+  const resp = await fetch(`${cfg.url}/pipeline`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(commands),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Upstash Pipeline 请求失败 (${resp.status}): ${errText || resp.statusText}`);
+  }
+
+  return (await resp.json()) as Array<{ result?: unknown; error?: string }>;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    return null;
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const encoded = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export async function hashPasswordPbkdf2(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100_000, hash: 'SHA-256' },
+    keyMaterial,
+    256,
+  );
+  return `pbkdf2:${bytesToHex(salt)}:${bytesToHex(new Uint8Array(bits))}`;
+}
+
+export async function verifyPasswordPbkdf2(
+  password: string,
+  storedHash: string,
+): Promise<boolean> {
+  const parts = storedHash.split(':');
+  if (parts.length !== 3 || parts[0] !== 'pbkdf2') return false;
+  const salt = hexToBytes(parts[1]);
+  const expected = hexToBytes(parts[2]);
+  if (!salt || !expected) return false;
+
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: salt.buffer as ArrayBuffer, iterations: 100_000, hash: 'SHA-256' },
+    keyMaterial,
+    256,
+  );
+  return constantTimeEqual(new Uint8Array(bits), expected);
+}
+
+export function normalizeUsername(username: string): string {
+  return username.trim().toLowerCase();
+}
+
+export function validateCredentials(
+  usernameRaw: unknown,
+  passwordRaw: unknown,
+): { ok: true; username: string; password: string } | { ok: false; error: string } {
+  if (typeof usernameRaw !== 'string' || typeof passwordRaw !== 'string') {
+    return { ok: false, error: '账号和密码格式无效' };
+  }
+  const username = usernameRaw.trim();
+  if (!USERNAME_RE.test(username)) {
+    return { ok: false, error: '账号需为 2-32 位字母、数字、下划线、短横线或中文' };
+  }
+  if (passwordRaw.length < 6 || passwordRaw.length > 128) {
+    return { ok: false, error: '密码长度需在 6 到 128 位之间' };
+  }
+  return { ok: true, username, password: passwordRaw };
+}
+
+function userKeyById(userId: string): string {
+  return `ledger:user:id:${userId}`;
+}
+
+function userIdKeyByName(normalizedUsername: string): string {
+  return `ledger:user:name:${normalizedUsername}`;
+}
+
+function sessionKey(tokenHash: string): string {
+  return `ledger:session:${tokenHash}`;
+}
+
+function pairCodeKey(code: string): string {
+  return `ledger:pair:${code}`;
+}
+
+function expensesHashKey(userId: string): string {
+  return `ledger:expenses:${userId}`;
+}
+
+export async function getUserById(
+  cfg: UpstashConfig,
+  userId: string,
+): Promise<StoredUserRecord | null> {
+  const raw = await redisCmd<string | null>(cfg, 'GET', userKeyById(userId));
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StoredUserRecord;
+  } catch {
+    return null;
+  }
+}
+
+export async function getUserByUsername(
+  cfg: UpstashConfig,
+  username: string,
+): Promise<StoredUserRecord | null> {
+  const norm = normalizeUsername(username);
+  const userId = await redisCmd<string | null>(cfg, 'GET', userIdKeyByName(norm));
+  if (!userId) return null;
+  return getUserById(cfg, userId);
+}
+
+export async function registerUpstashUser(
+  cfg: UpstashConfig,
+  username: string,
+  password: string,
+): Promise<{ ok: true; user: StoredUserRecord } | { ok: false; error: string }> {
+  const norm = normalizeUsername(username);
+  const userId = crypto.randomUUID();
+  const claimed = await redisCmd<string | null>(
+    cfg,
+    'SET',
+    userIdKeyByName(norm),
+    userId,
+    'NX',
+  );
+  if (claimed !== 'OK') {
+    return { ok: false, error: '该账号已存在，请直接登录' };
+  }
+
+  const passwordHash = await hashPasswordPbkdf2(password);
+  const record: StoredUserRecord = {
+    id: userId,
+    username: username.trim(),
+    normalizedUsername: norm,
+    passwordHash,
+    createdAt: new Date().toISOString(),
+  };
+
+  await redisCmd(cfg, 'SET', userKeyById(userId), JSON.stringify(record));
+  return { ok: true, user: record };
+}
+
+export async function createUpstashSession(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<string> {
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const token = bytesToBase64Url(rawBytes);
+  const tokenHash = await sha256Hex(token);
+
+  await redisCmd(
+    cfg,
+    'SET',
+    sessionKey(tokenHash),
+    JSON.stringify({ userId: user.id, username: user.username }),
+    'EX',
+    SESSION_TTL_SECONDS,
+  );
+  return token;
+}
+
+function extractCookieToken(request: Request): string | null {
+  const cookieHeader = request.headers.get('cookie');
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const val = part.slice(idx + 1).trim();
+      return val ? decodeURIComponent(val) : null;
+    }
+  }
+  return null;
+}
+
+export function extractAuthToken(request: Request): string | null {
+  const authHeader = request.headers.get('authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  return extractCookieToken(request);
+}
+
+export function buildSetSessionCookie(
+  request: Request,
+  token: string,
+  clear = false,
+): string {
+  const isHttps =
+    request.headers.get('x-forwarded-proto') === 'https' ||
+    request.url.startsWith('https://');
+  const maxAge = clear ? 0 : SESSION_TTL_SECONDS;
+  const value = clear ? '' : encodeURIComponent(token);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${value}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAge}`,
+  ];
+  if (isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+export async function authenticateUpstashRequest(
+  cfg: UpstashConfig,
+  request: Request,
+): Promise<{ user: StoredUserRecord; tokenHash: string } | null> {
+  const token = extractAuthToken(request);
+  if (!token) return null;
+
+  const tokenHash = await sha256Hex(token);
+  const rawSession = await redisCmd<string | null>(cfg, 'GET', sessionKey(tokenHash));
+  if (!rawSession) return null;
+
+  let sessionObj: { userId?: string };
+  try {
+    sessionObj = JSON.parse(rawSession) as { userId?: string };
+  } catch {
+    return null;
+  }
+  if (!sessionObj.userId) return null;
+
+  const user = await getUserById(cfg, sessionObj.userId);
+  if (!user) return null;
+
+  return { user, tokenHash };
+}
+
+export async function revokeUpstashSession(
+  cfg: UpstashConfig,
+  tokenHash: string,
+): Promise<void> {
+  await redisCmd(cfg, 'DEL', sessionKey(tokenHash));
+}
+
+export async function getPartnerInfo(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<PublicPartnerInfo | null> {
+  if (!user.partnerId) return null;
+  const partner = await getUserById(cfg, user.partnerId);
+  if (!partner) return null;
+  return { id: partner.id, username: partner.username };
+}
+
+export async function generatePairCodeForUser(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<{ code: string; expiresInSeconds: number }> {
+  const bytes = new Uint8Array(6);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    crypto.getRandomValues(bytes);
+    let code = '';
+    for (let i = 0; i < 6; i++) {
+      code += PAIR_ALPHABET[bytes[i] % PAIR_ALPHABET.length];
+    }
+    const created = await redisCmd<string | null>(
+      cfg,
+      'SET',
+      pairCodeKey(code),
+      JSON.stringify({ userId: user.id, username: user.username }),
+      'EX',
+      PAIR_TTL_SECONDS,
+      'NX',
+    );
+    if (created === 'OK') {
+      return { code, expiresInSeconds: PAIR_TTL_SECONDS };
+    }
+  }
+  throw new Error('生成配对码失败，请稍后重试');
+}
+
+export async function joinPairCodeForUser(
+  cfg: UpstashConfig,
+  currentUser: StoredUserRecord,
+  rawCode: unknown,
+): Promise<{ ok: true; partner: PublicPartnerInfo } | { ok: false; status: number; error: string }> {
+  const code = typeof rawCode === 'string' ? rawCode.trim().toUpperCase() : '';
+  if (!PAIR_CODE_RE.test(code)) {
+    return { ok: false, status: 400, error: '请输入 6 位有效配对码' };
+  }
+
+  const rawPair = await redisCmd<string | null>(cfg, 'GET', pairCodeKey(code));
+  if (!rawPair) {
+    return { ok: false, status: 404, error: '配对码不存在或已过期' };
+  }
+
+  let pairData: { userId?: string };
+  try {
+    pairData = JSON.parse(rawPair) as { userId?: string };
+  } catch {
+    return { ok: false, status: 404, error: '配对码无效' };
+  }
+
+  if (!pairData.userId || pairData.userId === currentUser.id) {
+    return { ok: false, status: 400, error: '不能与自己生成或使用的账号配对' };
+  }
+
+  const creator = await getUserById(cfg, pairData.userId);
+  if (!creator) {
+    return { ok: false, status: 404, error: '发起配对的账号不存在' };
+  }
+
+  if (currentUser.partnerId && currentUser.partnerId !== creator.id) {
+    return { ok: false, status: 409, error: '你已绑定其他共享账号，请先解除绑定' };
+  }
+  if (creator.partnerId && creator.partnerId !== currentUser.id) {
+    return { ok: false, status: 409, error: '对方已绑定其他共享账号' };
+  }
+
+  const nextCurrent: StoredUserRecord = { ...currentUser, partnerId: creator.id };
+  const nextCreator: StoredUserRecord = { ...creator, partnerId: currentUser.id };
+
+  await redisPipeline(cfg, [
+    ['SET', userKeyById(nextCurrent.id), JSON.stringify(nextCurrent)],
+    ['SET', userKeyById(nextCreator.id), JSON.stringify(nextCreator)],
+    ['DEL', pairCodeKey(code)],
+  ]);
+
+  return { ok: true, partner: { id: creator.id, username: creator.username } };
+}
+
+export async function unpairUser(
+  cfg: UpstashConfig,
+  currentUser: StoredUserRecord,
+): Promise<void> {
+  const commands: Array<Array<string | number>> = [];
+  const nextCurrent: StoredUserRecord = { ...currentUser };
+  const oldPartnerId = currentUser.partnerId;
+  delete nextCurrent.partnerId;
+  commands.push(['SET', userKeyById(nextCurrent.id), JSON.stringify(nextCurrent)]);
+
+  if (oldPartnerId) {
+    const partner = await getUserById(cfg, oldPartnerId);
+    if (partner && partner.partnerId === currentUser.id) {
+      const nextPartner: StoredUserRecord = { ...partner };
+      delete nextPartner.partnerId;
+      commands.push(['SET', userKeyById(nextPartner.id), JSON.stringify(nextPartner)]);
+    }
+  }
+
+  await redisPipeline(cfg, commands);
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function validateExpensePayload(
+  body: unknown,
+): { ok: true; date: string; title: string; amount: number } | { ok: false; error: string } {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, error: '请求体格式无效' };
+  }
+  const obj = body as Record<string, unknown>;
+  const date = typeof obj.date === 'string' ? obj.date.trim() : '';
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const amountRaw = typeof obj.amount === 'number' ? obj.amount : Number(obj.amount);
+
+  if (!DATE_RE.test(date)) {
+    return { ok: false, error: '日期格式无效' };
+  }
+  if (title.length < 1 || title.length > 60) {
+    return { ok: false, error: '名称长度需在 1 到 60 字之间' };
+  }
+  if (!Number.isFinite(amountRaw) || amountRaw < 0 || amountRaw > 100_000_000) {
+    return { ok: false, error: '金额无效' };
+  }
+
+  return { ok: true, date, title, amount: round2(amountRaw) };
+}
+
+interface StoredExpenseHashItem {
+  id: string;
+  date: string;
+  title: string;
+  amount: number;
+  createdAt: string;
+}
+
+function parseHashListResult(
+  rawFlat: unknown,
+  user: { id: string; username: string },
+  isMine: boolean,
+): CloudExpenseRecord[] {
+  const out: CloudExpenseRecord[] = [];
+  if (Array.isArray(rawFlat)) {
+    for (let i = 0; i + 1 < rawFlat.length; i += 2) {
+      const valueStr = rawFlat[i + 1];
+      if (typeof valueStr !== 'string') continue;
+      try {
+        const parsed = JSON.parse(valueStr) as StoredExpenseHashItem;
+        if (parsed && typeof parsed.id === 'string' && typeof parsed.date === 'string') {
+          out.push({
+            id: parsed.id,
+            date: parsed.date,
+            title: parsed.title,
+            amount: Number(parsed.amount) || 0,
+            userId: user.id,
+            ownerName: user.username,
+            isMine,
+            createdAt: parsed.createdAt,
+          });
+        }
+      } catch {
+        // Ignore malformed entry
+      }
+    }
+  } else if (rawFlat && typeof rawFlat === 'object') {
+    for (const valueStr of Object.values(rawFlat as Record<string, unknown>)) {
+      if (typeof valueStr !== 'string') continue;
+      try {
+        const parsed = JSON.parse(valueStr) as StoredExpenseHashItem;
+        if (parsed && typeof parsed.id === 'string' && typeof parsed.date === 'string') {
+          out.push({
+            id: parsed.id,
+            date: parsed.date,
+            title: parsed.title,
+            amount: Number(parsed.amount) || 0,
+            userId: user.id,
+            ownerName: user.username,
+            isMine,
+            createdAt: parsed.createdAt,
+          });
+        }
+      } catch {
+        // Ignore malformed entry
+      }
+    }
+  }
+  return out;
+}
+
+export async function listExpensesWithPartner(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<{ expenses: CloudExpenseRecord[]; partner: PublicPartnerInfo | null }> {
+  const partner = await getPartnerInfo(cfg, user);
+  const commands: Array<Array<string | number>> = [['HGETALL', expensesHashKey(user.id)]];
+  if (partner) {
+    commands.push(['HGETALL', expensesHashKey(partner.id)]);
+  }
+
+  const results = await redisPipeline(cfg, commands);
+  const myItems = parseHashListResult(results[0]?.result, user, true);
+  const partnerItems = partner
+    ? parseHashListResult(results[1]?.result, partner, false)
+    : [];
+
+  const merged = [...myItems, ...partnerItems].sort((a, b) => {
+    const dateCmp = a.date.localeCompare(b.date);
+    if (dateCmp !== 0) return dateCmp;
+    return (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+  });
+
+  return { expenses: merged, partner };
+}
+
+export async function createUpstashExpense(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  payload: { date: string; title: string; amount: number },
+): Promise<CloudExpenseRecord> {
+  const id = `exp-${crypto.randomUUID()}`;
+  const createdAt = new Date().toISOString();
+  const stored: StoredExpenseHashItem = {
+    id,
+    date: payload.date,
+    title: payload.title,
+    amount: round2(payload.amount),
+    createdAt,
+  };
+
+  await redisCmd(cfg, 'HSET', expensesHashKey(user.id), id, JSON.stringify(stored));
+
+  return {
+    ...stored,
+    userId: user.id,
+    ownerName: user.username,
+    isMine: true,
+  };
+}
+
+export async function syncUpstashLocalExpenses(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  rawItems: unknown,
+): Promise<{ syncedCount: number }> {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return { syncedCount: 0 };
+  }
+  if (rawItems.length > 1000) {
+    throw new Error('单次最多同步 1000 条本地账单');
+  }
+
+  const fields: Array<string> = [];
+  let syncedCount = 0;
+  const now = Date.now();
+
+  for (let i = 0; i < rawItems.length; i++) {
+    const raw = rawItems[i];
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const date = typeof obj.date === 'string' ? obj.date.trim() : '';
+    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const amountRaw = typeof obj.amount === 'number' ? obj.amount : Number(obj.amount);
+
+    if (!DATE_RE.test(date) || !title || title.length > 60) continue;
+    if (!Number.isFinite(amountRaw) || amountRaw < 0 || amountRaw > 100_000_000) continue;
+
+    const rawId = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const id =
+      rawId && rawId.length <= 64 && /^[a-zA-Z0-9_-]+$/.test(rawId)
+        ? rawId
+        : `sync-${now}-${i}-${crypto.randomUUID().slice(0, 8)}`;
+
+    const item: StoredExpenseHashItem = {
+      id,
+      date,
+      title,
+      amount: round2(amountRaw),
+      createdAt: new Date(now + i).toISOString(),
+    };
+    fields.push(id, JSON.stringify(item));
+    syncedCount++;
+  }
+
+  if (fields.length > 0) {
+    await redisCmd(cfg, 'HSET', expensesHashKey(user.id), ...fields);
+  }
+  return { syncedCount };
+}
+
+export async function updateUpstashExpense(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  expenseId: string,
+  patch: { date?: string; title?: string; amount?: number },
+): Promise<CloudExpenseRecord | null> {
+  const existingRaw = await redisCmd<string | null>(
+    cfg,
+    'HGET',
+    expensesHashKey(user.id),
+    expenseId,
+  );
+  if (!existingRaw) return null;
+
+  const existing = JSON.parse(existingRaw) as StoredExpenseHashItem;
+  const updated: StoredExpenseHashItem = {
+    ...existing,
+    date: patch.date ?? existing.date,
+    title: patch.title !== undefined ? patch.title : existing.title,
+    amount: patch.amount !== undefined ? round2(patch.amount) : existing.amount,
+  };
+
+  await redisCmd(cfg, 'HSET', expensesHashKey(user.id), expenseId, JSON.stringify(updated));
+
+  return {
+    ...updated,
+    userId: user.id,
+    ownerName: user.username,
+    isMine: true,
+  };
+}
+
+export async function deleteUpstashExpense(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  expenseId: string,
+): Promise<CloudExpenseRecord | null> {
+  const existingRaw = await redisCmd<string | null>(
+    cfg,
+    'HGET',
+    expensesHashKey(user.id),
+    expenseId,
+  );
+  if (!existingRaw) return null;
+
+  await redisCmd(cfg, 'HDEL', expensesHashKey(user.id), expenseId);
+  const existing = JSON.parse(existingRaw) as StoredExpenseHashItem;
+
+  return {
+    ...existing,
+    userId: user.id,
+    ownerName: user.username,
+    isMine: true,
+  };
+}
