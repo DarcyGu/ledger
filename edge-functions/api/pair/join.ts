@@ -7,6 +7,11 @@ import {
   verifyMutationOrigin,
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
+import {
+  broadcastSupabaseEvents,
+  extractClientId,
+  getTopicsForUserAndPartner,
+} from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
   if (!verifyMutationOrigin(context.request)) {
@@ -36,6 +41,19 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     if (!joined.ok) {
       return jsonResponse({ error: joined.error }, joined.status);
     }
+
+    const topics = await getTopicsForUserAndPartner(
+      auth.user.id,
+      joined.partner.id,
+      context.env,
+    );
+    await broadcastSupabaseEvents(context.env, {
+      topics,
+      event: 'pair:changed',
+      actorId: auth.user.id,
+      clientId: extractClientId(context.request),
+      reason: 'pair:join',
+    });
 
     return jsonResponse({ partner: joined.partner }, 200);
   } catch (err) {

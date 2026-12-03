@@ -6,6 +6,11 @@ import {
   verifyMutationOrigin,
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
+import {
+  broadcastSupabaseEvents,
+  extractClientId,
+  getTopicsForUserAndPartner,
+} from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
   if (!verifyMutationOrigin(context.request)) {
@@ -23,7 +28,20 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       return jsonResponse({ error: '请先登录' }, 401);
     }
 
+    const oldPartnerId = auth.user.partnerId;
     await unpairUser(cfg, auth.user);
+    const topics = await getTopicsForUserAndPartner(
+      auth.user.id,
+      oldPartnerId,
+      context.env,
+    );
+    await broadcastSupabaseEvents(context.env, {
+      topics,
+      event: 'pair:changed',
+      actorId: auth.user.id,
+      clientId: extractClientId(context.request),
+      reason: 'pair:unpair',
+    });
     return jsonResponse({ ok: true, partner: null }, 200);
   } catch (err) {
     console.error('[Edge Pair Unpair] Error:', err);

@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   List,
-  RefreshCw,
 } from 'lucide-react';
 import type { Expense, OwnerFilter } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
@@ -38,11 +37,9 @@ interface MonthCalendarProps {
   partnerName?: string;
   ownerFilter?: OwnerFilter;
   partnerStreak?: PartnerStreak;
-  isSyncingCloud?: boolean;
   onChangeOwnerFilter?: (filter: OwnerFilter) => void;
   onOpenSettings?: () => void;
   onOpenStreak?: () => void;
-  onRefreshCloud?: () => void;
   onChangeDisplayMode: (mode: CalendarDisplayMode) => void;
   onChangeMonth: (delta: number) => void;
   onJumpToCurrentMonth: () => void;
@@ -71,11 +68,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   partnerName,
   ownerFilter = 'mine',
   partnerStreak,
-  isSyncingCloud = false,
   onChangeOwnerFilter,
   onOpenSettings,
   onOpenStreak,
-  onRefreshCloud,
   onChangeDisplayMode,
   onChangeMonth,
   onJumpToCurrentMonth,
@@ -366,18 +361,6 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               </button>
             )}
           </div>
-
-          {onRefreshCloud && (
-            <button
-              type="button"
-              disabled={isSyncingCloud}
-              onClick={onRefreshCloud}
-              aria-label="刷新"
-              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 active:bg-slate-100 disabled:opacity-40 shrink-0"
-            >
-              <RefreshCw className={`w-4 h-4 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-            </button>
-          )}
         </div>
       )}
 

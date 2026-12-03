@@ -45,6 +45,13 @@ import {
   onRequestPatch as edgeExpensesPatch,
 } from './edge-functions/api/expenses/[id].ts';
 import { onRequestGet as edgeFxAudCny } from './edge-functions/api/fx/aud-cny.ts';
+import { onRequestGet as edgeRealtimeConfig } from './edge-functions/api/realtime/config.ts';
+import {
+  broadcastSupabaseEvents,
+  getSupabaseRealtimeConfig,
+  getTopicsForUserAndPartner,
+  type RealtimeBroadcastEvent,
+} from './edge-functions/_lib/supabaseRealtime.ts';
 
 dotenv.config();
 
@@ -152,6 +159,11 @@ async function runEdgeHandler(
       UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
       UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
       SESSION_SECRET: process.env.SESSION_SECRET,
+      SUPABASE_URL: process.env.SUPABASE_URL,
+      VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
+      SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+      VITE_SUPABASE_ANON_KEY: process.env.VITE_SUPABASE_ANON_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     },
     params,
   });
@@ -235,6 +247,37 @@ async function requireAuth(
     console.error('[Auth] Session verification failed:', err);
     res.status(500).json({ error: '身份验证失败，请稍后重试' });
   }
+}
+
+function getExpressClientId(req: ExpressRequest): string | null {
+  const raw = req.headers['x-client-id'];
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed ? trimmed.slice(0, 64) : null;
+}
+
+async function notifyLocalRealtime(
+  req: ExpressRequest,
+  userId: string,
+  event: RealtimeBroadcastEvent,
+  reason: string,
+  partnerIdOverride?: string | null,
+): Promise<void> {
+  if (!getSupabaseRealtimeConfig()) return;
+  let partnerId = partnerIdOverride;
+  if (partnerId === undefined) {
+    const partner = await db.getPartnerInfo(userId).catch(() => null);
+    partnerId = partner?.id ?? null;
+  }
+  const topics = await getTopicsForUserAndPartner(userId, partnerId);
+  await broadcastSupabaseEvents(undefined, {
+    topics,
+    event,
+    actorId: userId,
+    clientId: getExpressClientId(req),
+    reason,
+  });
 }
 
 async function startServer() {
@@ -356,6 +399,10 @@ async function startServer() {
       void runEdgeHandler(req, res, edgeExpensesSync);
       return;
     }
+    if (p === '/realtime/config' && m === 'GET') {
+      void runEdgeHandler(req, res, edgeRealtimeConfig);
+      return;
+    }
     if (p.startsWith('/expenses/')) {
       const id = decodeURIComponent(p.slice('/expenses/'.length));
       if (m === 'PATCH') {
@@ -368,6 +415,30 @@ async function startServer() {
       }
     }
     next();
+  });
+
+  // Realtime config endpoint (local fallback mode)
+  app.get('/api/realtime/config', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const rt = getSupabaseRealtimeConfig();
+      if (!rt) {
+        res.json({ enabled: false });
+        return;
+      }
+      const partner = await db.getPartnerInfo(req.authUser!.id);
+      const topics = await getTopicsForUserAndPartner(req.authUser!.id, partner?.id);
+      res.json({
+        enabled: true,
+        url: rt.url,
+        anonKey: rt.anonKey,
+        topics,
+        userId: req.authUser!.id,
+        partnerId: partner?.id ?? null,
+      });
+    } catch (err) {
+      console.error('[Realtime Config] Error:', err);
+      res.json({ enabled: false });
+    }
   });
 
   // Register new account (local fallback mode)
@@ -500,6 +571,14 @@ async function startServer() {
         return;
       }
 
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'profile:changed',
+        'avatar:update',
+        updated.partnerId ?? null,
+      );
+
       res.json({
         user: {
           id: updated.id,
@@ -571,6 +650,13 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pair:changed',
+        'pair:join',
+        result.partner.id,
+      );
       res.json({ partner: result.partner });
     } catch (err) {
       console.error('[Pair Join] Error:', err);
@@ -584,7 +670,15 @@ async function startServer() {
       return;
     }
     try {
+      const prevPartner = await db.getPartnerInfo(req.authUser!.id);
       await db.unpairUser(req.authUser!.id);
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pair:changed',
+        'pair:unpair',
+        prevPartner?.id ?? null,
+      );
       res.json({ ok: true, partner: null });
     } catch (err) {
       console.error('[Pair Unpair] Error:', err);
@@ -650,6 +744,15 @@ async function startServer() {
         id: req.authUser!.id,
         username: req.authUser!.username,
       });
+      if (syncedCount > 0) {
+        await notifyLocalRealtime(
+          req,
+          req.authUser!.id,
+          'ledger:changed',
+          'expense:sync',
+          partner?.id ?? null,
+        );
+      }
       res.json({ syncedCount, expenses, partner });
     } catch (err) {
       console.error('[Expenses Sync] Error:', err);
@@ -678,6 +781,7 @@ async function startServer() {
         amount: parsed.amount,
         currency: parsed.currency,
       });
+      await notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:create');
       res.status(201).json({ expense: created });
     } catch (err) {
       console.error('[Expenses POST] Error:', err);
@@ -770,6 +874,7 @@ async function startServer() {
           return;
         }
 
+        await notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:update');
         res.json({ expense: updated });
       } catch (err) {
         console.error('[Expenses PATCH] Error:', err);
@@ -800,6 +905,7 @@ async function startServer() {
           return;
         }
 
+        await notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:delete');
         res.json({ deleted });
       } catch (err) {
         console.error('[Expenses DELETE] Error:', err);
