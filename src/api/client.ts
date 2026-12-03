@@ -33,6 +33,20 @@ export interface SyncExpensesResponse {
   partner: PartnerInfo | null;
 }
 
+export interface RealtimeConfigResponse {
+  enabled: boolean;
+  url?: string;
+  anonKey?: string;
+  topics?: string[];
+  userId?: string;
+  partnerId?: string | null;
+}
+
+export const TAB_CLIENT_ID: string =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
 async function requestJson<T>(
   url: string,
   options: RequestInit = {},
@@ -41,6 +55,7 @@ async function requestJson<T>(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'X-Requested-With': 'fetch',
+    'X-Client-Id': TAB_CLIENT_ID,
     ...((options.headers as Record<string, string>) ?? {}),
   };
   if (token) {
@@ -58,6 +73,12 @@ async function requestJson<T>(
     throw new Error(data.error || `请求失败 (${res.status})`);
   }
   return data;
+}
+
+export function fetchRealtimeConfigApi(
+  token?: string | null,
+): Promise<RealtimeConfigResponse> {
+  return requestJson<RealtimeConfigResponse>('/api/realtime/config', {}, token);
 }
 
 export function fetchCurrentUser(token?: string | null): Promise<MeResponse> {

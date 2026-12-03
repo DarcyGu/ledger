@@ -6,8 +6,6 @@ import {
   ChevronRight,
   Copy,
   Download,
-  RefreshCw,
-  Upload,
   X,
 } from 'lucide-react';
 import type { AuthUser } from '../api/client';
@@ -25,17 +23,13 @@ interface SettingsDrawerProps {
   localExpenseCount: number;
   audMode: boolean;
   audRateInfo: ExchangeRateInfo;
-  isRefreshingRate: boolean;
   onUpdateAvatar: (avatar: string | null) => Promise<void>;
   onToggleAudMode: (enabled: boolean) => void;
-  onRefreshAudRate: () => Promise<void>;
   onLogin: (username: string, password: string, syncLocal: boolean) => Promise<void>;
   onRegister: (username: string, password: string, syncLocal: boolean) => Promise<void>;
-  onManualSyncLocal: () => Promise<number>;
   onCreatePairCode: () => Promise<{ code: string; expiresInSeconds: number }>;
   onJoinPairCode: (code: string) => Promise<void>;
   onUnpairPartner: () => Promise<void>;
-  onRefreshCloud: () => Promise<void>;
   onLogout: () => Promise<void>;
 }
 
@@ -48,17 +42,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   localExpenseCount,
   audMode,
   audRateInfo,
-  isRefreshingRate,
   onUpdateAvatar,
   onToggleAudMode,
-  onRefreshAudRate,
   onLogin,
   onRegister,
-  onManualSyncLocal,
   onCreatePairCode,
   onJoinPairCode,
   onUnpairPartner,
-  onRefreshCloud,
   onLogout,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -138,21 +128,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     }
   };
 
-  const handleManualSync = async () => {
-    if (busyAction) return;
-    setBusyAction('sync');
-    setError(null);
-    setNotice(null);
-    try {
-      const count = await onManualSyncLocal();
-      setNotice(`已上传 ${count} 笔`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '上传失败');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleCreateCode = async () => {
     if (busyAction) return;
     setBusyAction('pair-create');
@@ -214,21 +189,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       setNotice('已解除绑定');
     } catch (err) {
       setError(err instanceof Error ? err.message : '解除失败');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleRefresh = async () => {
-    if (busyAction) return;
-    setBusyAction('refresh');
-    setError(null);
-    setNotice(null);
-    try {
-      await onRefreshCloud();
-      setNotice('已刷新');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '刷新失败');
     } finally {
       setBusyAction(null);
     }
@@ -515,34 +475,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                               : '上传头像'}
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        disabled={Boolean(busyAction)}
-                        onClick={handleRefresh}
-                        className="w-full flex items-center justify-between px-4 min-h-[48px] text-left active:bg-slate-50 disabled:opacity-50"
-                      >
-                        <span className="text-[15px] text-slate-800">刷新云端</span>
-                        <RefreshCw
-                          className={`w-4 h-4 text-slate-400 ${
-                            busyAction === 'refresh' ? 'animate-spin' : ''
-                          }`}
-                        />
-                      </button>
-
-                      {localExpenseCount > 0 && (
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={handleManualSync}
-                          className="w-full flex items-center justify-between px-4 min-h-[48px] text-left active:bg-slate-50 disabled:opacity-50"
-                        >
-                          <span className="text-[15px] text-slate-800">
-                            上传本地 ({localExpenseCount})
-                          </span>
-                          <Upload className="w-4 h-4 text-slate-400" />
-                        </button>
-                      )}
                     </div>
                   </div>
 
@@ -736,23 +668,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
                   {audMode && (
                     <div className="flex items-center justify-between px-4 min-h-[44px]">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs text-slate-500">实时汇率</span>
-                        <span className="font-num text-xs font-semibold text-emerald-600 truncate">
-                          1 澳元 ≈ ¥{audRateInfo.rate.toFixed(4)}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isRefreshingRate}
-                        onClick={() => void onRefreshAudRate()}
-                        aria-label="刷新实时汇率"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 disabled:opacity-40"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${isRefreshingRate ? 'animate-spin' : ''}`}
-                        />
-                      </button>
+                      <span className="text-xs text-slate-500">实时汇率</span>
+                      <span className="font-num text-xs font-semibold text-emerald-600 truncate">
+                        1 澳元 ≈ ¥{audRateInfo.rate.toFixed(4)}
+                      </span>
                     </div>
                   )}
                 </div>

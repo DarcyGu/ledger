@@ -9,6 +9,11 @@ import {
   verifyMutationOrigin,
   type EdgeRequestContext,
 } from '../_lib/upstashLedger.ts';
+import {
+  broadcastSupabaseEvents,
+  extractClientId,
+  getTopicsForUserAndPartner,
+} from '../_lib/supabaseRealtime.ts';
 
 export async function onRequestGet(context: EdgeRequestContext): Promise<Response> {
   const cfg = getUpstashConfig(context.env);
@@ -63,6 +68,18 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       title: parsed.title,
       amount: parsed.amount,
       currency: parsed.currency,
+    });
+    const topics = await getTopicsForUserAndPartner(
+      auth.user.id,
+      auth.user.partnerId,
+      context.env,
+    );
+    await broadcastSupabaseEvents(context.env, {
+      topics,
+      event: 'ledger:changed',
+      actorId: auth.user.id,
+      clientId: extractClientId(context.request),
+      reason: 'expense:create',
     });
     return jsonResponse({ expense }, 201);
   } catch (err) {

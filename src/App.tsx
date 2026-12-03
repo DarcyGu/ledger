@@ -4,14 +4,17 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { RotateCcw } from 'lucide-react';
 import {
+  TAB_CLIENT_ID,
   createExpenseApi,
   createPairCodeApi,
   deleteExpenseApi,
   fetchAudCnyRateApi,
   fetchCurrentUser,
   fetchExpenses,
+  fetchRealtimeConfigApi,
   joinPairCodeApi,
   loginAccount,
   logoutAccount,
@@ -125,7 +128,6 @@ export default function App() {
   const [localExpenses, setLocalExpenses] = useState<Expense[]>(loadInitialExpenses);
   const [audMode, setAudMode] = useState<boolean>(loadInitialAudMode);
   const [audRateInfo, setAudRateInfo] = useState<ExchangeRateInfo>(loadInitialAudRate);
-  const [isRefreshingRate, setIsRefreshingRate] = useState(false);
 
   // Optional cloud auth & two-person sharing state (token held in React memory only)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -133,7 +135,6 @@ export default function App() {
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
-  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
 
   const [calendarDisplayMode, setCalendarDisplayMode] =
     useState<CalendarDisplayMode>('calendar');
@@ -161,6 +162,8 @@ export default function App() {
     >
   >(new Map());
   const tempIdMapRef = useRef<Map<string, string>>(new Map());
+  const supabaseClientRef = useRef<{ key: string; client: SupabaseClient } | null>(null);
+  const lastCloudSyncAtRef = useRef<number>(0);
 
   const isCloudMode = Boolean(authUser);
 
@@ -190,7 +193,6 @@ export default function App() {
     if (isRefreshingRateRef.current) return;
     isRefreshingRateRef.current = true;
     lastAutoRateAttemptRef.current = Date.now();
-    setIsRefreshingRate(true);
     try {
       const info = await fetchAudCnyRateApi();
       if (typeof info.rate === 'number' && Number.isFinite(info.rate) && info.rate > 1) {
@@ -205,7 +207,6 @@ export default function App() {
       // Keep last cached or fallback rate
     } finally {
       isRefreshingRateRef.current = false;
-      setIsRefreshingRate(false);
     }
   }, []);
 
@@ -216,8 +217,7 @@ export default function App() {
     [cloudExpenses, localExpenses],
   );
 
-  useEffect(() => {
-    if (!audMode && !hasAudExpense) return;
+  const refreshAudRateIfStale = useCallback(() => {
     const now = Date.now();
     if (now - lastAutoRateAttemptRef.current < 60_000) return;
     const currentInfo = audRateInfoRef.current;
@@ -227,7 +227,32 @@ export default function App() {
     if (isStale) {
       void refreshAudRate();
     }
-  }, [audMode, hasAudExpense, refreshAudRate]);
+  }, [refreshAudRate]);
+
+  useEffect(() => {
+    if (!audMode && !hasAudExpense) return;
+    refreshAudRateIfStale();
+  }, [audMode, hasAudExpense, refreshAudRateIfStale]);
+
+  useEffect(() => {
+    if (isSettingsOpen && audMode) {
+      refreshAudRateIfStale();
+    }
+  }, [audMode, isSettingsOpen, refreshAudRateIfStale]);
+
+  useEffect(() => {
+    if (!audMode && !hasAudExpense) return;
+    const handleFxResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      refreshAudRateIfStale();
+    };
+    document.addEventListener('visibilitychange', handleFxResume);
+    window.addEventListener('online', handleFxResume);
+    return () => {
+      document.removeEventListener('visibilitychange', handleFxResume);
+      window.removeEventListener('online', handleFxResume);
+    };
+  }, [audMode, hasAudExpense, refreshAudRateIfStale]);
 
   const handleToggleAudMode = useCallback(
     (enabled: boolean) => {
@@ -261,6 +286,7 @@ export default function App() {
         if (cancelled) return;
         setCloudExpenses(listRes.expenses);
         setPartner(listRes.partner);
+        lastCloudSyncAtRef.current = Date.now();
       } catch {
         // Guest mode by default; ignore 401/503 silently
       }
@@ -299,22 +325,181 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [cloudNotice]);
 
+  const applyRemoteExpensesSnapshot = useCallback((remoteExpenses: Expense[]) => {
+    setCloudExpenses((prev) => {
+      const pendingMap = pendingPatchRef.current;
+      const mergedRemote = remoteExpenses.map((item) => {
+        const pending = pendingMap.get(item.id);
+        return pending ? { ...item, ...pending.patch } : item;
+      });
+      const remoteIds = new Set(mergedRemote.map((item) => item.id));
+      const inFlightTemps = prev.filter((item) => {
+        if (!item.id.startsWith('temp-')) return false;
+        const mappedId = tempIdMapRef.current.get(item.id);
+        return !mappedId || !remoteIds.has(mappedId);
+      });
+      return [...mergedRemote, ...inFlightTemps];
+    });
+    lastCloudSyncAtRef.current = Date.now();
+  }, []);
+
   const refreshCloudExpenses = useCallback(
     async (tokenOverride?: string | null) => {
-      setIsSyncingCloud(true);
-      try {
-        const res = await fetchExpenses(tokenOverride ?? authToken);
-        setCloudExpenses(res.expenses);
-        setPartner(res.partner);
-        if (!res.partner) {
-          setOwnerFilter('mine');
-        }
-      } finally {
-        setIsSyncingCloud(false);
+      const res = await fetchExpenses(tokenOverride ?? authToken);
+      applyRemoteExpensesSnapshot(res.expenses);
+      setPartner(res.partner);
+      if (!res.partner) {
+        setOwnerFilter('mine');
       }
     },
-    [authToken],
+    [applyRemoteExpensesSnapshot, authToken],
   );
+
+  const syncCloudQuietly = useCallback(
+    async (includeProfile: boolean) => {
+      if (!isCloudMode) return;
+      try {
+        if (includeProfile) {
+          const [me, listRes] = await Promise.all([
+            fetchCurrentUser(authToken),
+            fetchExpenses(authToken),
+          ]);
+          setAuthUser(me.user);
+          applyRemoteExpensesSnapshot(listRes.expenses);
+          setPartner(listRes.partner ?? me.partner);
+          if (!(listRes.partner ?? me.partner)) {
+            setOwnerFilter('mine');
+          }
+        } else {
+          const listRes = await fetchExpenses(authToken);
+          applyRemoteExpensesSnapshot(listRes.expenses);
+          setPartner(listRes.partner);
+          if (!listRes.partner) {
+            setOwnerFilter('mine');
+          }
+        }
+      } catch {
+        // Silent background sync; keep current state on transient failure
+      }
+    },
+    [applyRemoteExpensesSnapshot, authToken, isCloudMode],
+  );
+
+  useEffect(() => {
+    if (!isCloudMode || !authUser?.id) return;
+
+    let cancelled = false;
+    let activeClient: SupabaseClient | null = null;
+    const channels: RealtimeChannel[] = [];
+    let debounceTimer: number | null = null;
+    let pendingIncludeProfile = false;
+    let hasSubscribedOnce = false;
+
+    const scheduleSync = (includeProfile: boolean) => {
+      pendingIncludeProfile = pendingIncludeProfile || includeProfile;
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        const withProfile = pendingIncludeProfile;
+        pendingIncludeProfile = false;
+        void syncCloudQuietly(withProfile);
+      }, 200);
+    };
+
+    (async () => {
+      let rtCfg;
+      try {
+        rtCfg = await fetchRealtimeConfigApi(authToken);
+      } catch {
+        return;
+      }
+      if (
+        cancelled ||
+        !rtCfg.enabled ||
+        !rtCfg.url ||
+        !rtCfg.anonKey ||
+        !rtCfg.topics ||
+        rtCfg.topics.length === 0
+      ) {
+        return;
+      }
+
+      const clientKey = `${rtCfg.url}|${rtCfg.anonKey}`;
+      if (supabaseClientRef.current?.key === clientKey) {
+        activeClient = supabaseClientRef.current.client;
+      } else {
+        if (supabaseClientRef.current) {
+          void supabaseClientRef.current.client.removeAllChannels();
+        }
+        activeClient = createClient(rtCfg.url, rtCfg.anonKey, {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+          },
+        });
+        supabaseClientRef.current = { key: clientKey, client: activeClient };
+      }
+
+      for (const topic of rtCfg.topics) {
+        const channel = activeClient
+          .channel(topic, {
+            config: {
+              broadcast: { self: false },
+            },
+          })
+          .on('broadcast', { event: 'ledger:changed' }, (msg) => {
+            const payload = msg?.payload as { clientId?: string | null } | undefined;
+            if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
+            scheduleSync(false);
+          })
+          .on('broadcast', { event: 'profile:changed' }, (msg) => {
+            const payload = msg?.payload as { clientId?: string | null } | undefined;
+            if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
+            scheduleSync(true);
+          })
+          .on('broadcast', { event: 'pair:changed' }, (msg) => {
+            const payload = msg?.payload as { clientId?: string | null } | undefined;
+            if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
+            scheduleSync(true);
+          })
+          .subscribe((status) => {
+            if (status === 'SUBSCRIBED') {
+              if (hasSubscribedOnce || Date.now() - lastCloudSyncAtRef.current > 2000) {
+                scheduleSync(true);
+              }
+              hasSubscribedOnce = true;
+            }
+          });
+        channels.push(channel);
+      }
+    })();
+
+    const handleResumeSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastCloudSyncAtRef.current < 2000) return;
+      scheduleSync(true);
+    };
+
+    document.addEventListener('visibilitychange', handleResumeSync);
+    window.addEventListener('online', handleResumeSync);
+
+    return () => {
+      cancelled = true;
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      document.removeEventListener('visibilitychange', handleResumeSync);
+      window.removeEventListener('online', handleResumeSync);
+      if (activeClient && channels.length > 0) {
+        for (const ch of channels) {
+          void activeClient.removeChannel(ch);
+        }
+      }
+    };
+  }, [authToken, authUser?.id, isCloudMode, partner?.id, syncCloudQuietly]);
 
   const completeAuthTransition = useCallback(
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
@@ -332,6 +517,7 @@ export default function App() {
         setCloudExpenses(listRes.expenses);
         setPartner(listRes.partner);
       }
+      lastCloudSyncAtRef.current = Date.now();
     },
     [localExpenses],
   );
@@ -351,13 +537,6 @@ export default function App() {
     },
     [completeAuthTransition],
   );
-
-  const handleManualSyncLocal = useCallback(async (): Promise<number> => {
-    const syncRes = await syncLocalExpensesApi(localExpenses, authToken);
-    setCloudExpenses(syncRes.expenses);
-    setPartner(syncRes.partner);
-    return syncRes.syncedCount;
-  }, [authToken, localExpenses]);
 
   const handleCreatePairCode = useCallback(() => {
     return createPairCodeApi(authToken);
@@ -387,6 +566,10 @@ export default function App() {
     pendingPatchRef.current.clear();
     tempIdMapRef.current.clear();
 
+    if (supabaseClientRef.current) {
+      void supabaseClientRef.current.client.removeAllChannels();
+      supabaseClientRef.current = null;
+    }
     await logoutAccount(authToken).catch(() => null);
     setAuthUser(null);
     setAuthToken(null);
@@ -588,11 +771,9 @@ export default function App() {
           partnerName={partner?.username}
           ownerFilter={ownerFilter}
           partnerStreak={partnerStreak}
-          isSyncingCloud={isSyncingCloud}
           onChangeOwnerFilter={setOwnerFilter}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenStreak={() => setIsStreakOpen(true)}
-          onRefreshCloud={() => void refreshCloudExpenses()}
           onChangeDisplayMode={setCalendarDisplayMode}
           onChangeMonth={handleChangeMonth}
           onJumpToCurrentMonth={handleJumpToCurrentMonth}
@@ -642,17 +823,13 @@ export default function App() {
         localExpenseCount={localExpenses.length}
         audMode={audMode}
         audRateInfo={audRateInfo}
-        isRefreshingRate={isRefreshingRate}
         onUpdateAvatar={handleUpdateAvatar}
         onToggleAudMode={handleToggleAudMode}
-        onRefreshAudRate={refreshAudRate}
         onLogin={handleLogin}
         onRegister={handleRegister}
-        onManualSyncLocal={handleManualSyncLocal}
         onCreatePairCode={handleCreatePairCode}
         onJoinPairCode={handleJoinPairCode}
         onUnpairPartner={handleUnpairPartner}
-        onRefreshCloud={() => refreshCloudExpenses()}
         onLogout={handleLogout}
       />
 

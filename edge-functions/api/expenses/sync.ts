@@ -8,6 +8,11 @@ import {
   verifyMutationOrigin,
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
+import {
+  broadcastSupabaseEvents,
+  extractClientId,
+  getTopicsForUserAndPartner,
+} from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
   if (!verifyMutationOrigin(context.request)) {
@@ -39,6 +44,20 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
 
     const { syncedCount } = await syncUpstashLocalExpenses(cfg, auth.user, obj.expenses);
     const { expenses, partner } = await listExpensesWithPartner(cfg, auth.user);
+    if (syncedCount > 0) {
+      const topics = await getTopicsForUserAndPartner(
+        auth.user.id,
+        partner?.id ?? auth.user.partnerId,
+        context.env,
+      );
+      await broadcastSupabaseEvents(context.env, {
+        topics,
+        event: 'ledger:changed',
+        actorId: auth.user.id,
+        clientId: extractClientId(context.request),
+        reason: 'expense:sync',
+      });
+    }
     return jsonResponse({ syncedCount, expenses, partner }, 200);
   } catch (err) {
     console.error('[Edge Expenses Sync] Error:', err);
