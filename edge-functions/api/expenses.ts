@@ -62,6 +62,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       date: parsed.date,
       title: parsed.title,
       amount: parsed.amount,
+      currency: parsed.currency,
     });
     return jsonResponse({ expense }, 201);
   } catch (err) {

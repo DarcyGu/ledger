@@ -15,15 +15,19 @@ export interface StoredUserRecord {
   username: string;
   normalizedUsername: string;
   passwordHash: string;
+  avatar?: string;
   partnerId?: string;
   createdAt: string;
 }
+
+export type ExpenseCurrency = 'CNY' | 'AUD';
 
 export interface CloudExpenseRecord {
   id: string;
   date: string;
   title: string;
   amount: number;
+  currency?: ExpenseCurrency;
   userId: string;
   ownerName: string;
   isMine: boolean;
@@ -33,6 +37,7 @@ export interface CloudExpenseRecord {
 export interface PublicPartnerInfo {
   id: string;
   username: string;
+  avatar?: string | null;
 }
 
 const SESSION_COOKIE_NAME = 'daxi_session';
@@ -339,6 +344,47 @@ export async function registerUpstashUser(
   return { ok: true, user: record };
 }
 
+const AVATAR_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_AVATAR_DATA_URL_LENGTH = 220_000;
+
+export function validateAvatarDataUrl(
+  raw: unknown,
+): { ok: true; avatar: string | null } | { ok: false; error: string } {
+  if (raw === null || raw === '') {
+    return { ok: true, avatar: null };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: '头像格式无效' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, avatar: null };
+  }
+  if (trimmed.length > MAX_AVATAR_DATA_URL_LENGTH) {
+    return { ok: false, error: '头像文件过大，请压缩后上传' };
+  }
+  if (!AVATAR_DATA_URL_RE.test(trimmed)) {
+    return { ok: false, error: '仅支持 PNG、JPG 或 WebP 格式头像' };
+  }
+  return { ok: true, avatar: trimmed };
+}
+
+export async function updateUpstashUserAvatar(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  avatar: string | null,
+): Promise<StoredUserRecord> {
+  const next: StoredUserRecord = { ...user };
+  if (avatar) {
+    next.avatar = avatar;
+  } else {
+    delete next.avatar;
+  }
+  await redisCmd(cfg, 'SET', userKeyById(user.id), JSON.stringify(next));
+  return next;
+}
+
 export async function createUpstashSession(
   cfg: UpstashConfig,
   user: StoredUserRecord,
@@ -446,7 +492,11 @@ export async function getPartnerInfo(
   if (!user.partnerId) return null;
   const partner = await getUserById(cfg, user.partnerId);
   if (!partner) return null;
-  return { id: partner.id, username: partner.username };
+  return {
+    id: partner.id,
+    username: partner.username,
+    avatar: partner.avatar ?? null,
+  };
 }
 
 export async function generatePairCodeForUser(
@@ -523,7 +573,14 @@ export async function joinPairCodeForUser(
     ['DEL', pairCodeKey(code)],
   ]);
 
-  return { ok: true, partner: { id: creator.id, username: creator.username } };
+  return {
+    ok: true,
+    partner: {
+      id: creator.id,
+      username: creator.username,
+      avatar: creator.avatar ?? null,
+    },
+  };
 }
 
 export async function unpairUser(
@@ -552,9 +609,15 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export function normalizeCurrency(raw: unknown): ExpenseCurrency {
+  return raw === 'AUD' ? 'AUD' : 'CNY';
+}
+
 export function validateExpensePayload(
   body: unknown,
-): { ok: true; date: string; title: string; amount: number } | { ok: false; error: string } {
+):
+  | { ok: true; date: string; title: string; amount: number; currency: ExpenseCurrency }
+  | { ok: false; error: string } {
   if (!body || typeof body !== 'object') {
     return { ok: false, error: '请求体格式无效' };
   }
@@ -573,7 +636,13 @@ export function validateExpensePayload(
     return { ok: false, error: '金额无效' };
   }
 
-  return { ok: true, date, title, amount: round2(amountRaw) };
+  return {
+    ok: true,
+    date,
+    title,
+    amount: round2(amountRaw),
+    currency: normalizeCurrency(obj.currency),
+  };
 }
 
 interface StoredExpenseHashItem {
@@ -581,6 +650,7 @@ interface StoredExpenseHashItem {
   date: string;
   title: string;
   amount: number;
+  currency?: ExpenseCurrency;
   createdAt: string;
 }
 
@@ -602,6 +672,7 @@ function parseHashListResult(
             date: parsed.date,
             title: parsed.title,
             amount: Number(parsed.amount) || 0,
+            currency: normalizeCurrency(parsed.currency),
             userId: user.id,
             ownerName: user.username,
             isMine,
@@ -623,6 +694,7 @@ function parseHashListResult(
             date: parsed.date,
             title: parsed.title,
             amount: Number(parsed.amount) || 0,
+            currency: normalizeCurrency(parsed.currency),
             userId: user.id,
             ownerName: user.username,
             isMine,
@@ -665,7 +737,7 @@ export async function listExpensesWithPartner(
 export async function createUpstashExpense(
   cfg: UpstashConfig,
   user: StoredUserRecord,
-  payload: { date: string; title: string; amount: number },
+  payload: { date: string; title: string; amount: number; currency?: ExpenseCurrency },
 ): Promise<CloudExpenseRecord> {
   const id = `exp-${crypto.randomUUID()}`;
   const createdAt = new Date().toISOString();
@@ -674,6 +746,7 @@ export async function createUpstashExpense(
     date: payload.date,
     title: payload.title,
     amount: round2(payload.amount),
+    currency: normalizeCurrency(payload.currency),
     createdAt,
   };
 
@@ -725,6 +798,7 @@ export async function syncUpstashLocalExpenses(
       date,
       title,
       amount: round2(amountRaw),
+      currency: normalizeCurrency(obj.currency),
       createdAt: new Date(now + i).toISOString(),
     };
     fields.push(id, JSON.stringify(item));
@@ -741,7 +815,7 @@ export async function updateUpstashExpense(
   cfg: UpstashConfig,
   user: StoredUserRecord,
   expenseId: string,
-  patch: { date?: string; title?: string; amount?: number },
+  patch: { date?: string; title?: string; amount?: number; currency?: ExpenseCurrency },
 ): Promise<CloudExpenseRecord | null> {
   const existingRaw = await redisCmd<string | null>(
     cfg,
@@ -757,6 +831,10 @@ export async function updateUpstashExpense(
     date: patch.date ?? existing.date,
     title: patch.title !== undefined ? patch.title : existing.title,
     amount: patch.amount !== undefined ? round2(patch.amount) : existing.amount,
+    currency:
+      patch.currency !== undefined
+        ? normalizeCurrency(patch.currency)
+        : normalizeCurrency(existing.currency),
   };
 
   await redisCmd(cfg, 'HSET', expensesHashKey(user.id), expenseId, JSON.stringify(updated));

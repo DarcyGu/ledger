@@ -8,6 +8,7 @@ export interface StoredUser {
   username: string;
   normalizedUsername: string;
   passwordHash: string;
+  avatar?: string;
   partnerId?: string;
   createdAt: string;
 }
@@ -21,13 +22,17 @@ export interface SessionRecord {
 export interface PartnerInfo {
   id: string;
   username: string;
+  avatar?: string | null;
 }
+
+export type ExpenseCurrency = 'CNY' | 'AUD';
 
 export interface ExpenseRecord {
   id: string;
   date: string;
   title: string;
   amount: number;
+  currency?: ExpenseCurrency;
   userId?: string;
   ownerName?: string;
   isMine?: boolean;
@@ -44,6 +49,7 @@ export interface LedgerDatabase {
   }): Promise<boolean>;
   findUserByNormalizedUsername(normalizedUsername: string): Promise<StoredUser | null>;
   findUserById(userId: string): Promise<StoredUser | null>;
+  updateUserAvatar(userId: string, avatar: string | null): Promise<StoredUser | null>;
   createSession(params: {
     tokenHash: string;
     userId: string;
@@ -59,7 +65,13 @@ export interface LedgerDatabase {
   }): Promise<{ expenses: ExpenseRecord[]; partner: PartnerInfo | null }>;
   syncExpenses(
     userId: string,
-    items: Array<{ id?: string; date: string; title: string; amount: number }>,
+    items: Array<{
+      id?: string;
+      date: string;
+      title: string;
+      amount: number;
+      currency?: ExpenseCurrency;
+    }>,
   ): Promise<number>;
   getPartnerInfo(userId: string): Promise<PartnerInfo | null>;
   createPairCode(user: {
@@ -77,6 +89,7 @@ export interface LedgerDatabase {
     date: string;
     title: string;
     amount: number;
+    currency?: ExpenseCurrency;
   }): Promise<ExpenseRecord>;
   updateExpense(params: {
     id: string;
@@ -84,6 +97,7 @@ export interface LedgerDatabase {
     date?: string;
     title?: string;
     amount?: number;
+    currency?: ExpenseCurrency;
   }): Promise<ExpenseRecord | null>;
   deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null>;
 }
@@ -160,6 +174,20 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     return this.usersById.get(userId) ?? null;
   }
 
+  async updateUserAvatar(
+    userId: string,
+    avatar: string | null,
+  ): Promise<StoredUser | null> {
+    const user = this.usersById.get(userId);
+    if (!user) return null;
+    if (avatar) {
+      user.avatar = avatar;
+    } else {
+      delete user.avatar;
+    }
+    return user;
+  }
+
   async createSession(params: {
     tokenHash: string;
     userId: string;
@@ -192,7 +220,11 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     if (!user?.partnerId) return null;
     const partner = this.usersById.get(user.partnerId);
     if (!partner) return null;
-    return { id: partner.id, username: partner.username };
+    return {
+      id: partner.id,
+      username: partner.username,
+      avatar: partner.avatar ?? null,
+    };
   }
 
   async createPairCode(user: {
@@ -252,7 +284,14 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     currentUser.partnerId = creator.id;
     creator.partnerId = currentUser.id;
     this.pairCodes.delete(code);
-    return { ok: true, partner: { id: creator.id, username: creator.username } };
+    return {
+      ok: true,
+      partner: {
+        id: creator.id,
+        username: creator.username,
+        avatar: creator.avatar ?? null,
+      },
+    };
   }
 
   async unpairUser(userId: string): Promise<void> {
@@ -297,7 +336,13 @@ class MemoryLedgerDatabase implements LedgerDatabase {
 
   async syncExpenses(
     userId: string,
-    items: Array<{ id?: string; date: string; title: string; amount: number }>,
+    items: Array<{
+      id?: string;
+      date: string;
+      title: string;
+      amount: number;
+      currency?: ExpenseCurrency;
+    }>,
   ): Promise<number> {
     const list = this.expenses.get(userId) ?? [];
     const byId = new Map(list.map((item) => [item.id, item]));
@@ -313,6 +358,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
         date: raw.date,
         title: raw.title,
         amount: Math.round(raw.amount * 100) / 100,
+        currency: raw.currency === 'AUD' ? 'AUD' : 'CNY',
       });
       count++;
     }
@@ -326,14 +372,17 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     date: string;
     title: string;
     amount: number;
+    currency?: ExpenseCurrency;
   }): Promise<ExpenseRecord> {
     const list = this.expenses.get(params.userId) ?? [];
     const user = this.usersById.get(params.userId);
+    const currency: ExpenseCurrency = params.currency === 'AUD' ? 'AUD' : 'CNY';
     const created: ExpenseRecord = {
       id: params.id,
       date: params.date,
       title: params.title,
       amount: params.amount,
+      currency,
       userId: params.userId,
       ownerName: user?.username,
       isMine: true,
@@ -343,6 +392,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       date: params.date,
       title: params.title,
       amount: params.amount,
+      currency,
     });
     this.expenses.set(params.userId, list);
     return created;
@@ -354,6 +404,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     date?: string;
     title?: string;
     amount?: number;
+    currency?: ExpenseCurrency;
   }): Promise<ExpenseRecord | null> {
     const list = this.expenses.get(params.userId) ?? [];
     const index = list.findIndex((item) => item.id === params.id);
@@ -364,6 +415,10 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       date: params.date ?? current.date,
       title: params.title ?? current.title,
       amount: params.amount ?? current.amount,
+      currency:
+        params.currency !== undefined
+          ? params.currency
+          : current.currency ?? 'CNY',
     };
     list[index] = updatedBase;
     const user = this.usersById.get(params.userId);
@@ -553,6 +608,18 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
       normalizedUsername: row.normalized_username,
       passwordHash: row.password_hash,
       createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+
+  async updateUserAvatar(
+    userId: string,
+    avatar: string | null,
+  ): Promise<StoredUser | null> {
+    const user = await this.findUserById(userId);
+    if (!user) return null;
+    return {
+      ...user,
+      avatar: avatar ?? undefined,
     };
   }
 
@@ -943,6 +1010,18 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
       normalizedUsername: row.normalized_username,
       passwordHash: row.password_hash,
       createdAt: new Date(row.created_at).toISOString(),
+    };
+  }
+
+  async updateUserAvatar(
+    userId: string,
+    avatar: string | null,
+  ): Promise<StoredUser | null> {
+    const user = await this.findUserById(userId);
+    if (!user) return null;
+    return {
+      ...user,
+      avatar: avatar ?? undefined,
     };
   }
 

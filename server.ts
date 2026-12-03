@@ -24,12 +24,14 @@ import {
 import { createLedgerDatabase, generateExpenseId } from './server/db.ts';
 import {
   getUpstashConfig,
+  validateAvatarDataUrl,
   type EdgeRequestContext,
 } from './edge-functions/_lib/upstashLedger.ts';
 import { onRequestPost as edgeAuthRegister } from './edge-functions/api/auth/register.ts';
 import { onRequestPost as edgeAuthLogin } from './edge-functions/api/auth/login.ts';
 import { onRequestGet as edgeAuthMe } from './edge-functions/api/auth/me.ts';
 import { onRequestPost as edgeAuthLogout } from './edge-functions/api/auth/logout.ts';
+import { onRequestPost as edgeAuthAvatar } from './edge-functions/api/auth/avatar.ts';
 import { onRequestPost as edgePairCreate } from './edge-functions/api/pair/create.ts';
 import { onRequestPost as edgePairJoin } from './edge-functions/api/pair/join.ts';
 import { onRequestPost as edgePairUnpair } from './edge-functions/api/pair/unpair.ts';
@@ -42,6 +44,7 @@ import {
   onRequestDelete as edgeExpensesDelete,
   onRequestPatch as edgeExpensesPatch,
 } from './edge-functions/api/expenses/[id].ts';
+import { onRequestGet as edgeFxAudCny } from './edge-functions/api/fx/aud-cny.ts';
 
 dotenv.config();
 
@@ -163,7 +166,9 @@ async function runEdgeHandler(
 
 function parseExpensePayload(
   body: unknown,
-): { ok: true; date: string; title: string; amount: number } | { ok: false; error: string } {
+):
+  | { ok: true; date: string; title: string; amount: number; currency: 'CNY' | 'AUD' }
+  | { ok: false; error: string } {
   if (!body || typeof body !== 'object') {
     return { ok: false, error: '请求体格式无效' };
   }
@@ -187,6 +192,7 @@ function parseExpensePayload(
     date,
     title,
     amount: Math.round(amountRaw * 100) / 100,
+    currency: obj.currency === 'AUD' ? 'AUD' : 'CNY',
   };
 }
 
@@ -245,6 +251,11 @@ async function startServer() {
       ok: true,
       dbMode: upstashConfigured ? 'upstash-redis' : db.mode,
     });
+  });
+
+  // Real-time AUD -> CNY exchange rate proxy
+  app.get('/api/fx/aud-cny', (req, res) => {
+    void runEdgeHandler(req, res, () => edgeFxAudCny());
   });
 
   // AI monthly consumption analysis endpoint
@@ -315,6 +326,10 @@ async function startServer() {
     }
     if (p === '/auth/logout' && m === 'POST') {
       void runEdgeHandler(req, res, edgeAuthLogout);
+      return;
+    }
+    if (p === '/auth/avatar' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeAuthAvatar);
       return;
     }
     if (p === '/pair/create' && m === 'POST') {
@@ -388,7 +403,7 @@ async function startServer() {
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.status(201).json({
         token,
-        user: { id: userId, username: check.username },
+        user: { id: userId, username: check.username, avatar: null },
         partner: null,
       });
     } catch (err) {
@@ -431,7 +446,11 @@ async function startServer() {
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.json({
         token,
-        user: { id: user.id, username: user.username },
+        user: {
+          id: user.id,
+          username: user.username,
+          avatar: user.avatar ?? null,
+        },
         partner,
       });
     } catch (err) {
@@ -443,17 +462,54 @@ async function startServer() {
   // Current user check
   app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const partner = await db.getPartnerInfo(req.authUser!.id);
+      const [userRecord, partner] = await Promise.all([
+        db.findUserById(req.authUser!.id),
+        db.getPartnerInfo(req.authUser!.id),
+      ]);
       res.json({
         user: {
           id: req.authUser!.id,
           username: req.authUser!.username,
+          avatar: userRecord?.avatar ?? null,
         },
         partner,
       });
     } catch (err) {
       console.error('[Me] Error:', err);
       res.status(500).json({ error: '获取账号信息失败' });
+    }
+  });
+
+  // Update or clear user avatar (local fallback mode)
+  app.post('/api/auth/avatar', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const checked = validateAvatarDataUrl(body?.avatar);
+      if (!checked.ok) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+
+      const updated = await db.updateUserAvatar(req.authUser!.id, checked.avatar);
+      if (!updated) {
+        res.status(404).json({ error: '账号不存在' });
+        return;
+      }
+
+      res.json({
+        user: {
+          id: updated.id,
+          username: updated.username,
+          avatar: updated.avatar ?? null,
+        },
+      });
+    } catch (err) {
+      console.error('[Avatar] Error:', err);
+      res.status(500).json({ error: '保存头像失败，请稍后重试' });
     }
   });
 
@@ -568,7 +624,13 @@ async function startServer() {
         return;
       }
 
-      const validItems: Array<{ id?: string; date: string; title: string; amount: number }> = [];
+      const validItems: Array<{
+        id?: string;
+        date: string;
+        title: string;
+        amount: number;
+        currency?: 'CNY' | 'AUD';
+      }> = [];
       for (const raw of rawItems) {
         if (!raw || typeof raw !== 'object') continue;
         const obj = raw as Record<string, unknown>;
@@ -579,6 +641,7 @@ async function startServer() {
           date: parsed.date,
           title: parsed.title,
           amount: parsed.amount,
+          currency: parsed.currency,
         });
       }
 
@@ -613,6 +676,7 @@ async function startServer() {
         date: parsed.date,
         title: parsed.title,
         amount: parsed.amount,
+        currency: parsed.currency,
       });
       res.status(201).json({ expense: created });
     } catch (err) {
@@ -684,12 +748,22 @@ async function startServer() {
           nextAmount = Math.round(amountRaw * 100) / 100;
         }
 
+        let nextCurrency: 'CNY' | 'AUD' | undefined;
+        if (body.currency !== undefined) {
+          if (body.currency !== 'CNY' && body.currency !== 'AUD') {
+            res.status(400).json({ error: '币种格式无效' });
+            return;
+          }
+          nextCurrency = body.currency;
+        }
+
         const updated = await db.updateExpense({
           id: expenseId,
           userId: req.authUser!.id,
           date: nextDate,
           title: nextTitle,
           amount: nextAmount,
+          currency: nextCurrency,
         });
         if (!updated) {
           res.status(404).json({ error: '记录不存在或无权操作' });

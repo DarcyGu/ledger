@@ -1,8 +1,14 @@
-import type { Expense, PartnerInfo } from '../types/expense';
+import type {
+  ExchangeRateInfo,
+  Expense,
+  ExpenseCurrency,
+  PartnerInfo,
+} from '../types/expense';
 
 export interface AuthUser {
   id: string;
   username: string;
+  avatar?: string | null;
 }
 
 export interface AuthResponse {
@@ -86,6 +92,20 @@ export function logoutAccount(token?: string | null): Promise<{ ok: boolean }> {
   );
 }
 
+export function updateAvatarApi(
+  avatar: string | null,
+  token?: string | null,
+): Promise<{ user: AuthUser }> {
+  return requestJson<{ user: AuthUser }>(
+    '/api/auth/avatar',
+    {
+      method: 'POST',
+      body: JSON.stringify({ avatar }),
+    },
+    token,
+  );
+}
+
 export function fetchExpenses(token?: string | null): Promise<ExpensesResponse> {
   return requestJson<ExpensesResponse>('/api/expenses', {}, token);
 }
@@ -104,6 +124,7 @@ export function syncLocalExpensesApi(
           date: item.date,
           title: item.title,
           amount: item.amount,
+          currency: item.currency === 'AUD' ? 'AUD' : 'CNY',
         })),
       }),
     },
@@ -112,7 +133,12 @@ export function syncLocalExpensesApi(
 }
 
 export function createExpenseApi(
-  payload: { date: string; title: string; amount: number },
+  payload: {
+    date: string;
+    title: string;
+    amount: number;
+    currency?: ExpenseCurrency;
+  },
   token?: string | null,
 ): Promise<{ expense: Expense }> {
   return requestJson<{ expense: Expense }>(
@@ -127,7 +153,12 @@ export function createExpenseApi(
 
 export function updateExpenseApi(
   id: string,
-  patch: { date?: string; title?: string; amount?: number },
+  patch: {
+    date?: string;
+    title?: string;
+    amount?: number;
+    currency?: ExpenseCurrency;
+  },
   token?: string | null,
 ): Promise<{ expense: Expense }> {
   return requestJson<{ expense: Expense }>(
@@ -185,4 +216,113 @@ export function unpairPartnerApi(
     { method: 'POST' },
     token,
   );
+}
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs: number): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function fetchDirectPublicFxRate(): Promise<ExchangeRateInfo | null> {
+  const isRate = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 1 && v < 20;
+
+  try {
+    return await Promise.any([
+      fetchJsonWithTimeout<{ aud?: Record<string, unknown> }>(
+        'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/aud.json',
+        4000,
+      ).then((d) => {
+        const cny = d?.aud?.cny;
+        if (!isRate(cny)) throw new Error('invalid');
+        return {
+          rate: Math.round(cny * 10000) / 10000,
+          updatedAt: Date.now(),
+          source: 'jsdelivr-currency-api',
+          isFallback: false,
+        };
+      }),
+      fetchJsonWithTimeout<{ rates?: Record<string, unknown>; time_last_update_unix?: number }>(
+        'https://open.er-api.com/v6/latest/AUD',
+        4000,
+      ).then((d) => {
+        const cny = d?.rates?.CNY;
+        if (!isRate(cny)) throw new Error('invalid');
+        return {
+          rate: Math.round(cny * 10000) / 10000,
+          updatedAt:
+            typeof d.time_last_update_unix === 'number'
+              ? d.time_last_update_unix * 1000
+              : Date.now(),
+          source: 'open.er-api.com',
+          isFallback: false,
+        };
+      }),
+      fetchJsonWithTimeout<{ rates?: Record<string, unknown> }>(
+        'https://api.frankfurter.app/latest?from=AUD&to=CNY',
+        4000,
+      ).then((d) => {
+        const cny = d?.rates?.CNY;
+        if (!isRate(cny)) throw new Error('invalid');
+        return {
+          rate: Math.round(cny * 10000) / 10000,
+          updatedAt: Date.now(),
+          source: 'frankfurter.app',
+          isFallback: false,
+        };
+      }),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAudCnyRateApi(): Promise<ExchangeRateInfo> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch('/api/fx/aud-cny', {
+      signal: controller.signal,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'fetch',
+      },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as ExchangeRateInfo;
+      if (
+        typeof data?.rate === 'number' &&
+        Number.isFinite(data.rate) &&
+        data.rate > 1 &&
+        !data.isFallback
+      ) {
+        return data;
+      }
+      const direct = await fetchDirectPublicFxRate();
+      if (direct) return direct;
+      return data;
+    }
+  } catch {
+    // Fall through to direct CORS fallback
+  } finally {
+    window.clearTimeout(timer);
+  }
+
+  const direct = await fetchDirectPublicFxRate();
+  if (direct) return direct;
+
+  throw new Error('实时汇率拉取失败，请稍后重试');
 }

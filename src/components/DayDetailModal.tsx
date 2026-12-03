@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Plus, Trash2, X } from 'lucide-react';
-import type { Expense, OwnerFilter } from '../types/expense';
+import type { Expense, ExpenseCurrency, OwnerFilter } from '../types/expense';
+import { convertToCny, getExpenseCnyAmount, normalizeCurrency } from '../utils/currency';
 import {
   formatChineseFullDate,
   formatCurrencyExact,
@@ -10,18 +12,33 @@ import {
 interface DayDetailModalProps {
   dateKey: string | null;
   expenses: Expense[];
+  audMode: boolean;
+  audToCnyRate: number;
   ownerFilter?: OwnerFilter;
   partnerName?: string;
   onClose: () => void;
-  onAddRow: (dateKey: string, title: string, amount: number) => void;
-  onUpdateRow: (id: string, patch: { title?: string; amount?: number }) => void;
+  onAddRow: (
+    dateKey: string,
+    title: string,
+    amount: number,
+    currency?: ExpenseCurrency,
+  ) => void;
+  onUpdateRow: (
+    id: string,
+    patch: { title?: string; amount?: number; currency?: ExpenseCurrency },
+  ) => void;
   onDeleteRow: (expense: Expense) => void;
 }
 
 interface EditableRowProps {
   index: number;
   expense: Expense;
-  onUpdateRow: (id: string, patch: { title?: string; amount?: number }) => void;
+  audMode: boolean;
+  audToCnyRate: number;
+  onUpdateRow: (
+    id: string,
+    patch: { title?: string; amount?: number; currency?: ExpenseCurrency },
+  ) => void;
   onDeleteRow: (expense: Expense) => void;
   registerRef: (rowIndex: number, col: 'title' | 'amount', el: HTMLInputElement | null) => void;
   onNavigateCell: (rowIndex: number, col: 'title' | 'amount', direction: 'next' | 'up' | 'down') => void;
@@ -30,6 +47,8 @@ interface EditableRowProps {
 const EditableRow: React.FC<EditableRowProps> = ({
   index,
   expense,
+  audMode,
+  audToCnyRate,
   onUpdateRow,
   onDeleteRow,
   registerRef,
@@ -40,6 +59,13 @@ const EditableRow: React.FC<EditableRowProps> = ({
     expense.amount > 0 ? String(expense.amount) : '',
   );
   const isEditingAmountRef = useRef(false);
+  const rowCurrency = normalizeCurrency(expense.currency);
+  const showCurrencyRow = audMode || rowCurrency === 'AUD';
+  const parsedDraftAmount = Number.parseFloat(amountDraft);
+  const numericAmount =
+    Number.isFinite(parsedDraftAmount) && parsedDraftAmount > 0
+      ? Math.round(parsedDraftAmount * 100) / 100
+      : 0;
 
   useEffect(() => {
     setTitleDraft(expense.title);
@@ -90,12 +116,12 @@ const EditableRow: React.FC<EditableRowProps> = ({
   };
 
   return (
-    <tr className="border-b border-slate-200/80 focus-within:bg-emerald-50/25">
-      <td className="w-10 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
+    <tr className="border-b border-slate-200/80 focus-within:bg-emerald-50/40">
+      <td className="w-9 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none align-middle">
         {index + 1}
       </td>
 
-      <td className="border-r border-slate-200/80 p-0">
+      <td className="border-r border-slate-200/80 p-0 align-top">
         <input
           ref={(el) => registerRef(index, 'title', el)}
           type="text"
@@ -117,14 +143,46 @@ const EditableRow: React.FC<EditableRowProps> = ({
           }}
           placeholder="输入名称..."
           aria-label={`第 ${index + 1} 行名称`}
-          className="w-full h-11 px-3 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-slate-900"
+          className="w-full h-11 px-3 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-emerald-500"
         />
+        {showCurrencyRow && (
+          <div className="px-3 pb-2 flex items-center">
+            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100">
+              <button
+                type="button"
+                onClick={() => onUpdateRow(expense.id, { currency: 'AUD' })}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                  rowCurrency === 'AUD'
+                    ? 'bg-emerald-500 text-white'
+                    : 'text-slate-500'
+                }`}
+              >
+                澳元
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateRow(expense.id, { currency: 'CNY' })}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                  rowCurrency === 'CNY'
+                    ? 'bg-emerald-500 text-white'
+                    : 'text-slate-500'
+                }`}
+              >
+                人民币
+              </button>
+            </div>
+          </div>
+        )}
       </td>
 
-      <td className="w-32 sm:w-40 border-r border-slate-200/80 p-0">
+      <td className="w-32 sm:w-40 border-r border-slate-200/80 p-0 align-top">
         <div className="relative flex items-center h-11">
-          <span className="pl-2.5 sm:pl-3 font-num text-xs text-slate-400 pointer-events-none select-none">
-            ¥
+          <span
+            className={`pl-2.5 sm:pl-3 font-num text-xs pointer-events-none select-none ${
+              rowCurrency === 'AUD' ? 'text-emerald-600 font-semibold' : 'text-slate-400'
+            }`}
+          >
+            {rowCurrency === 'AUD' ? 'A$' : '¥'}
           </span>
           <input
             ref={(el) => registerRef(index, 'amount', el)}
@@ -152,12 +210,23 @@ const EditableRow: React.FC<EditableRowProps> = ({
             }}
             placeholder="0.00"
             aria-label={`第 ${index + 1} 行金额`}
-            className="w-full h-full pl-1 pr-2.5 sm:pr-3 bg-transparent text-right font-num text-[16px] font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-slate-900"
+            className="w-full h-full pl-1 pr-2.5 sm:pr-3 bg-transparent text-right font-num text-[16px] font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-emerald-500"
           />
         </div>
+        {showCurrencyRow && (
+          <div className="px-2.5 sm:px-3 pb-2 text-right font-num text-[11px] leading-none truncate">
+            {rowCurrency === 'AUD' ? (
+              <span className="text-emerald-600">
+                ≈ ¥{convertToCny(numericAmount, 'AUD', audToCnyRate).toFixed(2)}
+              </span>
+            ) : (
+              <span className="text-slate-400">人民币</span>
+            )}
+          </div>
+        )}
       </td>
 
-      <td className="w-10 sm:w-11 p-0 text-center">
+      <td className="w-10 sm:w-11 p-0 text-center align-middle">
         <button
           type="button"
           onClick={() => onDeleteRow(expense)}
@@ -174,37 +243,38 @@ const EditableRow: React.FC<EditableRowProps> = ({
 const ReadOnlyRow: React.FC<{
   index: number;
   expense: Expense;
-  partnerName?: string;
-}> = ({ index, expense, partnerName }) => {
-  const ownerLabel =
-    expense.isMine === false ? expense.ownerName || partnerName || '对方' : '我';
+  audToCnyRate: number;
+}> = ({ index, expense, audToCnyRate }) => {
+  const isAud = expense.currency === 'AUD';
+  const cnyAmount = getExpenseCnyAmount(expense, audToCnyRate);
+
   return (
     <tr className="border-b border-slate-200/80 bg-slate-50/35">
-      <td className="w-10 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
+      <td className="w-9 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
         {index + 1}
       </td>
 
-      <td className="border-r border-slate-200/80 px-3 h-11">
-        <div className="flex items-baseline justify-between gap-2 min-w-0">
-          <span className="text-[15px] text-slate-700 truncate">
-            {expense.title || '未命名'}
-          </span>
-          <span className="text-xs text-slate-400 shrink-0 whitespace-nowrap">
-            {ownerLabel}
-          </span>
-        </div>
+      <td className="border-r border-slate-200/80 px-3 py-2.5">
+        <span className="text-[15px] text-slate-700 truncate block">
+          {expense.title || '未命名'}
+        </span>
       </td>
 
-      <td className="w-32 sm:w-40 border-r border-slate-200/80 px-3 h-11">
+      <td className="w-32 sm:w-40 border-r border-slate-200/80 px-3 py-2">
         <div className="flex items-center justify-between font-num text-[15px] text-slate-700">
-          <span className="text-xs text-slate-400 select-none">¥</span>
+          <span className={`text-xs select-none ${isAud ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>
+            {isAud ? 'A$' : '¥'}
+          </span>
           <span className="font-medium">{expense.amount.toFixed(2)}</span>
         </div>
+        {isAud && (
+          <div className="text-right font-num text-[11px] text-emerald-600 mt-0.5">
+            ≈ ¥{cnyAmount.toFixed(2)}
+          </div>
+        )}
       </td>
 
-      <td className="w-10 sm:w-11 text-center font-num text-xs text-slate-300 select-none">
-        只读
-      </td>
+      <td className="w-10 sm:w-11" />
     </tr>
   );
 };
@@ -212,6 +282,8 @@ const ReadOnlyRow: React.FC<{
 export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   dateKey,
   expenses,
+  audMode,
+  audToCnyRate,
   ownerFilter = 'mine',
   partnerName,
   onClose,
@@ -219,8 +291,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   onUpdateRow,
   onDeleteRow,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [newTitle, setNewTitle] = useState('');
   const [newAmount, setNewAmount] = useState('');
+  const [newCurrency, setNewCurrency] = useState<ExpenseCurrency>(audMode ? 'AUD' : 'CNY');
   const cellRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
 
   const dayExpenses = useMemo(
@@ -234,13 +308,20 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   }, [newAmount]);
 
   const savedTotal = useMemo(
-    () => dayExpenses.reduce((sum, item) => sum + item.amount, 0),
-    [dayExpenses],
+    () =>
+      Math.round(
+        dayExpenses.reduce(
+          (sum, item) => sum + getExpenseCnyAmount(item, audToCnyRate),
+          0,
+        ) * 100,
+      ) / 100,
+    [audToCnyRate, dayExpenses],
   );
 
   const isReadOnlyView = Boolean(partnerName) && ownerFilter === 'partner';
 
-  const liveTotal = savedTotal + (isReadOnlyView ? 0 : draftAmountNum);
+  const draftCnyNum = convertToCny(draftAmountNum, newCurrency, audToCnyRate);
+  const liveTotal = Math.round((savedTotal + (isReadOnlyView ? 0 : draftCnyNum)) * 100) / 100;
   const editableIndices = useMemo(() => {
     const map = new Map<string, number>();
     let seq = 0;
@@ -256,7 +337,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   useEffect(() => {
     setNewTitle('');
     setNewAmount('');
-  }, [dateKey]);
+    setNewCurrency(audMode ? 'AUD' : 'CNY');
+  }, [audMode, dateKey]);
 
   const registerRef = (
     rowIndex: number,
@@ -280,9 +362,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
     if (!cleanTitle && validAmount <= 0) return false;
 
-    onAddRow(dateKey, cleanTitle || '未命名', validAmount);
+    onAddRow(dateKey, cleanTitle || '未命名', validAmount, newCurrency);
     setNewTitle('');
     setNewAmount('');
+    setNewCurrency(audMode ? 'AUD' : 'CNY');
 
     if (focusNextTitle) {
       window.setTimeout(() => {
@@ -293,6 +376,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   };
 
   const handleClose = () => {
+    if (!dateKey) return;
     commitNewRowIfReady(false);
     onClose();
   };
@@ -340,39 +424,59 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     commitNewRowIfReady(false);
   };
 
-  if (!dateKey) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-3 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${formatChineseFullDate(dateKey)} 开支编辑`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) handleClose();
-      }}
-    >
-      <div className="w-full max-w-xl bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[86vh] flex flex-col">
+    <AnimatePresence>
+      {dateKey && (
+        <div
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${formatChineseFullDate(dateKey)} 明细`}
+        >
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+            onClick={handleClose}
+            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+          />
+
+          {/* Sliding Sheet */}
+          <motion.div
+            initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+            }
+            className="relative z-10 w-full max-w-xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[88vh] flex flex-col"
+          >
+            {/* iOS Sheet Handle */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+              <div className="w-9 h-1 rounded-full bg-slate-200" />
+            </div>
+
         {/* Compact Header: Date + Total + Close */}
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 bg-white shrink-0">
           <div className="min-w-0">
-            <div className="text-sm sm:text-base font-bold text-slate-900 truncate tabular-nums">
+            <div className="text-[15px] sm:text-base font-semibold text-slate-900 truncate tabular-nums">
               {formatChineseFullDate(dateKey)} {getWeekdayLabel(dateKey)}
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="text-right">
-              <span className="text-xs text-slate-500 mr-1.5">总计</span>
-              <span className="font-num text-base sm:text-lg font-bold text-slate-900">
-                {formatCurrencyExact(liveTotal)}
-              </span>
-            </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="font-num text-base sm:text-lg font-bold text-slate-900">
+              {formatCurrencyExact(liveTotal)}
+            </span>
             <button
               type="button"
               onClick={handleClose}
-              aria-label="关闭弹窗"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500"
+              aria-label="关闭"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100"
             >
               <X className="w-5 h-5" />
             </button>
@@ -384,7 +488,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
           <table className="w-full border-collapse table-fixed">
             <thead className="sticky top-0 z-10">
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
-                <th className="w-10 sm:w-11 py-2 border-r border-slate-200/80 text-center font-num">
+                <th className="w-9 sm:w-11 py-2 border-r border-slate-200/80 text-center font-num">
                   #
                 </th>
                 <th className="py-2 px-3 border-r border-slate-200/80 text-left">
@@ -404,13 +508,15 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                     key={item.id}
                     index={idx}
                     expense={item}
-                    partnerName={partnerName}
+                    audToCnyRate={audToCnyRate}
                   />
                 ) : (
                   <EditableRow
                     key={item.id}
                     index={editableIndices.map.get(item.id) ?? idx}
                     expense={item}
+                    audMode={audMode}
+                    audToCnyRate={audToCnyRate}
                     onUpdateRow={onUpdateRow}
                     onDeleteRow={onDeleteRow}
                     registerRef={registerRef}
@@ -426,98 +532,154 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                     colSpan={4}
                     className="py-3 px-4 text-center text-xs text-slate-400"
                   >
-                    当前正在查看 {partnerName || '对方'} 的账单（只读），切换到「我的」即可记账
+                    仅可查看 {partnerName || '对方'} 的账单
                   </td>
                 </tr>
               ) : (
                 <tr
                   onBlur={handleNewRowBlur}
-                  className="border-b border-slate-200/80 bg-slate-50/25 focus-within:bg-emerald-50/25"
+                  className="border-b border-slate-200/80 bg-slate-50/25 focus-within:bg-emerald-50/40"
                 >
-                  <td className="w-10 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
+                  <td className="w-9 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none align-middle">
                     <Plus className="w-3.5 h-3.5 mx-auto text-slate-400" />
                   </td>
 
-                <td className="border-r border-slate-200/80 p-0">
-                  <input
-                    ref={(el) => registerRef(newRowIndex, 'title', el)}
-                    type="text"
-                    maxLength={60}
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        cellRefs.current.get(`${newRowIndex}-amount`)?.focus();
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        handleNavigateCell(newRowIndex, 'title', 'up');
-                      }
-                    }}
-                    placeholder="点击输入名称..."
-                    aria-label="新增行名称"
-                    className="w-full h-11 px-3 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-slate-900"
-                  />
-                </td>
-
-                <td className="w-32 sm:w-40 border-r border-slate-200/80 p-0">
-                  <div className="relative flex items-center h-11">
-                    <span className="pl-2.5 sm:pl-3 font-num text-xs text-slate-400 pointer-events-none select-none">
-                      ¥
-                    </span>
+                  <td className="border-r border-slate-200/80 p-0 align-top">
                     <input
-                      ref={(el) => registerRef(newRowIndex, 'amount', el)}
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      inputMode="decimal"
-                      value={newAmount}
-                      onChange={(e) => setNewAmount(e.target.value)}
+                      ref={(el) => registerRef(newRowIndex, 'title', el)}
+                      type="text"
+                      maxLength={60}
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
-                          commitNewRowIfReady(true);
+                          cellRefs.current.get(`${newRowIndex}-amount`)?.focus();
                         } else if (e.key === 'ArrowUp') {
                           e.preventDefault();
-                          handleNavigateCell(newRowIndex, 'amount', 'up');
+                          handleNavigateCell(newRowIndex, 'title', 'up');
                         }
                       }}
-                      placeholder="0.00"
-                      aria-label="新增行金额"
-                      className="w-full h-full pl-1 pr-2.5 sm:pr-3 bg-transparent text-right font-num text-[16px] font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-slate-900"
+                      placeholder="名称"
+                      aria-label="新增行名称"
+                      className="w-full h-11 px-3 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-emerald-500"
                     />
-                  </div>
-                </td>
+                    {audMode && (
+                      <div className="px-3 pb-2 flex items-center">
+                        <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setNewCurrency('AUD')}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                              newCurrency === 'AUD'
+                                ? 'bg-emerald-500 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            澳元
+                          </button>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setNewCurrency('CNY')}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                              newCurrency === 'CNY'
+                                ? 'bg-emerald-500 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            人民币
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </td>
 
-                <td className="w-10 sm:w-11 p-0 text-center">
-                  {(newTitle.trim() || draftAmountNum > 0) && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        commitNewRowIfReady(true);
-                      }}
-                      aria-label="确认添加该行"
-                      className="w-full h-11 flex items-center justify-center text-emerald-700"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                  )}
-                </td>
-              </tr>
+                  <td className="w-32 sm:w-40 border-r border-slate-200/80 p-0 align-top">
+                    <div className="relative flex items-center h-11">
+                      <span
+                        className={`pl-2.5 sm:pl-3 font-num text-xs pointer-events-none select-none ${
+                          newCurrency === 'AUD'
+                            ? 'text-emerald-600 font-semibold'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {newCurrency === 'AUD' ? 'A$' : '¥'}
+                      </span>
+                      <input
+                        ref={(el) => registerRef(newRowIndex, 'amount', el)}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        inputMode="decimal"
+                        value={newAmount}
+                        onChange={(e) => setNewAmount(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitNewRowIfReady(true);
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            handleNavigateCell(newRowIndex, 'amount', 'up');
+                          }
+                        }}
+                        placeholder="0.00"
+                        aria-label="新增行金额"
+                        className="w-full h-full pl-1 pr-2.5 sm:pr-3 bg-transparent text-right font-num text-[16px] font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-emerald-500"
+                      />
+                    </div>
+                    {audMode && (
+                      <div className="px-2.5 sm:px-3 pb-2 text-right font-num text-[11px] leading-none truncate">
+                        {newCurrency === 'AUD' ? (
+                          <span className="text-emerald-600">
+                            ≈ ¥{convertToCny(draftAmountNum, 'AUD', audToCnyRate).toFixed(2)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">人民币</span>
+                        )}
+                      </div>
+                    )}
+                  </td>
+
+                  <td className="w-10 sm:w-11 p-0 text-center align-middle">
+                    {(newTitle.trim() || draftAmountNum > 0) && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          commitNewRowIfReady(true);
+                        }}
+                        aria-label="确认添加该行"
+                        className="w-full h-11 flex items-center justify-center text-emerald-600"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
         </div>
 
         {/* Pinned Total Footer */}
-        <div className="flex items-center justify-between px-4 py-3 bg-slate-50 border-t border-slate-200 shrink-0">
-          <span className="text-xs font-medium text-slate-500">当日总计</span>
-          <span className="font-num text-base font-bold text-slate-900">
+        <div className="flex items-center justify-between px-4 pt-3 pb-[var(--safe-bottom-compact)] sm:pb-3 bg-slate-50 border-t border-slate-200 shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-slate-500">合计</span>
+            {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (
+              <span className="font-num text-[11px] text-slate-400">
+                1 澳元 ≈ ¥{audToCnyRate.toFixed(2)}
+              </span>
+            )}
+          </div>
+          <span className="font-num text-base font-bold text-emerald-600">
             {formatCurrencyExact(liveTotal)}
           </span>
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };
