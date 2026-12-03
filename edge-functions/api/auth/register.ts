@@ -46,7 +46,11 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     return jsonResponse(
       {
         token,
-        user: { id: created.user.id, username: created.user.username },
+        user: {
+          id: created.user.id,
+          username: created.user.username,
+          avatar: created.user.avatar ?? null,
+        },
         partner: null,
       },
       201,

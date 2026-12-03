@@ -9,6 +9,7 @@ import {
   createExpenseApi,
   createPairCodeApi,
   deleteExpenseApi,
+  fetchAudCnyRateApi,
   fetchCurrentUser,
   fetchExpenses,
   joinPairCodeApi,
@@ -17,20 +18,79 @@ import {
   registerAccount,
   syncLocalExpensesApi,
   unpairPartnerApi,
+  updateAvatarApi,
   updateExpenseApi,
   type AuthResponse,
   type AuthUser,
 } from './api/client';
-import { AccountSyncModal } from './components/AccountSyncModal';
+import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailModal } from './components/DayDetailModal';
 import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
 import { MonthSummaryModal } from './components/MonthSummaryModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { StreakModal } from './components/StreakModal';
 import { SEED_EXPENSES } from './data/seedExpenses';
-import type { Expense, OwnerFilter, PartnerInfo } from './types/expense';
+import type {
+  ExchangeRateInfo,
+  Expense,
+  ExpenseCurrency,
+  OwnerFilter,
+  PartnerInfo,
+} from './types/expense';
+import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
+import { computePartnerStreak } from './utils/streak';
 
 const STORAGE_KEY = 'daxi_ledger_expenses_v1';
+const AUD_MODE_STORAGE_KEY = 'daxi_ledger_aud_mode_v1';
+const AUD_RATE_STORAGE_KEY = 'daxi_ledger_aud_cny_rate_v1';
+const LOCAL_AVATAR_STORAGE_KEY = 'daxi_ledger_local_avatar_v1';
+const RATE_REFRESH_INTERVAL_MS = 1000 * 60 * 10;
+
+const AVATAR_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function loadInitialLocalAvatar(): string | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_AVATAR_STORAGE_KEY);
+    return raw && AVATAR_DATA_URL_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadInitialAudMode(): boolean {
+  try {
+    return window.localStorage.getItem(AUD_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function loadInitialAudRate(): ExchangeRateInfo {
+  try {
+    const raw = window.localStorage.getItem(AUD_RATE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ExchangeRateInfo>;
+      if (typeof parsed.rate === 'number' && Number.isFinite(parsed.rate) && parsed.rate > 1) {
+        return {
+          rate: parsed.rate,
+          updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+          source: typeof parsed.source === 'string' ? parsed.source : 'cached',
+          isFallback: Boolean(parsed.isFallback),
+        };
+      }
+    }
+  } catch {
+    // Ignore cache parse error
+  }
+  return {
+    rate: DEFAULT_AUD_CNY_RATE,
+    updatedAt: 0,
+    source: 'default',
+    isFallback: true,
+  };
+}
 
 function loadInitialExpenses(): Expense[] {
   try {
@@ -60,6 +120,7 @@ function loadInitialExpenses(): Expense[] {
             date: item.date,
             title,
             amount: item.amount,
+            currency: item.currency === 'AUD' ? ('AUD' as const) : ('CNY' as const),
           };
         });
     }
@@ -75,6 +136,10 @@ export default function App() {
 
   // Guest local storage state (default, non-blocking)
   const [localExpenses, setLocalExpenses] = useState<Expense[]>(loadInitialExpenses);
+  const [localAvatar, setLocalAvatar] = useState<string | null>(loadInitialLocalAvatar);
+  const [audMode, setAudMode] = useState<boolean>(loadInitialAudMode);
+  const [audRateInfo, setAudRateInfo] = useState<ExchangeRateInfo>(loadInitialAudRate);
+  const [isRefreshingRate, setIsRefreshingRate] = useState(false);
 
   // Optional cloud auth & two-person sharing state (token held in React memory only)
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
@@ -93,14 +158,21 @@ export default function App() {
   const [monthDirection, setMonthDirection] = useState<number>(1);
   const [modalDateKey, setModalDateKey] = useState<string | null>(null);
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
-  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isStreakOpen, setIsStreakOpen] = useState(false);
 
   // Undo Delete Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
 
   const pendingPatchRef = useRef<
-    Map<string, { timer: number; patch: { title?: string; amount?: number } }>
+    Map<
+      string,
+      {
+        timer: number;
+        patch: { title?: string; amount?: number; currency?: ExpenseCurrency };
+      }
+    >
   >(new Map());
   const tempIdMapRef = useRef<Map<string, string>>(new Map());
 
@@ -114,6 +186,81 @@ export default function App() {
       // Ignore storage errors
     }
   }, [localExpenses]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AUD_MODE_STORAGE_KEY, String(audMode));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [audMode]);
+
+  const refreshAudRate = useCallback(async () => {
+    setIsRefreshingRate(true);
+    try {
+      const info = await fetchAudCnyRateApi();
+      if (typeof info.rate === 'number' && Number.isFinite(info.rate) && info.rate > 1) {
+        setAudRateInfo(info);
+        try {
+          window.localStorage.setItem(AUD_RATE_STORAGE_KEY, JSON.stringify(info));
+        } catch {
+          // Ignore cache error
+        }
+      }
+    } catch {
+      // Keep last cached or fallback rate
+    } finally {
+      setIsRefreshingRate(false);
+    }
+  }, []);
+
+  const hasAudExpense = useMemo(
+    () =>
+      localExpenses.some((item) => item.currency === 'AUD') ||
+      cloudExpenses.some((item) => item.currency === 'AUD'),
+    [cloudExpenses, localExpenses],
+  );
+
+  useEffect(() => {
+    if (!audMode && !hasAudExpense) return;
+    const isStale =
+      audRateInfo.isFallback ||
+      Date.now() - audRateInfo.updatedAt > RATE_REFRESH_INTERVAL_MS;
+    if (isStale) {
+      void refreshAudRate();
+    }
+  }, [audMode, audRateInfo.isFallback, audRateInfo.updatedAt, hasAudExpense, refreshAudRate]);
+
+  const handleToggleAudMode = useCallback(
+    (enabled: boolean) => {
+      setAudMode(enabled);
+      if (enabled) {
+        void refreshAudRate();
+      }
+    },
+    [refreshAudRate],
+  );
+
+  const handleUpdateAvatar = useCallback(
+    async (avatar: string | null) => {
+      if (isCloudMode) {
+        const res = await updateAvatarApi(avatar, authToken);
+        setAuthUser(res.user);
+        return;
+      }
+      setLocalAvatar(avatar);
+      try {
+        if (avatar) {
+          window.localStorage.setItem(LOCAL_AVATAR_STORAGE_KEY, avatar);
+        } else {
+          window.localStorage.removeItem(LOCAL_AVATAR_STORAGE_KEY);
+        }
+      } catch {
+        throw new Error('本地存储空间不足，请换一张小一点的图片');
+      }
+    },
+    [authToken, isCloudMode],
+  );
 
   // Silent session restoration via HttpOnly cookie on mount
   useEffect(() => {
@@ -148,6 +295,13 @@ export default function App() {
     }
     return activeExpenses.filter((item) => item.isMine === false);
   }, [activeExpenses, isCloudMode, ownerFilter, partner]);
+
+  const partnerStreak = useMemo(() => {
+    if (!isCloudMode || !partner) {
+      return { days: 0, status: 'none' as const };
+    }
+    return computePartnerStreak(cloudExpenses, todayKey);
+  }, [cloudExpenses, isCloudMode, partner, todayKey]);
 
   const showCloudNotice = useCallback((msg: string) => {
     setCloudNotice(msg);
@@ -275,13 +429,21 @@ export default function App() {
   }, []);
 
   const handleAddRow = useCallback(
-    (dateKey: string, title: string, amount: number) => {
+    (dateKey: string, title: string, amount: number, currency?: ExpenseCurrency) => {
+      const resolvedCurrency: ExpenseCurrency =
+        currency === 'AUD' || currency === 'CNY'
+          ? currency
+          : audMode
+            ? 'AUD'
+            : 'CNY';
+
       if (!isCloudMode) {
         const newItem: Expense = {
           id: `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           date: dateKey,
           title,
           amount,
+          currency: resolvedCurrency,
         };
         setLocalExpenses((prev) => [...prev, newItem]);
         return;
@@ -297,13 +459,17 @@ export default function App() {
         date: dateKey,
         title,
         amount,
+        currency: resolvedCurrency,
         userId: authUser?.id,
         ownerName: authUser?.username,
         isMine: true,
       };
       setCloudExpenses((prev) => [...prev, optimistic]);
 
-      void createExpenseApi({ date: dateKey, title, amount }, authToken)
+      void createExpenseApi(
+        { date: dateKey, title, amount, currency: resolvedCurrency },
+        authToken,
+      )
         .then(({ expense }) => {
           tempIdMapRef.current.set(tempId, expense.id);
           setCloudExpenses((prev) =>
@@ -315,11 +481,14 @@ export default function App() {
           showCloudNotice(err instanceof Error ? err.message : '云端保存失败，请重试');
         });
     },
-    [authToken, authUser, isCloudMode, ownerFilter, partner, showCloudNotice],
+    [audMode, authToken, authUser, isCloudMode, ownerFilter, partner, showCloudNotice],
   );
 
   const handleUpdateRow = useCallback(
-    (id: string, patch: { title?: string; amount?: number }) => {
+    (
+      id: string,
+      patch: { title?: string; amount?: number; currency?: ExpenseCurrency },
+    ) => {
       if (!isCloudMode) {
         setLocalExpenses((prev) =>
           prev.map((item) => (item.id === id ? { ...item, ...patch } : item)),
@@ -401,7 +570,12 @@ export default function App() {
       return;
     }
 
-    handleAddRow(restored.date, restored.title || '未命名', restored.amount);
+    handleAddRow(
+      restored.date,
+      restored.title || '未命名',
+      restored.amount,
+      restored.currency,
+    );
   }, [deletedUndo, handleAddRow, isCloudMode]);
 
   useEffect(() => {
@@ -413,8 +587,8 @@ export default function App() {
   }, [deletedUndo]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#0F172A] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <main className="flex-1 w-full">
+    <div className="min-h-screen flex flex-col bg-white text-[#0F172A] pb-[var(--safe-bottom)]">
+      <main className="flex-1 flex flex-col w-full">
         <MonthCalendar
           year={activeYm.year}
           monthIndex={activeYm.monthIndex}
@@ -422,12 +596,16 @@ export default function App() {
           displayMode={calendarDisplayMode}
           todayKey={todayKey}
           expenses={filteredExpenses}
+          audToCnyRate={audRateInfo.rate}
           username={authUser?.username}
+          avatarUrl={isCloudMode ? (authUser?.avatar ?? null) : localAvatar}
           partnerName={partner?.username}
           ownerFilter={ownerFilter}
+          partnerStreak={partnerStreak}
           isSyncingCloud={isSyncingCloud}
           onChangeOwnerFilter={setOwnerFilter}
-          onOpenAccountModal={() => setIsAccountModalOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenStreak={() => setIsStreakOpen(true)}
           onRefreshCloud={() => void refreshCloudExpenses()}
           onChangeDisplayMode={setCalendarDisplayMode}
           onChangeMonth={handleChangeMonth}
@@ -440,6 +618,8 @@ export default function App() {
       <DayDetailModal
         dateKey={modalDateKey}
         expenses={filteredExpenses}
+        audMode={audMode}
+        audToCnyRate={audRateInfo.rate}
         ownerFilter={ownerFilter}
         partnerName={partner?.username}
         onClose={() => setModalDateKey(null)}
@@ -453,15 +633,33 @@ export default function App() {
         year={activeYm.year}
         monthIndex={activeYm.monthIndex}
         expenses={filteredExpenses}
+        audToCnyRate={audRateInfo.rate}
         onClose={() => setIsSummaryOpen(false)}
       />
 
-      <AccountSyncModal
-        isOpen={isAccountModalOpen}
-        onClose={() => setIsAccountModalOpen(false)}
+      <StreakModal
+        isOpen={isStreakOpen}
+        streak={partnerStreak}
+        myName={authUser?.username}
+        myAvatar={authUser?.avatar ?? null}
+        partnerName={partner?.username}
+        partnerAvatar={partner?.avatar ?? null}
+        onClose={() => setIsStreakOpen(false)}
+      />
+
+      <SettingsDrawer
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
         user={authUser}
+        avatarUrl={isCloudMode ? (authUser?.avatar ?? null) : localAvatar}
         partner={partner}
         localExpenseCount={localExpenses.length}
+        audMode={audMode}
+        audRateInfo={audRateInfo}
+        isRefreshingRate={isRefreshingRate}
+        onUpdateAvatar={handleUpdateAvatar}
+        onToggleAudMode={handleToggleAudMode}
+        onRefreshAudRate={refreshAudRate}
         onLogin={handleLogin}
         onRegister={handleRegister}
         onManualSyncLocal={handleManualSyncLocal}
@@ -476,7 +674,7 @@ export default function App() {
       {deletedUndo && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-900 text-white text-xs sm:text-sm shadow-lg"
+          className="fixed bottom-[var(--safe-bottom)] left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-900 text-white text-xs sm:text-sm shadow-lg"
         >
           <span className="truncate max-w-[200px] sm:max-w-xs">
             已删除「{deletedUndo.title || '未命名'}」
@@ -484,7 +682,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleUndoDelete}
-            className="inline-flex items-center gap-1 font-semibold text-teal-300 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 font-semibold text-emerald-400 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>撤销</span>

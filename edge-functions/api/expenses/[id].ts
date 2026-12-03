@@ -79,6 +79,14 @@ export async function onRequestPatch(context: EdgeRequestContext): Promise<Respo
     nextAmount = Math.round(amountRaw * 100) / 100;
   }
 
+  let nextCurrency: 'CNY' | 'AUD' | undefined;
+  if (obj.currency !== undefined) {
+    if (obj.currency !== 'CNY' && obj.currency !== 'AUD') {
+      return jsonResponse({ error: '币种格式无效' }, 400);
+    }
+    nextCurrency = obj.currency;
+  }
+
   try {
     const auth = await authenticateUpstashRequest(cfg, context.request);
     if (!auth) {
@@ -89,6 +97,7 @@ export async function onRequestPatch(context: EdgeRequestContext): Promise<Respo
       date: nextDate,
       title: nextTitle,
       amount: nextAmount,
+      currency: nextCurrency,
     });
     if (!updated) {
       return jsonResponse({ error: '记录不存在或无权操作' }, 404);

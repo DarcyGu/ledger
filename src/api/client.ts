@@ -1,8 +1,14 @@
-import type { Expense, PartnerInfo } from '../types/expense';
+import type {
+  ExchangeRateInfo,
+  Expense,
+  ExpenseCurrency,
+  PartnerInfo,
+} from '../types/expense';
 
 export interface AuthUser {
   id: string;
   username: string;
+  avatar?: string | null;
 }
 
 export interface AuthResponse {
@@ -86,6 +92,20 @@ export function logoutAccount(token?: string | null): Promise<{ ok: boolean }> {
   );
 }
 
+export function updateAvatarApi(
+  avatar: string | null,
+  token?: string | null,
+): Promise<{ user: AuthUser }> {
+  return requestJson<{ user: AuthUser }>(
+    '/api/auth/avatar',
+    {
+      method: 'POST',
+      body: JSON.stringify({ avatar }),
+    },
+    token,
+  );
+}
+
 export function fetchExpenses(token?: string | null): Promise<ExpensesResponse> {
   return requestJson<ExpensesResponse>('/api/expenses', {}, token);
 }
@@ -104,6 +124,7 @@ export function syncLocalExpensesApi(
           date: item.date,
           title: item.title,
           amount: item.amount,
+          currency: item.currency === 'AUD' ? 'AUD' : 'CNY',
         })),
       }),
     },
@@ -112,7 +133,12 @@ export function syncLocalExpensesApi(
 }
 
 export function createExpenseApi(
-  payload: { date: string; title: string; amount: number },
+  payload: {
+    date: string;
+    title: string;
+    amount: number;
+    currency?: ExpenseCurrency;
+  },
   token?: string | null,
 ): Promise<{ expense: Expense }> {
   return requestJson<{ expense: Expense }>(
@@ -127,7 +153,12 @@ export function createExpenseApi(
 
 export function updateExpenseApi(
   id: string,
-  patch: { date?: string; title?: string; amount?: number },
+  patch: {
+    date?: string;
+    title?: string;
+    amount?: number;
+    currency?: ExpenseCurrency;
+  },
   token?: string | null,
 ): Promise<{ expense: Expense }> {
   return requestJson<{ expense: Expense }>(
@@ -185,4 +216,8 @@ export function unpairPartnerApi(
     { method: 'POST' },
     token,
   );
+}
+
+export function fetchAudCnyRateApi(): Promise<ExchangeRateInfo> {
+  return requestJson<ExchangeRateInfo>('/api/fx/aud-cny');
 }

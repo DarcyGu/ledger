@@ -23,7 +23,7 @@ export const OfflineIndicator: React.FC = () => {
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-4 z-50 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium shadow-lg"
+      className="fixed bottom-[var(--safe-bottom)] left-4 z-50 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium shadow-lg"
     >
       离线模式 · 数据保存在本地
     </div>

@@ -7,9 +7,11 @@ import {
   ChevronRight,
   List,
   RefreshCw,
-  User,
 } from 'lucide-react';
 import type { Expense, OwnerFilter } from '../types/expense';
+import { getExpenseCnyAmount } from '../utils/currency';
+import type { PartnerStreak } from '../utils/streak';
+import { IosUserIcon, MiniSparkIcon } from './IosIcons';
 import {
   formatCalendarNumber,
   formatChineseMonth,
@@ -30,12 +32,16 @@ interface MonthCalendarProps {
   displayMode: CalendarDisplayMode;
   todayKey: string;
   expenses: Expense[];
+  audToCnyRate: number;
   username?: string;
+  avatarUrl?: string | null;
   partnerName?: string;
   ownerFilter?: OwnerFilter;
+  partnerStreak?: PartnerStreak;
   isSyncingCloud?: boolean;
   onChangeOwnerFilter?: (filter: OwnerFilter) => void;
-  onOpenAccountModal?: () => void;
+  onOpenSettings?: () => void;
+  onOpenStreak?: () => void;
   onRefreshCloud?: () => void;
   onChangeDisplayMode: (mode: CalendarDisplayMode) => void;
   onChangeMonth: (delta: number) => void;
@@ -59,12 +65,16 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   displayMode,
   todayKey,
   expenses,
+  audToCnyRate,
   username,
+  avatarUrl,
   partnerName,
   ownerFilter = 'mine',
+  partnerStreak,
   isSyncingCloud = false,
   onChangeOwnerFilter,
-  onOpenAccountModal,
+  onOpenSettings,
+  onOpenStreak,
   onRefreshCloud,
   onChangeDisplayMode,
   onChangeMonth,
@@ -89,15 +99,16 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
     let mTotal = 0;
 
     for (const item of expenses) {
-      map.set(item.date, (map.get(item.date) ?? 0) + item.amount);
+      const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
+      map.set(item.date, (map.get(item.date) ?? 0) + cnyAmount);
       if (item.date.startsWith(monthKeyPrefix)) {
-        mTotal += item.amount;
+        mTotal += cnyAmount;
         const existing = groupMap.get(item.date);
         if (existing) {
-          existing.total += item.amount;
+          existing.total += cnyAmount;
           existing.items.push(item);
         } else {
-          groupMap.set(item.date, { total: item.amount, items: [item] });
+          groupMap.set(item.date, { total: cnyAmount, items: [item] });
         }
       }
     }
@@ -105,13 +116,17 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
     const sortedGroups = Array.from(groupMap.entries())
       .map(([dateKey, data]) => ({
         dateKey,
-        total: data.total,
+        total: Math.round(data.total * 100) / 100,
         items: data.items,
       }))
       .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 
-    return { dailyTotals: map, monthTotal: mTotal, monthDayGroups: sortedGroups };
-  }, [expenses, monthKeyPrefix]);
+    return {
+      dailyTotals: map,
+      monthTotal: Math.round(mTotal * 100) / 100,
+      monthDayGroups: sortedGroups,
+    };
+  }, [audToCnyRate, expenses, monthKeyPrefix]);
 
   const todayDate = useMemo(() => {
     const [y, m] = todayKey.split('-').map(Number);
@@ -166,160 +181,190 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   return (
     <section
       aria-label="月度记账视图"
-      className="w-full min-h-screen bg-white flex flex-col"
+      className="w-full flex-1 bg-white flex flex-col"
     >
-      {/* Header: Month Switcher + Top-Right Account + Mode Toggle + Monthly Total */}
-      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2.5 px-3 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => onChangeMonth(-1)}
-              aria-label="上个月"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap px-1">
-              {formatChineseMonth(year, monthIndex)}
-            </h1>
-            <button
-              type="button"
-              onClick={() => onChangeMonth(1)}
-              aria-label="下个月"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
+      {/* Sticky Top Row: Month Switcher + Top-Right User Icon */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md pt-[env(safe-area-inset-top)] border-b border-slate-100">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 h-13 sm:h-14">
+          <div className="flex items-center gap-1 min-w-0">
+            <div className="flex items-center">
+              <button
+                type="button"
+                onClick={() => onChangeMonth(-1)}
+                aria-label="上个月"
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <h1 className="text-[17px] sm:text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap px-0.5">
+                {formatChineseMonth(year, monthIndex)}
+              </h1>
+              <button
+                type="button"
+                onClick={() => onChangeMonth(1)}
+                aria-label="下个月"
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
+
+            {!isViewingCurrentMonth && (
+              <button
+                type="button"
+                onClick={onJumpToCurrentMonth}
+                className="min-h-[30px] px-2.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg whitespace-nowrap shrink-0 active:opacity-75"
+              >
+                本月
+              </button>
+            )}
           </div>
 
-          {!isViewingCurrentMonth && (
+          {/* Top-Right: User Avatar or iOS User Icon */}
+          {onOpenSettings && (
             <button
               type="button"
-              onClick={onJumpToCurrentMonth}
-              className="min-h-[30px] px-2.5 py-1 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg whitespace-nowrap shrink-0"
+              onClick={onOpenSettings}
+              aria-label="账号与设置"
+              className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full active:scale-95 transition-transform shrink-0"
             >
-              回到本月
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt="用户头像"
+                  className="w-7 h-7 rounded-full object-cover ring-1 ring-slate-200/80"
+                />
+              ) : (
+                <IosUserIcon
+                  className={`w-7 h-7 ${
+                    username ? 'text-emerald-500' : 'text-slate-400'
+                  }`}
+                />
+              )}
             </button>
           )}
         </div>
+      </header>
 
-        {/* Top-Right: Account Icon Button */}
-        {onOpenAccountModal && (
-          <div className="order-2 sm:order-3 shrink-0">
+      {/* Toolbar Row: Segmented View Switcher + AI Summary + Monthly Total */}
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 border-b border-slate-100 bg-white">
+        <div className="flex items-center gap-2">
+          {/* iOS Segmented Control */}
+          <div
+            role="tablist"
+            aria-label="视图切换"
+            className="flex items-center gap-0.5 p-1 bg-slate-100 rounded-xl"
+          >
             <button
               type="button"
-              onClick={onOpenAccountModal}
-              aria-label={username ? `账号 ${username}，云同步与共享设置` : '账号与云同步设置'}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
+              role="tab"
+              aria-selected={displayMode === 'calendar'}
+              onClick={() => onChangeDisplayMode('calendar')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                displayMode === 'calendar'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500'
+              }`}
             >
-              <User
-                className={`w-5 h-5 ${
-                  username ? 'text-emerald-700' : 'text-slate-600'
-                }`}
-              />
+              <CalendarDays className="w-3.5 h-3.5" />
+              <span>日历</span>
             </button>
-          </div>
-        )}
-
-        <div className="order-3 sm:order-2 w-full sm:w-auto sm:flex-1 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2">
-            {/* Calendar / List Segmented Toggle */}
-            <div
-              role="tablist"
-              aria-label="显示模式切换"
-              className="flex items-center gap-0.5 p-1 bg-slate-100 rounded-xl"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={displayMode === 'calendar'}
-                onClick={() => onChangeDisplayMode('calendar')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
-                  displayMode === 'calendar'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500'
-                }`}
-              >
-                <CalendarDays className="w-3.5 h-3.5" />
-                <span>日历</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={displayMode === 'list'}
-                onClick={() => onChangeDisplayMode('list')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
-                  displayMode === 'list'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500'
-                }`}
-              >
-                <List className="w-3.5 h-3.5" />
-                <span>列表</span>
-              </button>
-            </div>
-
             <button
               type="button"
-              onClick={onOpenMonthSummary}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-medium whitespace-nowrap shrink-0 active:scale-[0.98] transition-transform"
+              role="tab"
+              aria-selected={displayMode === 'list'}
+              onClick={() => onChangeDisplayMode('list')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                displayMode === 'list'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500'
+              }`}
             >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>AI总结</span>
+              <List className="w-3.5 h-3.5" />
+              <span>列表</span>
             </button>
           </div>
 
-          {/* Monthly Total */}
-          <div className="text-right shrink-0">
-            <div className="text-[11px] text-slate-500 leading-tight">
-              {partnerName
-                ? ownerFilter === 'partner'
-                  ? `${partnerName}本月总计`
-                  : '我的本月总计'
-                : '本月总计'}
-            </div>
-            <div className="font-num text-base sm:text-xl font-bold tracking-tight text-slate-900 leading-tight">
-              {formatCurrencyExact(monthTotal)}
-            </div>
+          <button
+            type="button"
+            onClick={onOpenMonthSummary}
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 active:opacity-85 transition-opacity"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>月报</span>
+          </button>
+        </div>
+
+        {/* Monthly Total */}
+        <div className="text-right shrink-0">
+          <div className="text-[11px] text-slate-400 leading-tight">
+            {partnerName
+              ? ownerFilter === 'partner'
+                ? partnerName
+                : '我的'
+              : '本月'}
+          </div>
+          <div className="font-num text-base sm:text-xl font-bold tracking-tight text-slate-900 leading-tight">
+            {formatCurrencyExact(monthTotal)}
           </div>
         </div>
       </div>
 
       {/* Paired Two-Person Filter Strip */}
       {partnerName && onChangeOwnerFilter && (
-        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 py-2 border-b border-slate-100 bg-slate-50/50">
-          <div
-            role="tablist"
-            aria-label="账单归属筛选"
-            className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-xl"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={ownerFilter === 'mine'}
-              onClick={() => onChangeOwnerFilter('mine')}
-              className={`min-h-[32px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
-                ownerFilter === 'mine'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500'
-              }`}
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 py-2 border-b border-slate-100 bg-slate-50/40">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              role="tablist"
+              aria-label="账单归属"
+              className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-xl shrink-0"
             >
-              我的
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={ownerFilter === 'partner'}
-              onClick={() => onChangeOwnerFilter('partner')}
-              className={`min-h-[32px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
-                ownerFilter === 'partner'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500'
-              }`}
-            >
-              {partnerName}
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={ownerFilter === 'mine'}
+                onClick={() => onChangeOwnerFilter('mine')}
+                className={`min-h-[32px] px-3.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                  ownerFilter === 'mine'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500'
+                }`}
+              >
+                我的
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={ownerFilter === 'partner'}
+                onClick={() => onChangeOwnerFilter('partner')}
+                className={`min-h-[32px] px-3.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                  ownerFilter === 'partner'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500'
+                }`}
+              >
+                {partnerName}
+              </button>
+            </div>
+
+            {partnerStreak && partnerStreak.days > 0 && (
+              <button
+                type="button"
+                onClick={onOpenStreak}
+                aria-label={`双人连续记录 ${partnerStreak.days} 天`}
+                className={`min-h-[32px] inline-flex items-center gap-0.5 px-1 text-xs font-num font-semibold active:opacity-70 active:scale-95 transition-all shrink-0 ${
+                  partnerStreak.status === 'active'
+                    ? 'text-orange-500'
+                    : 'text-slate-400'
+                }`}
+              >
+                <MiniSparkIcon
+                  lit={partnerStreak.status === 'active'}
+                  className="w-4 h-4 shrink-0"
+                />
+                <span>{partnerStreak.days}</span>
+              </button>
+            )}
           </div>
 
           {onRefreshCloud && (
@@ -327,26 +372,23 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               type="button"
               disabled={isSyncingCloud}
               onClick={onRefreshCloud}
-              aria-label="刷新双人账单"
-              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded-lg text-xs text-slate-600 whitespace-nowrap shrink-0 disabled:opacity-50"
+              aria-label="刷新"
+              className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 active:bg-slate-100 disabled:opacity-40 shrink-0"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-              <span>刷新</span>
+              <RefreshCw className={`w-4 h-4 ${isSyncingCloud ? 'animate-spin' : ''}`} />
             </button>
           )}
         </div>
       )}
 
-      {/* Mode 1: Calendar Grid */}
+      {/* Mode 1: Calendar Grid (iOS Calendar Style) */}
       {displayMode === 'calendar' ? (
         <>
-          <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50/60">
-            {weekdayHeaders.map((wd, idx) => (
+          <div className="grid grid-cols-7 border-b border-slate-100 bg-white">
+            {weekdayHeaders.map((wd) => (
               <div
                 key={wd}
-                className={`py-2.5 text-center text-xs font-medium ${
-                  idx >= 5 ? 'text-slate-400' : 'text-slate-500'
-                }`}
+                className="py-2 text-center text-[11px] sm:text-xs font-medium text-slate-500"
               >
                 {wd}
               </div>
@@ -371,7 +413,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 dragElastic={0.2}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
-                className="grid grid-cols-7 divide-x divide-y divide-slate-100 border-b border-slate-100 cursor-grab active:cursor-grabbing"
+                className="grid grid-cols-7 bg-white cursor-grab active:cursor-grabbing"
               >
                 {cells.map((cell) => {
                   const total = dailyTotals.get(cell.dateKey) ?? 0;
@@ -384,74 +426,43 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         if (isDraggingRef.current) return;
                         onSelectDate(cell.dateKey);
                       }}
-                      aria-label={`${cell.dateKey}，当日总计 ${total.toFixed(2)} 元`}
-                      className={`relative flex flex-col justify-between min-h-[76px] sm:min-h-[104px] p-2 sm:p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900 ${
-                        !cell.inCurrentMonth
-                          ? 'bg-slate-50/50 text-slate-300'
-                          : cell.isToday
-                            ? 'bg-slate-900 text-white'
-                            : 'bg-white text-slate-900'
-                      }`}
+                      aria-label={`${cell.dateKey}，${total.toFixed(2)} 元`}
+                      className="relative flex flex-col items-center justify-start min-h-[70px] sm:min-h-[90px] pt-2 pb-2.5 sm:py-3 px-0.5 text-center bg-white border-b border-slate-100 active:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
                     >
-                      <div className="flex items-center justify-between w-full gap-1">
-                        <span
-                          className={`font-num text-xs sm:text-sm font-semibold leading-none ${
-                            !cell.inCurrentMonth
+                      <span
+                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center font-num text-[15px] sm:text-base font-semibold leading-none ${
+                          cell.isToday
+                            ? 'bg-emerald-500 text-white'
+                            : !cell.inCurrentMonth
                               ? 'text-slate-300'
-                              : cell.isToday
-                                ? 'text-white'
-                                : cell.isWeekend
-                                  ? 'text-slate-500'
-                                  : 'text-slate-800'
-                          }`}
-                        >
-                          {cell.day}
-                        </span>
-                        {cell.isToday && (
-                          <span className="text-[10px] font-medium leading-none text-slate-300">
-                            今天
-                          </span>
-                        )}
-                      </div>
+                              : 'text-slate-800'
+                        }`}
+                      >
+                        {cell.day}
+                      </span>
 
-                      <div className="mt-auto pt-2 w-full">
-                        {total > 0 ? (
+                      <div className="mt-1.5 w-full min-h-[14px] flex items-center justify-center">
+                        {total > 0 && (
                           <>
-                            <div
-                              className={`sm:hidden font-num text-[10px] font-semibold tracking-tight truncate ${
+                            <span
+                              className={`sm:hidden font-num text-[11px] font-semibold tracking-tighter leading-none whitespace-nowrap ${
                                 !cell.inCurrentMonth
-                                  ? 'text-emerald-800/35'
-                                  : cell.isToday
-                                    ? 'text-emerald-400'
-                                    : 'text-emerald-800'
+                                  ? 'text-emerald-600/35'
+                                  : 'text-emerald-600'
                               }`}
                             >
                               {formatCalendarNumber(total, true)}
-                            </div>
-                            <div
-                              className={`hidden sm:block font-num text-xs sm:text-sm font-semibold tracking-tight truncate ${
+                            </span>
+                            <span
+                              className={`hidden sm:inline font-num text-xs font-semibold tracking-tight leading-none whitespace-nowrap ${
                                 !cell.inCurrentMonth
-                                  ? 'text-emerald-800/35'
-                                  : cell.isToday
-                                    ? 'text-emerald-400'
-                                    : 'text-emerald-800'
+                                  ? 'text-emerald-600/35'
+                                  : 'text-emerald-600'
                               }`}
                             >
                               {formatCalendarNumber(total, false)}
-                            </div>
+                            </span>
                           </>
-                        ) : (
-                          <div
-                            className={`font-num text-[10px] sm:text-xs leading-none ${
-                              !cell.inCurrentMonth
-                                ? 'text-transparent'
-                                : cell.isToday
-                                  ? 'text-slate-500'
-                                  : 'text-slate-300'
-                            }`}
-                          >
-                            0
-                          </div>
                         )}
                       </div>
                     </button>
@@ -484,8 +495,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               className="border-b border-slate-100 cursor-grab active:cursor-grabbing"
             >
               {monthDayGroups.length === 0 ? (
-                <div className="px-6 py-12 text-center text-xs text-slate-400">
-                  本月暂无记录，切换回日历点击任意日期即可记账
+                <div className="px-6 py-14 text-center text-xs text-slate-400">
+                  暂无记录
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
@@ -500,26 +511,29 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           if (isDraggingRef.current) return;
                           onSelectDate(day.dateKey);
                         }}
-                        className="w-full text-left pt-2 pb-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900"
+                        className="w-full text-left pt-2 pb-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
                       >
                         {/* Line 1: Date (slightly larger & bold, unified font-num) */}
                         <div className="px-4 sm:px-6 font-num text-[13px] sm:text-sm font-bold text-slate-900 leading-tight">
                           {formatChineseShortDate(day.dateKey)} {getWeekdayLabel(day.dateKey)}
                           {isToday && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-emerald-800">
+                            <span className="ml-1.5 text-[11px] font-semibold text-emerald-600">
                               今天
                             </span>
                           )}
                         </div>
 
-                        {/* Line 2: All items merged on one line separated by space (unified font-num) */}
+                        {/* Line 2: All items merged on one line separated by space (converted to CNY, unified font-num) */}
                         <div className="px-4 sm:px-6 mt-0.5 pb-1.5 font-num text-xs text-slate-600 leading-snug break-words flex flex-wrap gap-x-2 gap-y-0.5">
-                          {day.items.map((item) => (
-                            <span key={item.id}>
-                              {item.title}
-                              {formatMemoAmount(item.amount)}
-                            </span>
-                          ))}
+                          {day.items.map((item) => {
+                            const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
+                            return (
+                              <span key={item.id}>
+                                {item.title}
+                                {formatMemoAmount(cnyAmount)}
+                              </span>
+                            );
+                          })}
                         </div>
 
                         {/* Line 3: Daily Total with gray background behind text only */}

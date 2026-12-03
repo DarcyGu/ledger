@@ -15,7 +15,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={install}
-        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-medium whitespace-nowrap shrink-0"
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
       >
         <Download className="w-3.5 h-3.5" />
         <span>安装到桌面</span>
@@ -67,7 +67,7 @@ export const PWAInstallButton: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-sm font-medium"
+                className="mt-4 w-full min-h-[42px] rounded-xl bg-emerald-500 text-white text-sm font-semibold"
               >
                 知道了
               </button>

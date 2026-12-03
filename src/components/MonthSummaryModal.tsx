@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { RefreshCw, Sparkles, X } from 'lucide-react';
 import type { Expense, MonthlyAiSummary } from '../types/expense';
+import { getExpenseCnyAmount } from '../utils/currency';
 import {
   addMonthsToYm,
   formatChineseMonth,
@@ -14,6 +16,7 @@ interface MonthSummaryModalProps {
   year: number;
   monthIndex: number;
   expenses: Expense[];
+  audToCnyRate: number;
   onClose: () => void;
 }
 
@@ -61,8 +64,10 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
   year,
   monthIndex,
   expenses,
+  audToCnyRate,
   onClose,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const monthKey = getMonthKey(year, monthIndex);
   const monthLabel = formatChineseMonth(year, monthIndex);
 
@@ -85,19 +90,20 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
     const dayMap = new Map<string, number>();
 
     for (const item of expenses) {
+      const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
       if (item.date.startsWith(monthKey)) {
-        currentItems.push(item);
-        currentSum += item.amount;
-        dayMap.set(item.date, (dayMap.get(item.date) ?? 0) + item.amount);
+        currentItems.push({ ...item, amount: cnyAmount });
+        currentSum += cnyAmount;
+        dayMap.set(item.date, (dayMap.get(item.date) ?? 0) + cnyAmount);
       } else if (item.date.startsWith(prevMonthKey)) {
-        prevSum += item.amount;
+        prevSum += cnyAmount;
       }
     }
 
     let bestDay: { date: string; total: number } | null = null;
     for (const [date, sum] of dayMap.entries()) {
       if (!bestDay || sum > bestDay.total) {
-        bestDay = { date, total: sum };
+        bestDay = { date, total: Math.round(sum * 100) / 100 };
       }
     }
 
@@ -119,7 +125,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       topExpense: maxItem,
       signature: buildExpenseSignature(currentItems),
     };
-  }, [expenses, monthKey, prevMonthKey]);
+  }, [audToCnyRate, expenses, monthKey, prevMonthKey]);
 
   const [summary, setSummary] = useState<MonthlyAiSummary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -243,11 +249,13 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       abortControllerRef.current?.abort();
       return;
     }
-    void requestSummary(false);
+    setSummary(null);
+    setError(null);
+    setLoading(false);
     return () => {
       abortControllerRef.current?.abort();
     };
-  }, [isOpen, requestSummary]);
+  }, [isOpen, monthKey]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -260,48 +268,66 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   const momDiffPct =
     previousMonthTotal > 0
       ? Math.round(((monthTotal - previousMonthTotal) / previousMonthTotal) * 1000) / 10
       : null;
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-slate-950/45 backdrop-blur-xs sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${monthLabel} AI 消费分析`}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
-        {/* Mobile Sheet Handle */}
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-slate-200" />
-        </div>
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${monthLabel} 月报`}
+        >
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+            onClick={onClose}
+            className="absolute inset-0 bg-slate-950/45 backdrop-blur-xs"
+          />
+
+          {/* Sliding Sheet */}
+          <motion.div
+            initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+            }
+            className="relative z-10 w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
+          >
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+              <div className="w-10 h-1 rounded-full bg-slate-200" />
+            </div>
 
         {/* Sticky Header */}
         <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-white shrink-0">
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
-              {monthLabel} 消费总结
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 tracking-tight truncate">
+              {monthLabel}
             </h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-num">
-              <span>{activeDays} 天记账</span>
+              <span>{activeDays}天</span>
               <span aria-hidden="true" className="text-slate-300">
                 ·
               </span>
-              <span>共 {monthExpenses.length} 笔</span>
+              <span>{monthExpenses.length}笔</span>
               {momDiffPct !== null && (
                 <>
                   <span aria-hidden="true" className="text-slate-300">
                     ·
                   </span>
                   <span>
-                    较上月 {momDiffPct >= 0 ? `+${momDiffPct}%` : `${momDiffPct}%`}
+                    环比 {momDiffPct >= 0 ? `+${momDiffPct}%` : `${momDiffPct}%`}
                   </span>
                 </>
               )}
@@ -309,22 +335,22 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {monthExpenses.length > 0 && (
+            {(summary || loading) && monthExpenses.length > 0 && (
               <button
                 type="button"
                 disabled={loading}
                 onClick={() => void requestSummary(true)}
-                className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50 active:opacity-75"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                <span>重新分析</span>
+                <span>重新生成</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="关闭分析弹窗"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500"
+              aria-label="关闭月报"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 active:bg-slate-100"
             >
               <X className="w-5 h-5" />
             </button>
@@ -337,7 +363,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-xl overflow-hidden">
             <div className="bg-white p-3.5">
               <div className="text-[11px] text-slate-500">本月总支出</div>
-              <div className="mt-1 font-num text-base sm:text-lg font-bold text-emerald-800 truncate">
+              <div className="mt-1 font-num text-base sm:text-lg font-bold text-emerald-600 truncate">
                 {formatCurrencyExact(monthTotal)}
               </div>
             </div>
@@ -371,13 +397,13 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           {/* Empty Month State */}
           {monthExpenses.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-400">
-              本月暂无消费记录，在日历点击任意日期记账后即可生成 AI 分析。
+              本月暂无记录
             </div>
           ) : loading ? (
             /* Loading State */
             <div className="space-y-4 py-2" aria-live="polite">
               <div className="text-xs font-medium text-slate-500">
-                正在分析 {monthLabel} {monthExpenses.length} 笔消费明细...
+                分析中...
               </div>
               <div className="space-y-2.5">
                 <div className="h-5 w-3/4 rounded bg-slate-100" />
@@ -397,9 +423,9 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
               <button
                 type="button"
                 onClick={() => void requestSummary(true)}
-                className="min-h-[40px] px-4 rounded-xl bg-slate-900 text-white text-xs font-medium"
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-500 text-white text-xs font-semibold active:opacity-85"
               >
-                重试分析
+                重试
               </button>
             </div>
           ) : summary ? (
@@ -416,8 +442,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
               {summary.categories.length > 0 && (
                 <div className="border-t border-slate-100 pt-5 space-y-3.5">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-semibold text-slate-800">消费结构拆解</span>
-                    <span className="font-num">金额与占比</span>
+                    <span className="font-semibold text-slate-800">分类占比</span>
                   </div>
 
                   <div className="space-y-3.5">
@@ -450,7 +475,13 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
                           <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
-                                idx === 0 ? 'bg-emerald-800' : 'bg-slate-800'
+                                idx === 0
+                                  ? 'bg-emerald-500'
+                                  : idx === 1
+                                    ? 'bg-emerald-500/70'
+                                    : idx === 2
+                                      ? 'bg-emerald-500/45'
+                                      : 'bg-emerald-500/25'
                               }`}
                               style={{ width: `${barWidth}%` }}
                             />
@@ -465,11 +496,11 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
               {/* Concrete Highlights */}
               {summary.highlights.length > 0 && (
                 <div className="border-t border-slate-100 pt-5 space-y-3">
-                  <div className="text-xs font-semibold text-slate-800">关键消费洞察</div>
+                  <div className="text-xs font-semibold text-slate-800">消费洞察</div>
                   <ol className="divide-y divide-slate-100">
                     {summary.highlights.map((item, idx) => (
                       <li key={idx} className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
-                        <span className="font-num text-xs font-semibold text-emerald-800 shrink-0 mt-0.5">
+                        <span className="font-num text-xs font-semibold text-emerald-600 shrink-0 mt-0.5">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className="text-sm text-slate-700 leading-relaxed">{item}</span>
@@ -481,12 +512,12 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
               {/* Actionable Suggestions */}
               {summary.suggestions.length > 0 && (
-                <div className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-slate-900">下月优化建议</div>
+                <div className="bg-emerald-50/60 border border-emerald-500/20 rounded-xl p-4 space-y-2.5">
+                  <div className="text-xs font-semibold text-emerald-800">建议</div>
                   <ol className="space-y-2">
                     {summary.suggestions.map((tip, idx) => (
                       <li key={idx} className="flex items-start gap-2.5">
-                        <span className="font-num text-xs font-semibold text-slate-500 shrink-0 mt-0.5">
+                        <span className="font-num text-xs font-semibold text-emerald-600/80 shrink-0 mt-0.5">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className="text-sm text-slate-700 leading-relaxed">{tip}</span>
@@ -496,9 +527,22 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
                 </div>
               )}
             </>
-          ) : null}
+          ) : (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => void requestSummary(false)}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:opacity-85 transition-opacity"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>AI分析</span>
+              </button>
+            </div>
+          )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };

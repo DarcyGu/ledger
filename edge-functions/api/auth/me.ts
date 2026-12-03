@@ -20,7 +20,11 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
 
     const partner = await getPartnerInfo(cfg, auth.user);
     return jsonResponse({
-      user: { id: auth.user.id, username: auth.user.username },
+      user: {
+        id: auth.user.id,
+        username: auth.user.username,
+        avatar: auth.user.avatar ?? null,
+      },
       partner,
     });
   } catch (err) {
