@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import type { Expense } from '../types/expense';
+import type { Expense, OwnerFilter } from '../types/expense';
 import {
   formatChineseFullDate,
   formatCurrencyExact,
@@ -10,6 +10,8 @@ import {
 interface DayDetailModalProps {
   dateKey: string | null;
   expenses: Expense[];
+  ownerFilter?: OwnerFilter;
+  partnerName?: string;
   onClose: () => void;
   onAddRow: (dateKey: string, title: string, amount: number) => void;
   onUpdateRow: (id: string, patch: { title?: string; amount?: number }) => void;
@@ -169,9 +171,49 @@ const EditableRow: React.FC<EditableRowProps> = ({
   );
 };
 
+const ReadOnlyRow: React.FC<{
+  index: number;
+  expense: Expense;
+  partnerName?: string;
+}> = ({ index, expense, partnerName }) => {
+  const ownerLabel =
+    expense.isMine === false ? expense.ownerName || partnerName || '对方' : '我';
+  return (
+    <tr className="border-b border-slate-200/80 bg-slate-50/35">
+      <td className="w-10 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
+        {index + 1}
+      </td>
+
+      <td className="border-r border-slate-200/80 px-3 h-11">
+        <div className="flex items-baseline justify-between gap-2 min-w-0">
+          <span className="text-[15px] text-slate-700 truncate">
+            {expense.title || '未命名'}
+          </span>
+          <span className="text-xs text-slate-400 shrink-0 whitespace-nowrap">
+            {ownerLabel}
+          </span>
+        </div>
+      </td>
+
+      <td className="w-32 sm:w-40 border-r border-slate-200/80 px-3 h-11">
+        <div className="flex items-center justify-between font-num text-[15px] text-slate-700">
+          <span className="text-xs text-slate-400 select-none">¥</span>
+          <span className="font-medium">{expense.amount.toFixed(2)}</span>
+        </div>
+      </td>
+
+      <td className="w-10 sm:w-11 text-center font-num text-xs text-slate-300 select-none">
+        只读
+      </td>
+    </tr>
+  );
+};
+
 export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   dateKey,
   expenses,
+  ownerFilter = 'mine',
+  partnerName,
   onClose,
   onAddRow,
   onUpdateRow,
@@ -196,8 +238,20 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     [dayExpenses],
   );
 
-  const liveTotal = savedTotal + draftAmountNum;
-  const newRowIndex = dayExpenses.length;
+  const isReadOnlyView = Boolean(partnerName) && ownerFilter === 'partner';
+
+  const liveTotal = savedTotal + (isReadOnlyView ? 0 : draftAmountNum);
+  const editableIndices = useMemo(() => {
+    const map = new Map<string, number>();
+    let seq = 0;
+    for (const item of dayExpenses) {
+      if (!isReadOnlyView && item.isMine !== false) {
+        map.set(item.id, seq++);
+      }
+    }
+    return { map, count: seq };
+  }, [dayExpenses, isReadOnlyView]);
+  const newRowIndex = editableIndices.count;
 
   useEffect(() => {
     setNewTitle('');
@@ -232,7 +286,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
     if (focusNextTitle) {
       window.setTimeout(() => {
-        cellRefs.current.get(`${dayExpenses.length + 1}-title`)?.focus();
+        cellRefs.current.get(`${editableIndices.count + 1}-title`)?.focus();
       }, 20);
     }
     return true;
@@ -344,26 +398,45 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
             </thead>
 
             <tbody>
-              {dayExpenses.map((item, idx) => (
-                <EditableRow
-                  key={item.id}
-                  index={idx}
-                  expense={item}
-                  onUpdateRow={onUpdateRow}
-                  onDeleteRow={onDeleteRow}
-                  registerRef={registerRef}
-                  onNavigateCell={handleNavigateCell}
-                />
-              ))}
+              {dayExpenses.map((item, idx) =>
+                isReadOnlyView || item.isMine === false ? (
+                  <ReadOnlyRow
+                    key={item.id}
+                    index={idx}
+                    expense={item}
+                    partnerName={partnerName}
+                  />
+                ) : (
+                  <EditableRow
+                    key={item.id}
+                    index={editableIndices.map.get(item.id) ?? idx}
+                    expense={item}
+                    onUpdateRow={onUpdateRow}
+                    onDeleteRow={onDeleteRow}
+                    registerRef={registerRef}
+                    onNavigateCell={handleNavigateCell}
+                  />
+                ),
+              )}
 
               {/* Blank Row for Direct Entry */}
-              <tr
-                onBlur={handleNewRowBlur}
-                className="border-b border-slate-200/80 bg-slate-50/25 focus-within:bg-emerald-50/25"
-              >
-                <td className="w-10 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
-                  <Plus className="w-3.5 h-3.5 mx-auto text-slate-400" />
-                </td>
+              {isReadOnlyView ? (
+                <tr className="border-b border-slate-200/80 bg-slate-50/35">
+                  <td
+                    colSpan={4}
+                    className="py-3 px-4 text-center text-xs text-slate-400"
+                  >
+                    当前正在查看 {partnerName || '对方'} 的账单（只读），切换到「我的」即可记账
+                  </td>
+                </tr>
+              ) : (
+                <tr
+                  onBlur={handleNewRowBlur}
+                  className="border-b border-slate-200/80 bg-slate-50/25 focus-within:bg-emerald-50/25"
+                >
+                  <td className="w-10 sm:w-11 border-r border-slate-200/80 bg-slate-50/60 text-center font-num text-xs text-slate-400 select-none">
+                    <Plus className="w-3.5 h-3.5 mx-auto text-slate-400" />
+                  </td>
 
                 <td className="border-r border-slate-200/80 p-0">
                   <input
@@ -432,6 +505,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   )}
                 </td>
               </tr>
+              )}
             </tbody>
           </table>
         </div>

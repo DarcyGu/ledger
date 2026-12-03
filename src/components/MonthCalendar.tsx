@@ -1,8 +1,15 @@
 import React, { useMemo, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
-import { BarChart3, CalendarDays, ChevronLeft, ChevronRight, List } from 'lucide-react';
-import type { Expense } from '../types/expense';
-import { PWAInstallButton } from './PWAInstallButton';
+import {
+  BarChart3,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  RefreshCw,
+  User,
+} from 'lucide-react';
+import type { Expense, OwnerFilter } from '../types/expense';
 import {
   formatCalendarNumber,
   formatChineseMonth,
@@ -24,7 +31,12 @@ interface MonthCalendarProps {
   todayKey: string;
   expenses: Expense[];
   username?: string;
-  onLogout?: () => void;
+  partnerName?: string;
+  ownerFilter?: OwnerFilter;
+  isSyncingCloud?: boolean;
+  onChangeOwnerFilter?: (filter: OwnerFilter) => void;
+  onOpenAccountModal?: () => void;
+  onRefreshCloud?: () => void;
   onChangeDisplayMode: (mode: CalendarDisplayMode) => void;
   onChangeMonth: (delta: number) => void;
   onJumpToCurrentMonth: () => void;
@@ -48,7 +60,12 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   todayKey,
   expenses,
   username,
-  onLogout,
+  partnerName,
+  ownerFilter = 'mine',
+  isSyncingCloud = false,
+  onChangeOwnerFilter,
+  onOpenAccountModal,
+  onRefreshCloud,
   onChangeDisplayMode,
   onChangeMonth,
   onJumpToCurrentMonth,
@@ -151,9 +168,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       aria-label="月度记账视图"
       className="w-full min-h-screen bg-white flex flex-col"
     >
-      {/* Header: Month Switcher + Mode Toggle + Monthly Total */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-3 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100">
-        <div className="flex items-center gap-2 sm:gap-3">
+      {/* Header: Month Switcher + Top-Right Account + Mode Toggle + Monthly Total */}
+      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2.5 px-3 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <div className="flex items-center gap-0.5">
             <button
               type="button"
@@ -187,7 +204,25 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           )}
         </div>
 
-        <div className="w-full sm:w-auto sm:flex-1 flex items-center justify-between gap-2 sm:gap-3">
+        {/* Top-Right: Account Icon Button */}
+        {onOpenAccountModal && (
+          <div className="order-2 sm:order-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenAccountModal}
+              aria-label={username ? `账号 ${username}，云同步与共享设置` : '账号与云同步设置'}
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
+            >
+              <User
+                className={`w-5 h-5 ${
+                  username ? 'text-emerald-700' : 'text-slate-600'
+                }`}
+              />
+            </button>
+          </div>
+        )}
+
+        <div className="order-3 sm:order-2 w-full sm:w-auto sm:flex-1 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             {/* Calendar / List Segmented Toggle */}
             <div
@@ -237,13 +272,70 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
           {/* Monthly Total */}
           <div className="text-right shrink-0">
-            <div className="text-[11px] text-slate-500 leading-tight">本月总计</div>
+            <div className="text-[11px] text-slate-500 leading-tight">
+              {partnerName
+                ? ownerFilter === 'partner'
+                  ? `${partnerName}本月总计`
+                  : '我的本月总计'
+                : '本月总计'}
+            </div>
             <div className="font-num text-base sm:text-xl font-bold tracking-tight text-slate-900 leading-tight">
               {formatCurrencyExact(monthTotal)}
             </div>
           </div>
         </div>
       </div>
+
+      {/* Paired Two-Person Filter Strip */}
+      {partnerName && onChangeOwnerFilter && (
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 py-2 border-b border-slate-100 bg-slate-50/50">
+          <div
+            role="tablist"
+            aria-label="账单归属筛选"
+            className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-xl"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={ownerFilter === 'mine'}
+              onClick={() => onChangeOwnerFilter('mine')}
+              className={`min-h-[32px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                ownerFilter === 'mine'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500'
+              }`}
+            >
+              我的
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={ownerFilter === 'partner'}
+              onClick={() => onChangeOwnerFilter('partner')}
+              className={`min-h-[32px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
+                ownerFilter === 'partner'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500'
+              }`}
+            >
+              {partnerName}
+            </button>
+          </div>
+
+          {onRefreshCloud && (
+            <button
+              type="button"
+              disabled={isSyncingCloud}
+              onClick={onRefreshCloud}
+              aria-label="刷新双人账单"
+              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded-lg text-xs text-slate-600 whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <span>刷新</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Mode 1: Calendar Grid */}
       {displayMode === 'calendar' ? (
@@ -398,9 +490,6 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               ) : (
                 <div className="divide-y divide-slate-100">
                   {monthDayGroups.map((day) => {
-                    const mergedItemsText = day.items
-                      .map((item) => `${item.title}${formatMemoAmount(item.amount)}`)
-                      .join(' ');
                     const isToday = day.dateKey === todayKey;
 
                     return (
@@ -424,8 +513,13 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         </div>
 
                         {/* Line 2: All items merged on one line separated by space (unified font-num) */}
-                        <div className="px-4 sm:px-6 mt-0.5 pb-1.5 font-num text-xs text-slate-600 leading-snug break-words">
-                          {mergedItemsText}
+                        <div className="px-4 sm:px-6 mt-0.5 pb-1.5 font-num text-xs text-slate-600 leading-snug break-words flex flex-wrap gap-x-2 gap-y-0.5">
+                          {day.items.map((item) => (
+                            <span key={item.id}>
+                              {item.title}
+                              {formatMemoAmount(item.amount)}
+                            </span>
+                          ))}
                         </div>
 
                         {/* Line 3: Daily Total with gray background behind text only */}
@@ -443,35 +537,6 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           </AnimatePresence>
         </div>
       )}
-
-      {/* Quiet Helper Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-2.5 text-xs text-slate-500 bg-white">
-        <div className="flex flex-wrap items-center gap-2">
-          <span>左右滑动切换月份</span>
-          <span aria-hidden="true" className="text-slate-300">
-            ·
-          </span>
-          <span>点击日期进入表格编辑</span>
-        </div>
-        <div className="flex items-center gap-3 ml-auto">
-          <PWAInstallButton />
-          {username && onLogout && (
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span className="truncate max-w-[120px]">{username}</span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <button
-                type="button"
-                onClick={onLogout}
-                className="font-medium text-slate-700 whitespace-nowrap"
-              >
-                退出登录
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
     </section>
   );
 };

@@ -1,4 +1,4 @@
-import type { Expense } from '../types/expense';
+import type { Expense, PartnerInfo } from '../types/expense';
 
 export interface AuthUser {
   id: string;
@@ -8,6 +8,23 @@ export interface AuthUser {
 export interface AuthResponse {
   token: string;
   user: AuthUser;
+  partner: PartnerInfo | null;
+}
+
+export interface MeResponse {
+  user: AuthUser;
+  partner: PartnerInfo | null;
+}
+
+export interface ExpensesResponse {
+  expenses: Expense[];
+  partner: PartnerInfo | null;
+}
+
+export interface SyncExpensesResponse {
+  syncedCount: number;
+  expenses: Expense[];
+  partner: PartnerInfo | null;
 }
 
 async function requestJson<T>(
@@ -17,6 +34,7 @@ async function requestJson<T>(
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'fetch',
     ...((options.headers as Record<string, string>) ?? {}),
   };
   if (token) {
@@ -25,6 +43,7 @@ async function requestJson<T>(
 
   const res = await fetch(url, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
@@ -33,6 +52,10 @@ async function requestJson<T>(
     throw new Error(data.error || `请求失败 (${res.status})`);
   }
   return data;
+}
+
+export function fetchCurrentUser(token?: string | null): Promise<MeResponse> {
+  return requestJson<MeResponse>('/api/auth/me', {}, token);
 }
 
 export function registerAccount(
@@ -55,7 +78,7 @@ export function loginAccount(
   });
 }
 
-export function logoutAccount(token: string): Promise<{ ok: boolean }> {
+export function logoutAccount(token?: string | null): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>(
     '/api/auth/logout',
     { method: 'POST' },
@@ -63,13 +86,34 @@ export function logoutAccount(token: string): Promise<{ ok: boolean }> {
   );
 }
 
-export function fetchExpenses(token: string): Promise<{ expenses: Expense[] }> {
-  return requestJson<{ expenses: Expense[] }>('/api/expenses', {}, token);
+export function fetchExpenses(token?: string | null): Promise<ExpensesResponse> {
+  return requestJson<ExpensesResponse>('/api/expenses', {}, token);
+}
+
+export function syncLocalExpensesApi(
+  expenses: Expense[],
+  token?: string | null,
+): Promise<SyncExpensesResponse> {
+  return requestJson<SyncExpensesResponse>(
+    '/api/expenses/sync',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        expenses: expenses.map((item) => ({
+          id: item.id,
+          date: item.date,
+          title: item.title,
+          amount: item.amount,
+        })),
+      }),
+    },
+    token,
+  );
 }
 
 export function createExpenseApi(
-  token: string,
   payload: { date: string; title: string; amount: number },
+  token?: string | null,
 ): Promise<{ expense: Expense }> {
   return requestJson<{ expense: Expense }>(
     '/api/expenses',
@@ -82,9 +126,9 @@ export function createExpenseApi(
 }
 
 export function updateExpenseApi(
-  token: string,
   id: string,
   patch: { date?: string; title?: string; amount?: number },
+  token?: string | null,
 ): Promise<{ expense: Expense }> {
   return requestJson<{ expense: Expense }>(
     `/api/expenses/${encodeURIComponent(id)}`,
@@ -97,14 +141,48 @@ export function updateExpenseApi(
 }
 
 export function deleteExpenseApi(
-  token: string,
   id: string,
+  token?: string | null,
 ): Promise<{ deleted: Expense }> {
   return requestJson<{ deleted: Expense }>(
     `/api/expenses/${encodeURIComponent(id)}`,
     {
       method: 'DELETE',
     },
+    token,
+  );
+}
+
+export function createPairCodeApi(
+  token?: string | null,
+): Promise<{ code: string; expiresInSeconds: number }> {
+  return requestJson<{ code: string; expiresInSeconds: number }>(
+    '/api/pair/create',
+    { method: 'POST' },
+    token,
+  );
+}
+
+export function joinPairCodeApi(
+  code: string,
+  token?: string | null,
+): Promise<{ partner: PartnerInfo }> {
+  return requestJson<{ partner: PartnerInfo }>(
+    '/api/pair/join',
+    {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    },
+    token,
+  );
+}
+
+export function unpairPartnerApi(
+  token?: string | null,
+): Promise<{ ok: boolean; partner: null }> {
+  return requestJson<{ ok: boolean; partner: null }>(
+    '/api/pair/unpair',
+    { method: 'POST' },
     token,
   );
 }

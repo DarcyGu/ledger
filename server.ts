@@ -3,7 +3,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import express, { type NextFunction, type Request, type Response } from 'express';
+import express, {
+  type NextFunction,
+  type Request as ExpressRequest,
+  type Response as ExpressResponse,
+} from 'express';
 import {
   createSession,
   hashPassword,
@@ -18,10 +22,30 @@ import {
   validateMonthlySummaryRequest,
 } from './server/aiSummary.ts';
 import { createLedgerDatabase, generateExpenseId } from './server/db.ts';
+import {
+  getUpstashConfig,
+  type EdgeRequestContext,
+} from './edge-functions/_lib/upstashLedger.ts';
+import { onRequestPost as edgeAuthRegister } from './edge-functions/api/auth/register.ts';
+import { onRequestPost as edgeAuthLogin } from './edge-functions/api/auth/login.ts';
+import { onRequestGet as edgeAuthMe } from './edge-functions/api/auth/me.ts';
+import { onRequestPost as edgeAuthLogout } from './edge-functions/api/auth/logout.ts';
+import { onRequestPost as edgePairCreate } from './edge-functions/api/pair/create.ts';
+import { onRequestPost as edgePairJoin } from './edge-functions/api/pair/join.ts';
+import { onRequestPost as edgePairUnpair } from './edge-functions/api/pair/unpair.ts';
+import {
+  onRequestGet as edgeExpensesGet,
+  onRequestPost as edgeExpensesPost,
+} from './edge-functions/api/expenses.ts';
+import { onRequestPost as edgeExpensesSync } from './edge-functions/api/expenses/sync.ts';
+import {
+  onRequestDelete as edgeExpensesDelete,
+  onRequestPatch as edgeExpensesPatch,
+} from './edge-functions/api/expenses/[id].ts';
 
 dotenv.config();
 
-interface AuthenticatedRequest extends Request {
+interface AuthenticatedRequest extends ExpressRequest {
   authUser?: {
     id: string;
     username: string;
@@ -30,8 +54,112 @@ interface AuthenticatedRequest extends Request {
 }
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const SESSION_COOKIE_NAME = 'daxi_session';
+const SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const db = createLedgerDatabase();
+
+function extractCookieValue(req: ExpressRequest, name: string): string | null {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      const val = part.slice(idx + 1).trim();
+      return val ? decodeURIComponent(val) : null;
+    }
+  }
+  return null;
+}
+
+function buildLocalSessionCookie(
+  req: ExpressRequest,
+  token: string,
+  clear = false,
+): string {
+  const isHttps =
+    req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https';
+  const maxAge = clear ? 0 : SESSION_COOKIE_MAX_AGE;
+  const val = clear ? '' : encodeURIComponent(token);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${val}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAge}`,
+  ];
+  if (isHttps) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function verifyExpressMutationOrigin(req: ExpressRequest): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (req.headers['x-requested-with'] === 'fetch') return true;
+  const origin = req.headers.origin;
+  const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
+  if (typeof origin === 'string' && typeof host === 'string') {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return Boolean(
+    typeof req.headers.authorization === 'string' &&
+      req.headers.authorization.startsWith('Bearer '),
+  );
+}
+
+async function runEdgeHandler(
+  req: ExpressRequest,
+  res: ExpressResponse,
+  handler: (context: EdgeRequestContext) => Promise<globalThis.Response>,
+  params?: Record<string, string>,
+): Promise<void> {
+  const proto =
+    (req.headers['x-forwarded-proto'] as string | undefined) || req.protocol || 'http';
+  const host = req.headers.host || 'localhost:3000';
+  const fullUrl = `${proto}://${host}${req.originalUrl}`;
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (typeof v === 'string') {
+      headers.set(k, v);
+    } else if (Array.isArray(v)) {
+      headers.set(k, v.join(', '));
+    }
+  }
+
+  const method = req.method.toUpperCase();
+  const hasBody = method !== 'GET' && method !== 'HEAD';
+  const webRequest = new globalThis.Request(fullUrl, {
+    method,
+    headers,
+    body: hasBody ? JSON.stringify(req.body ?? {}) : undefined,
+  });
+
+  const webResponse = await handler({
+    request: webRequest,
+    env: {
+      UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
+      UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
+      SESSION_SECRET: process.env.SESSION_SECRET,
+    },
+    params,
+  });
+
+  res.status(webResponse.status);
+  webResponse.headers.forEach((value, key) => {
+    res.setHeader(key, value);
+  });
+  const text = await webResponse.text();
+  res.send(text);
+}
 
 function parseExpensePayload(
   body: unknown,
@@ -72,15 +200,14 @@ function parseParamId(raw: string | string[] | undefined): string | null {
 
 async function requireAuth(
   req: AuthenticatedRequest,
-  res: Response,
+  res: ExpressResponse,
   next: NextFunction,
 ): Promise<void> {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
-    res.status(401).json({ error: '请先登录' });
-    return;
+  let token = header && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    token = extractCookieValue(req, SESSION_COOKIE_NAME) ?? '';
   }
-  const token = header.slice(7).trim();
   if (!token) {
     res.status(401).json({ error: '请先登录' });
     return;
@@ -109,11 +236,15 @@ async function startServer() {
 
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '128kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   // Health endpoint (non-sensitive mode indicator only)
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, dbMode: db.mode });
+    const upstashConfigured = Boolean(getUpstashConfig());
+    res.json({
+      ok: true,
+      dbMode: upstashConfigured ? 'upstash-redis' : db.mode,
+    });
   });
 
   // AI monthly consumption analysis endpoint
@@ -162,8 +293,74 @@ async function startServer() {
     }
   });
 
-  // Register new account
+  // Delegate auth/pair/expenses routes to EdgeOne Upstash implementation when configured
+  app.use('/api', (req, res, next) => {
+    if (!getUpstashConfig()) {
+      next();
+      return;
+    }
+    const p = req.path;
+    const m = req.method.toUpperCase();
+    if (p === '/auth/register' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeAuthRegister);
+      return;
+    }
+    if (p === '/auth/login' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeAuthLogin);
+      return;
+    }
+    if (p === '/auth/me' && m === 'GET') {
+      void runEdgeHandler(req, res, edgeAuthMe);
+      return;
+    }
+    if (p === '/auth/logout' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeAuthLogout);
+      return;
+    }
+    if (p === '/pair/create' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePairCreate);
+      return;
+    }
+    if (p === '/pair/join' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePairJoin);
+      return;
+    }
+    if (p === '/pair/unpair' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePairUnpair);
+      return;
+    }
+    if (p === '/expenses' && m === 'GET') {
+      void runEdgeHandler(req, res, edgeExpensesGet);
+      return;
+    }
+    if (p === '/expenses' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeExpensesPost);
+      return;
+    }
+    if (p === '/expenses/sync' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeExpensesSync);
+      return;
+    }
+    if (p.startsWith('/expenses/')) {
+      const id = decodeURIComponent(p.slice('/expenses/'.length));
+      if (m === 'PATCH') {
+        void runEdgeHandler(req, res, edgeExpensesPatch, { id });
+        return;
+      }
+      if (m === 'DELETE') {
+        void runEdgeHandler(req, res, edgeExpensesDelete, { id });
+        return;
+      }
+    }
+    next();
+  });
+
+  // Register new account (local fallback mode)
   app.post('/api/auth/register', async (req, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
     try {
       const body = req.body as Record<string, unknown> | undefined;
       const check = validateCredentials(body?.username, body?.password);
@@ -188,10 +385,11 @@ async function startServer() {
       }
 
       const token = await createSession(db, { id: userId, username: check.username });
-
+      res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.status(201).json({
         token,
         user: { id: userId, username: check.username },
+        partner: null,
       });
     } catch (err) {
       console.error('[Register] Error:', err);
@@ -199,8 +397,12 @@ async function startServer() {
     }
   });
 
-  // Login with username and password
+  // Login with username and password (local fallback mode)
   app.post('/api/auth/login', async (req, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
     try {
       const body = req.body as Record<string, unknown> | undefined;
       const check = validateCredentials(body?.username, body?.password);
@@ -222,10 +424,15 @@ async function startServer() {
         return;
       }
 
-      const token = await createSession(db, { id: user.id, username: user.username });
+      const [token, partner] = await Promise.all([
+        createSession(db, { id: user.id, username: user.username }),
+        db.getPartnerInfo(user.id),
+      ]);
+      res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.json({
         token,
         user: { id: user.id, username: user.username },
+        partner,
       });
     } catch (err) {
       console.error('[Login] Error:', err);
@@ -234,19 +441,41 @@ async function startServer() {
   });
 
   // Current user check
-  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json({
-      user: {
-        id: req.authUser!.id,
-        username: req.authUser!.username,
-      },
-    });
+  app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const partner = await db.getPartnerInfo(req.authUser!.id);
+      res.json({
+        user: {
+          id: req.authUser!.id,
+          username: req.authUser!.username,
+        },
+        partner,
+      });
+    } catch (err) {
+      console.error('[Me] Error:', err);
+      res.status(500).json({ error: '获取账号信息失败' });
+    }
   });
 
-  // Logout (revoke token in database)
-  app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res) => {
+  // Logout (revoke token & clear cookie)
+  app.post('/api/auth/logout', async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
     try {
-      await revokeSession(db, req.authUser!.tokenHash);
+      const header = req.headers.authorization;
+      let token = header && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+      if (!token) {
+        token = extractCookieValue(req, SESSION_COOKIE_NAME) ?? '';
+      }
+      if (token) {
+        const verified = await verifySessionToken(db, token);
+        if (verified) {
+          await revokeSession(db, verified.tokenHash);
+        }
+      }
+      res.setHeader('Set-Cookie', buildLocalSessionCookie(req, '', true));
       res.json({ ok: true });
     } catch (err) {
       console.error('[Logout] Error:', err);
@@ -254,19 +483,123 @@ async function startServer() {
     }
   });
 
-  // Get all expenses for signed-in user
+  // Two-person pairing routes
+  app.post('/api/pair/create', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const result = await db.createPairCode({
+        id: req.authUser!.id,
+        username: req.authUser!.username,
+      });
+      res.json(result);
+    } catch (err) {
+      console.error('[Pair Create] Error:', err);
+      const msg = err instanceof Error ? err.message : '生成配对码失败';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/pair/join', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const code = typeof body?.code === 'string' ? body.code : '';
+      const result = await db.joinPairCode(req.authUser!.id, code);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ partner: result.partner });
+    } catch (err) {
+      console.error('[Pair Join] Error:', err);
+      res.status(500).json({ error: '配对失败，请稍后重试' });
+    }
+  });
+
+  app.post('/api/pair/unpair', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      await db.unpairUser(req.authUser!.id);
+      res.json({ ok: true, partner: null });
+    } catch (err) {
+      console.error('[Pair Unpair] Error:', err);
+      res.status(500).json({ error: '解除绑定失败' });
+    }
+  });
+
+  // Get all expenses for signed-in user (+ paired partner)
   app.get('/api/expenses', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const expenses = await db.listExpensesByUser(req.authUser!.id);
-      res.json({ expenses });
+      const result = await db.listExpensesWithPartner({
+        id: req.authUser!.id,
+        username: req.authUser!.username,
+      });
+      res.json(result);
     } catch (err) {
       console.error('[Expenses GET] Error:', err);
       res.status(500).json({ error: '读取账单失败' });
     }
   });
 
+  // Batch sync localStorage expenses into cloud
+  app.post('/api/expenses/sync', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const rawItems = body?.expenses;
+      if (!Array.isArray(rawItems)) {
+        res.status(400).json({ error: '同步账单格式无效' });
+        return;
+      }
+      if (rawItems.length > 1000) {
+        res.status(400).json({ error: '单次最多同步 1000 条本地账单' });
+        return;
+      }
+
+      const validItems: Array<{ id?: string; date: string; title: string; amount: number }> = [];
+      for (const raw of rawItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        const obj = raw as Record<string, unknown>;
+        const parsed = parseExpensePayload(obj);
+        if (!parsed.ok) continue;
+        validItems.push({
+          id: typeof obj.id === 'string' ? obj.id.trim() : undefined,
+          date: parsed.date,
+          title: parsed.title,
+          amount: parsed.amount,
+        });
+      }
+
+      const syncedCount = await db.syncExpenses(req.authUser!.id, validItems);
+      const { expenses, partner } = await db.listExpensesWithPartner({
+        id: req.authUser!.id,
+        username: req.authUser!.username,
+      });
+      res.json({ syncedCount, expenses, partner });
+    } catch (err) {
+      console.error('[Expenses Sync] Error:', err);
+      res.status(500).json({ error: '同步本地账单失败' });
+    }
+  });
+
   // Create expense row
   app.post('/api/expenses', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
     try {
       const parsed = parseExpensePayload(req.body);
       if (!parsed.ok) {
@@ -293,6 +626,10 @@ async function startServer() {
     '/api/expenses/:id',
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
+      if (!verifyExpressMutationOrigin(req)) {
+        res.status(403).json({ error: '非法请求来源' });
+        return;
+      }
       try {
         const expenseId = parseParamId(req.params.id);
         if (!expenseId) {
@@ -355,7 +692,7 @@ async function startServer() {
           amount: nextAmount,
         });
         if (!updated) {
-          res.status(404).json({ error: '记录不存在' });
+          res.status(404).json({ error: '记录不存在或无权操作' });
           return;
         }
 
@@ -372,6 +709,10 @@ async function startServer() {
     '/api/expenses/:id',
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
+      if (!verifyExpressMutationOrigin(req)) {
+        res.status(403).json({ error: '非法请求来源' });
+        return;
+      }
       try {
         const expenseId = parseParamId(req.params.id);
         if (!expenseId) {
@@ -381,7 +722,7 @@ async function startServer() {
 
         const deleted = await db.deleteExpense(expenseId, req.authUser!.id);
         if (!deleted) {
-          res.status(404).json({ error: '记录不存在' });
+          res.status(404).json({ error: '记录不存在或无权操作' });
           return;
         }
 
