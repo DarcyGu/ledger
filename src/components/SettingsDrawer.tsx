@@ -270,7 +270,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             dragConstraints={{ left: 0 }}
             dragElastic={{ left: 0, right: 0.3 }}
             onDragEnd={handleDragEnd}
-            className="relative z-10 w-[88vw] max-w-[360px] h-full bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]"
+            className="relative z-10 w-[76vw] max-w-[300px] h-full bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]"
           >
             {/* iOS Navigation Bar */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200/70 bg-[#F2F2F7]/90 backdrop-blur-md shrink-0">
@@ -494,7 +494,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                                   className="w-6 h-6 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0"
                                 />
                               )}
-                              <span className="text-[15px] font-medium text-slate-500 truncate max-w-[160px]">
+                              <span className="text-[15px] font-medium text-slate-500 truncate max-w-[130px]">
                                 {partner.username}
                               </span>
                             </div>
@@ -551,15 +551,15 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             </div>
 
                             {generatedCode && (
-                              <div className="flex items-center justify-between gap-2 pt-1">
-                                <span className="font-num text-lg font-bold tracking-[0.22em] text-slate-900">
+                              <div className="flex items-center justify-between gap-1.5 pt-1">
+                                <span className="font-num text-base font-bold tracking-[0.14em] text-slate-900">
                                   {generatedCode}
                                 </span>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   <button
                                     type="button"
                                     onClick={handleCopyCode}
-                                    className="min-h-[34px] px-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-100 text-xs font-medium text-slate-800"
+                                    className="min-h-[32px] px-2 inline-flex items-center gap-1 rounded-lg bg-slate-100 text-xs font-medium text-slate-800 whitespace-nowrap"
                                   >
                                     {copiedCode ? (
                                       <>
@@ -577,7 +577,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                                     type="button"
                                     disabled={Boolean(busyAction)}
                                     onClick={handleCreateCode}
-                                    className="min-h-[34px] px-2.5 rounded-lg bg-slate-100 text-xs font-medium text-slate-600"
+                                    className="min-h-[32px] px-2 rounded-lg bg-slate-100 text-xs font-medium text-slate-600 whitespace-nowrap"
                                   >
                                     换一个
                                   </button>
