@@ -350,55 +350,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               )}
 
               {!user ? (
-                <>
-                  <div className="space-y-1.5">
-                    <div className="px-1 text-xs font-medium text-slate-500">头像</div>
-                    <div className="bg-white rounded-2xl overflow-hidden">
-                      <div className="flex items-center justify-between gap-3 px-4 min-h-[56px]">
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={handlePickAvatar}
-                          aria-label="上传头像"
-                          className="relative flex items-center gap-3 min-w-0 text-left active:opacity-80 disabled:opacity-50"
-                        >
-                          <div className="relative w-10 h-10 shrink-0">
-                            {avatarUrl ? (
-                              <img
-                                src={avatarUrl}
-                                alt="用户头像"
-                                className="w-10 h-10 rounded-full object-cover ring-1 ring-slate-200/80"
-                              />
-                            ) : (
-                              <IosUserIcon className="w-10 h-10 text-slate-400" />
-                            )}
-                            <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white shadow-xs ring-1 ring-slate-200/80 flex items-center justify-center">
-                              <Camera className="w-2.5 h-2.5 text-slate-600" />
-                            </span>
-                          </div>
-                          <span className="text-[15px] text-slate-800">
-                            {avatarUrl ? '当前头像' : '默认图标'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={handlePickAvatar}
-                          className="min-h-[32px] px-3 rounded-xl bg-emerald-500 text-white text-xs font-semibold active:opacity-85 disabled:opacity-45 shrink-0"
-                        >
-                          {busyAction === 'avatar'
-                            ? '上传中...'
-                            : avatarUrl
-                              ? '更换'
-                              : '上传头像'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="px-1 text-xs font-medium text-slate-500">云端账号</div>
+                <div className="space-y-3">
+                  <div className="px-1 text-xs font-medium text-slate-500">云端账号</div>
 
                   {/* Segmented Tab */}
                   <div
@@ -513,8 +466,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           : '登录'}
                     </button>
                   </form>
-                  </div>
-                </>
+                </div>
               ) : (
                 <>
                   {/* Group 1: Account */}

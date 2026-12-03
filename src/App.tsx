@@ -44,20 +44,7 @@ import { computePartnerStreak } from './utils/streak';
 const STORAGE_KEY = 'daxi_ledger_expenses_v1';
 const AUD_MODE_STORAGE_KEY = 'daxi_ledger_aud_mode_v1';
 const AUD_RATE_STORAGE_KEY = 'daxi_ledger_aud_cny_rate_v1';
-const LOCAL_AVATAR_STORAGE_KEY = 'daxi_ledger_local_avatar_v1';
 const RATE_REFRESH_INTERVAL_MS = 1000 * 60 * 10;
-
-const AVATAR_DATA_URL_RE =
-  /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
-
-function loadInitialLocalAvatar(): string | null {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_AVATAR_STORAGE_KEY);
-    return raw && AVATAR_DATA_URL_RE.test(raw) ? raw : null;
-  } catch {
-    return null;
-  }
-}
 
 function loadInitialAudMode(): boolean {
   try {
@@ -136,7 +123,6 @@ export default function App() {
 
   // Guest local storage state (default, non-blocking)
   const [localExpenses, setLocalExpenses] = useState<Expense[]>(loadInitialExpenses);
-  const [localAvatar, setLocalAvatar] = useState<string | null>(loadInitialLocalAvatar);
   const [audMode, setAudMode] = useState<boolean>(loadInitialAudMode);
   const [audRateInfo, setAudRateInfo] = useState<ExchangeRateInfo>(loadInitialAudRate);
   const [isRefreshingRate, setIsRefreshingRate] = useState(false);
@@ -243,21 +229,9 @@ export default function App() {
 
   const handleUpdateAvatar = useCallback(
     async (avatar: string | null) => {
-      if (isCloudMode) {
-        const res = await updateAvatarApi(avatar, authToken);
-        setAuthUser(res.user);
-        return;
-      }
-      setLocalAvatar(avatar);
-      try {
-        if (avatar) {
-          window.localStorage.setItem(LOCAL_AVATAR_STORAGE_KEY, avatar);
-        } else {
-          window.localStorage.removeItem(LOCAL_AVATAR_STORAGE_KEY);
-        }
-      } catch {
-        throw new Error('本地存储空间不足，请换一张小一点的图片');
-      }
+      if (!isCloudMode) return;
+      const res = await updateAvatarApi(avatar, authToken);
+      setAuthUser(res.user);
     },
     [authToken, isCloudMode],
   );
@@ -598,7 +572,7 @@ export default function App() {
           expenses={filteredExpenses}
           audToCnyRate={audRateInfo.rate}
           username={authUser?.username}
-          avatarUrl={isCloudMode ? (authUser?.avatar ?? null) : localAvatar}
+          avatarUrl={authUser?.avatar ?? null}
           partnerName={partner?.username}
           ownerFilter={ownerFilter}
           partnerStreak={partnerStreak}
@@ -651,7 +625,7 @@ export default function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         user={authUser}
-        avatarUrl={isCloudMode ? (authUser?.avatar ?? null) : localAvatar}
+        avatarUrl={authUser?.avatar ?? null}
         partner={partner}
         localExpenseCount={localExpenses.length}
         audMode={audMode}
