@@ -45,6 +45,36 @@ export interface PublicPartnerInfo {
   avatar?: string | null;
 }
 
+export interface ChatShareItemPreview {
+  title: string;
+  amount: number;
+  currency: ExpenseCurrency;
+}
+
+export interface ChatSharePayload {
+  kind: 'expense' | 'day_total';
+  date: string;
+  ownerId: string;
+  ownerName: string;
+  title: string;
+  amount: number;
+  currency: ExpenseCurrency;
+  cnyAmount?: number;
+  itemCount?: number;
+  previewItems?: ChatShareItemPreview[];
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string | null;
+  isMine: boolean;
+  text?: string;
+  share?: ChatSharePayload | null;
+  createdAt: string;
+}
+
 const SESSION_COOKIE_NAME = 'daxi_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
 const PAIR_TTL_SECONDS = 60 * 15; // 15 minutes
@@ -873,5 +903,214 @@ export async function deleteUpstashExpense(
     userId: user.id,
     ownerName: user.username,
     isMine: true,
+  };
+}
+
+function chatRoomKey(userIdA: string, userIdB: string): string {
+  const [a, b] = [userIdA, userIdB].sort();
+  return `ledger:chat:${a}:${b}`;
+}
+
+interface StoredChatMessage {
+  id: string;
+  senderId: string;
+  text?: string;
+  share?: ChatSharePayload | null;
+  createdAt: string;
+}
+
+export function validateChatMessagePayload(
+  body: unknown,
+  allowedOwnerIds?: Set<string>,
+):
+  | { ok: true; text?: string; share?: ChatSharePayload | null }
+  | { ok: false; error: string } {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, error: '消息格式无效' };
+  }
+  const obj = body as Record<string, unknown>;
+
+  let text: string | undefined;
+  if (obj.text !== undefined && obj.text !== null) {
+    if (typeof obj.text !== 'string') {
+      return { ok: false, error: '消息文本格式无效' };
+    }
+    const trimmed = obj.text.trim();
+    if (trimmed.length > 500) {
+      return { ok: false, error: '消息内容不能超过 500 字' };
+    }
+    if (trimmed) {
+      text = trimmed;
+    }
+  }
+
+  let share: ChatSharePayload | null = null;
+  if (obj.share !== undefined && obj.share !== null) {
+    if (typeof obj.share !== 'object') {
+      return { ok: false, error: '分享内容格式无效' };
+    }
+    const s = obj.share as Record<string, unknown>;
+    const kind = s.kind === 'expense' || s.kind === 'day_total' ? s.kind : null;
+    const date = typeof s.date === 'string' ? s.date.trim() : '';
+    const ownerId = typeof s.ownerId === 'string' ? s.ownerId.trim() : '';
+    const ownerName = typeof s.ownerName === 'string' ? s.ownerName.trim() : '';
+    const title = typeof s.title === 'string' ? s.title.trim() : '';
+    const amountRaw = typeof s.amount === 'number' ? s.amount : Number(s.amount);
+
+    if (!kind || !DATE_RE.test(date)) {
+      return { ok: false, error: '分享内容日期或类型无效' };
+    }
+    if (!ownerId || ownerId.length > 64) {
+      return { ok: false, error: '分享账单归属无效' };
+    }
+    if (
+      allowedOwnerIds &&
+      !allowedOwnerIds.has(ownerId) &&
+      !(kind === 'day_total' && ownerId === 'both')
+    ) {
+      return { ok: false, error: '只能分享自己或绑定伙伴的消费记录' };
+    }
+    if (!ownerName || ownerName.length > 32) {
+      return { ok: false, error: '分享归属人名称无效' };
+    }
+    if (!title || title.length > 60) {
+      return { ok: false, error: '分享标题长度需在 1 到 60 字之间' };
+    }
+    if (!Number.isFinite(amountRaw) || amountRaw < 0 || amountRaw > 100_000_000) {
+      return { ok: false, error: '分享金额无效' };
+    }
+
+    const currency = normalizeCurrency(s.currency);
+    const parsedShare: ChatSharePayload = {
+      kind,
+      date,
+      ownerId,
+      ownerName,
+      title,
+      amount: round2(amountRaw),
+      currency,
+    };
+
+    if (s.cnyAmount !== undefined && s.cnyAmount !== null) {
+      const cnyRaw = typeof s.cnyAmount === 'number' ? s.cnyAmount : Number(s.cnyAmount);
+      if (Number.isFinite(cnyRaw) && cnyRaw >= 0 && cnyRaw <= 1_000_000_000) {
+        parsedShare.cnyAmount = round2(cnyRaw);
+      }
+    }
+
+    if (s.itemCount !== undefined && s.itemCount !== null) {
+      const countRaw = typeof s.itemCount === 'number' ? s.itemCount : Number(s.itemCount);
+      if (Number.isInteger(countRaw) && countRaw >= 0 && countRaw <= 500) {
+        parsedShare.itemCount = countRaw;
+      }
+    }
+
+    if (Array.isArray(s.previewItems)) {
+      const previews: ChatShareItemPreview[] = [];
+      for (const item of s.previewItems.slice(0, 3)) {
+        if (!item || typeof item !== 'object') continue;
+        const p = item as Record<string, unknown>;
+        const pTitle = typeof p.title === 'string' ? p.title.trim().slice(0, 60) : '';
+        const pAmt = typeof p.amount === 'number' ? p.amount : Number(p.amount);
+        if (!pTitle || !Number.isFinite(pAmt) || pAmt < 0 || pAmt > 100_000_000) continue;
+        previews.push({
+          title: pTitle,
+          amount: round2(pAmt),
+          currency: normalizeCurrency(p.currency),
+        });
+      }
+      if (previews.length > 0) {
+        parsedShare.previewItems = previews;
+      }
+    }
+
+    share = parsedShare;
+  }
+
+  if (!text && !share) {
+    return { ok: false, error: '请输入消息或选择要分享的内容' };
+  }
+
+  return { ok: true, text, share };
+}
+
+export async function listUpstashChatMessages(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<{ messages: ChatMessageRecord[]; partner: PublicPartnerInfo | null }> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { messages: [], partner: null };
+  }
+
+  const rawList = await redisCmd<unknown>(
+    cfg,
+    'LRANGE',
+    chatRoomKey(user.id, partner.id),
+    -100,
+    -1,
+  );
+  if (!Array.isArray(rawList)) {
+    return { messages: [], partner };
+  }
+
+  const messages: ChatMessageRecord[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    try {
+      const parsed = JSON.parse(item) as StoredChatMessage;
+      if (!parsed || typeof parsed.id !== 'string' || typeof parsed.senderId !== 'string') {
+        continue;
+      }
+      const isMine = parsed.senderId === user.id;
+      messages.push({
+        id: parsed.id,
+        senderId: parsed.senderId,
+        senderName: isMine ? user.username : partner.username,
+        senderAvatar: isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
+        isMine,
+        text: parsed.text,
+        share: parsed.share ?? null,
+        createdAt: parsed.createdAt,
+      });
+    } catch {
+      // Ignore malformed entry
+    }
+  }
+
+  return { messages, partner };
+}
+
+export async function createUpstashChatMessage(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  partner: PublicPartnerInfo,
+  payload: { text?: string; share?: ChatSharePayload | null },
+): Promise<ChatMessageRecord> {
+  const id = `msg-${crypto.randomUUID()}`;
+  const createdAt = new Date().toISOString();
+  const stored: StoredChatMessage = {
+    id,
+    senderId: user.id,
+    ...(payload.text ? { text: payload.text } : {}),
+    ...(payload.share ? { share: payload.share } : {}),
+    createdAt,
+  };
+
+  const key = chatRoomKey(user.id, partner.id);
+  await redisPipeline(cfg, [
+    ['RPUSH', key, JSON.stringify(stored)],
+    ['LTRIM', key, -200, -1],
+  ]);
+
+  return {
+    id,
+    senderId: user.id,
+    senderName: user.username,
+    senderAvatar: user.avatar ?? null,
+    isMine: true,
+    text: payload.text,
+    share: payload.share ?? null,
+    createdAt,
   };
 }

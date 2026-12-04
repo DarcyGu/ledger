@@ -100,6 +100,38 @@ export interface LedgerDatabase {
     currency?: ExpenseCurrency;
   }): Promise<ExpenseRecord | null>;
   deleteExpense(id: string, userId: string): Promise<ExpenseRecord | null>;
+  listChatMessages(user: {
+    id: string;
+    username: string;
+  }): Promise<{
+    messages: Array<{
+      id: string;
+      senderId: string;
+      senderName: string;
+      senderAvatar?: string | null;
+      isMine: boolean;
+      text?: string;
+      share?: unknown;
+      createdAt: string;
+    }>;
+    partner: PartnerInfo | null;
+  }>;
+  createChatMessage(params: {
+    id: string;
+    senderId: string;
+    partnerId: string;
+    text?: string;
+    share?: unknown;
+  }): Promise<{
+    id: string;
+    senderId: string;
+    senderName: string;
+    senderAvatar?: string | null;
+    isMine: boolean;
+    text?: string;
+    share?: unknown;
+    createdAt: string;
+  }>;
 }
 
 const ENV_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
@@ -139,6 +171,16 @@ class MemoryLedgerDatabase implements LedgerDatabase {
   private readonly pairCodes = new Map<
     string,
     { userId: string; username: string; expiresAt: number }
+  >();
+  private readonly chatRooms = new Map<
+    string,
+    Array<{
+      id: string;
+      senderId: string;
+      text?: string;
+      share?: unknown;
+      createdAt: string;
+    }>
   >();
 
   async init(): Promise<void> {
@@ -441,6 +483,69 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       userId,
       ownerName: user?.username,
       isMine: true,
+    };
+  }
+
+  async listChatMessages(user: { id: string; username: string }) {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) {
+      return { messages: [], partner: null };
+    }
+    const [a, b] = [user.id, partner.id].sort();
+    const roomKey = `${a}:${b}`;
+    const meRecord = this.usersById.get(user.id);
+    const stored = this.chatRooms.get(roomKey) ?? [];
+    return {
+      partner,
+      messages: stored.slice(-100).map((msg) => {
+        const isMine = msg.senderId === user.id;
+        return {
+          id: msg.id,
+          senderId: msg.senderId,
+          senderName: isMine ? user.username : partner.username,
+          senderAvatar: isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
+          isMine,
+          text: msg.text,
+          share: msg.share ?? null,
+          createdAt: msg.createdAt,
+        };
+      }),
+    };
+  }
+
+  async createChatMessage(params: {
+    id: string;
+    senderId: string;
+    partnerId: string;
+    text?: string;
+    share?: unknown;
+  }) {
+    const [a, b] = [params.senderId, params.partnerId].sort();
+    const roomKey = `${a}:${b}`;
+    const list = this.chatRooms.get(roomKey) ?? [];
+    const createdAt = new Date().toISOString();
+    const entry = {
+      id: params.id,
+      senderId: params.senderId,
+      text: params.text,
+      share: params.share ?? null,
+      createdAt,
+    };
+    list.push(entry);
+    if (list.length > 200) {
+      list.splice(0, list.length - 200);
+    }
+    this.chatRooms.set(roomKey, list);
+    const sender = this.usersById.get(params.senderId);
+    return {
+      id: entry.id,
+      senderId: entry.senderId,
+      senderName: sender?.username ?? '',
+      senderAvatar: sender?.avatar ?? null,
+      isMine: true,
+      text: entry.text,
+      share: entry.share,
+      createdAt,
     };
   }
 }
@@ -888,6 +993,14 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
       amount: Number(row.amount),
     };
   }
+
+  async listChatMessages() {
+    return { messages: [], partner: null };
+  }
+
+  async createChatMessage(): Promise<never> {
+    throw new Error('当前数据库模式暂不支持双人聊天，请配置 Upstash Redis');
+  }
 }
 
 class CloudBasePostgresDatabase implements LedgerDatabase {
@@ -1246,6 +1359,14 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
       title: row.title,
       amount: Number(row.amount),
     };
+  }
+
+  async listChatMessages() {
+    return { messages: [], partner: null };
+  }
+
+  async createChatMessage(): Promise<never> {
+    throw new Error('当前数据库模式暂不支持双人聊天，请配置 Upstash Redis');
   }
 }
 

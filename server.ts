@@ -25,6 +25,7 @@ import { createLedgerDatabase, generateExpenseId } from './server/db.ts';
 import {
   getUpstashConfig,
   validateAvatarDataUrl,
+  validateChatMessagePayload,
   type EdgeRequestContext,
 } from './edge-functions/_lib/upstashLedger.ts';
 import { onRequestPost as edgeAuthRegister } from './edge-functions/api/auth/register.ts';
@@ -46,6 +47,10 @@ import {
 } from './edge-functions/api/expenses/[id].ts';
 import { onRequestGet as edgeFxAudCny } from './edge-functions/api/fx/aud-cny.ts';
 import { onRequestGet as edgeRealtimeConfig } from './edge-functions/api/realtime/config.ts';
+import {
+  onRequestGet as edgeChatGet,
+  onRequestPost as edgeChatPost,
+} from './edge-functions/api/chat.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -263,6 +268,7 @@ async function notifyLocalRealtime(
   event: RealtimeBroadcastEvent,
   reason: string,
   partnerIdOverride?: string | null,
+  extraPayload?: Record<string, unknown>,
 ): Promise<void> {
   if (!getSupabaseRealtimeConfig()) return;
   let partnerId = partnerIdOverride;
@@ -277,6 +283,7 @@ async function notifyLocalRealtime(
     actorId: userId,
     clientId: getExpressClientId(req),
     reason,
+    extraPayload,
   });
 }
 
@@ -401,6 +408,14 @@ async function startServer() {
     }
     if (p === '/realtime/config' && m === 'GET') {
       void runEdgeHandler(req, res, edgeRealtimeConfig);
+      return;
+    }
+    if (p === '/chat' && m === 'GET') {
+      void runEdgeHandler(req, res, edgeChatGet);
+      return;
+    }
+    if (p === '/chat' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeChatPost);
       return;
     }
     if (p.startsWith('/expenses/')) {
@@ -683,6 +698,74 @@ async function startServer() {
     } catch (err) {
       console.error('[Pair Unpair] Error:', err);
       res.status(500).json({ error: '解除绑定失败' });
+    }
+  });
+
+  // Two-person chat routes (local fallback mode)
+  app.get('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const { messages, partner } = await db.listChatMessages({
+        id: req.authUser!.id,
+        username: req.authUser!.username,
+      });
+      if (!partner) {
+        res.status(400).json({ error: '请先绑定双人共享账号' });
+        return;
+      }
+      res.json({ messages, partner });
+    } catch (err) {
+      console.error('[Chat GET] Error:', err);
+      res.status(500).json({ error: '读取聊天记录失败' });
+    }
+  });
+
+  app.post('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const partner = await db.getPartnerInfo(req.authUser!.id);
+      if (!partner) {
+        res.status(400).json({ error: '请先绑定双人共享账号' });
+        return;
+      }
+      const parsed = validateChatMessagePayload(
+        req.body,
+        new Set([req.authUser!.id, partner.id]),
+      );
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const message = await db.createChatMessage({
+        id: `msg-${crypto.randomUUID()}`,
+        senderId: req.authUser!.id,
+        partnerId: partner.id,
+        text: parsed.text,
+        share: parsed.share,
+      });
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'chat:message',
+        'chat:send',
+        partner.id,
+        {
+          message: {
+            id: message.id,
+            senderId: message.senderId,
+            senderName: message.senderName,
+            text: message.text,
+            share: message.share ?? null,
+            createdAt: message.createdAt,
+          },
+        },
+      );
+      res.status(201).json({ message });
+    } catch (err) {
+      console.error('[Chat POST] Error:', err);
+      res.status(500).json({ error: '发送消息失败' });
     }
   });
 

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 import type { Expense, MonthlyAiSummary } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
+import { isNoSpendExpense } from '../utils/streak';
 import {
   addMonthsToYm,
   formatChineseMonth,
@@ -90,6 +91,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
     const dayMap = new Map<string, number>();
 
     for (const item of expenses) {
+      if (isNoSpendExpense(item)) continue;
       const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
       if (item.date.startsWith(monthKey)) {
         currentItems.push({ ...item, amount: cnyAmount });

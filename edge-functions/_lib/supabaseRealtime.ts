@@ -3,7 +3,8 @@ import type { UpstashEnv } from './upstashLedger.ts';
 export type RealtimeBroadcastEvent =
   | 'ledger:changed'
   | 'profile:changed'
-  | 'pair:changed';
+  | 'pair:changed'
+  | 'chat:message';
 
 export interface SupabaseRealtimeConfig {
   url: string;
@@ -104,6 +105,7 @@ export async function broadcastSupabaseEvents(
     actorId: string;
     clientId?: string | null;
     reason?: string;
+    extraPayload?: Record<string, unknown>;
   },
 ): Promise<void> {
   const cfg = getSupabaseRealtimeConfig(contextEnv);
@@ -124,6 +126,7 @@ export async function broadcastSupabaseEvents(
       clientId: params.clientId ?? null,
       reason: params.reason ?? params.event,
       ts: Date.now(),
+      ...(params.extraPayload ?? {}),
     },
   }));
 
