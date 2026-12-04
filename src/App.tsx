@@ -778,9 +778,13 @@ export default function App() {
     setActiveYm({ year: nowY, monthIndex: nowM });
   }, [activeYm, todayDate]);
 
-  const handleOpenDayModal = useCallback((dateKey: string) => {
-    setModalDateKey(dateKey);
-  }, []);
+  const handleOpenDayModal = useCallback(
+    (dateKey: string) => {
+      if (dateKey > todayKey) return;
+      setModalDateKey(dateKey);
+    },
+    [todayKey],
+  );
 
   const handleAddRow = useCallback(
     (dateKey: string, title: string, amount: number, currency?: ExpenseCurrency) => {
@@ -1228,7 +1232,7 @@ export default function App() {
         onLogout={handleLogout}
       />
 
-      {/* Floating Two-Person Chat Launcher */}
+      {/* Floating Two-Person Chat Launcher (Apple Liquid Glass) */}
       {isCloudMode && partner && (
         <button
           type="button"
@@ -1238,9 +1242,9 @@ export default function App() {
               ? `打开双人聊天，有 ${unreadChatCount} 条未读消息`
               : '打开双人聊天'
           }
-          className="fixed right-4 sm:right-6 bottom-[var(--safe-bottom)] z-30 w-13 h-13 rounded-full bg-slate-100 border border-slate-200 text-slate-800 shadow-lg shadow-slate-900/10 flex items-center justify-center active:scale-95 transition-transform"
+          className="fixed right-6 sm:right-8 bottom-[var(--safe-bottom)] z-30 w-14 h-14 rounded-full bg-gradient-to-b from-white/75 to-white/45 backdrop-blur-2xl backdrop-saturate-180 border border-white/80 ring-1 ring-slate-900/6 text-slate-800 shadow-[0_10px_32px_rgba(15,23,42,0.14),inset_0_1px_2px_rgba(255,255,255,0.95)] flex items-center justify-center active:scale-95 transition-transform"
         >
-          <MessageCircle className="w-6 h-6" />
+          <MessageCircle className="w-[26px] h-[26px]" />
           {unreadChatCount > 0 && (
             <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-white">
               {unreadChatCount > 99 ? '99+' : unreadChatCount}

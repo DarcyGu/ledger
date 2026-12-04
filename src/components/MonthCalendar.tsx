@@ -222,7 +222,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               <button
                 type="button"
                 onClick={onJumpToCurrentMonth}
-                className="min-h-[30px] px-2.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg whitespace-nowrap shrink-0 active:opacity-75"
+                className="min-h-[30px] px-2.5 text-xs font-medium text-slate-900 bg-slate-100 rounded-lg whitespace-nowrap shrink-0 active:opacity-75"
               >
                 本月
               </button>
@@ -293,9 +293,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           <button
             type="button"
             onClick={onOpenMonthSummary}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0 active:bg-slate-200 transition-colors"
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-900 text-xs font-medium whitespace-nowrap shrink-0 active:bg-slate-200 transition-colors"
           >
-            <BarChart3 className="w-3.5 h-3.5 text-slate-600" />
+            <BarChart3 className="w-3.5 h-3.5 text-slate-900" />
             <span>月报</span>
           </button>
         </div>
@@ -408,25 +408,47 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 onDragEnd={handleDragEnd}
                 className="grid grid-cols-7 bg-white cursor-grab active:cursor-grabbing"
               >
-                {cells.map((cell) => {
+                {cells.map((cell, index) => {
+                  const isLastRow = index >= cells.length - 7;
+
+                  if (!cell.inCurrentMonth) {
+                    return (
+                      <div
+                        key={cell.dateKey}
+                        aria-hidden="true"
+                        className={`min-h-[70px] sm:min-h-[90px] bg-white ${
+                          isLastRow ? '' : 'border-b border-slate-100'
+                        }`}
+                      />
+                    );
+                  }
+
                   const total = dailyTotals.get(cell.dateKey) ?? 0;
+                  const isFuture = cell.dateKey > todayKey;
 
                   return (
                     <button
                       key={cell.dateKey}
                       type="button"
+                      disabled={isFuture}
                       onClick={() => {
-                        if (isDraggingRef.current) return;
+                        if (isFuture || isDraggingRef.current) return;
                         onSelectDate(cell.dateKey);
                       }}
-                      aria-label={`${cell.dateKey}，${total.toFixed(2)} 元`}
-                      className="relative flex flex-col items-center justify-start min-h-[70px] sm:min-h-[90px] pt-2 pb-2.5 sm:py-3 px-0.5 text-center bg-white border-b border-slate-100 active:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                      aria-label={
+                        isFuture
+                          ? `${cell.dateKey}，未来日期不可编辑`
+                          : `${cell.dateKey}，${total.toFixed(2)} 元`
+                      }
+                      className={`relative flex flex-col items-center justify-start min-h-[70px] sm:min-h-[90px] pt-2 pb-2.5 sm:py-3 px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 bg-white ${
+                        isLastRow ? '' : 'border-b border-slate-100'
+                      } ${isFuture ? 'cursor-default' : 'active:bg-slate-50'}`}
                     >
                       <span
                         className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center font-num text-[15px] sm:text-base font-semibold leading-none ${
                           cell.isToday
                             ? 'bg-emerald-500 text-white'
-                            : !cell.inCurrentMonth
+                            : isFuture
                               ? 'text-slate-300'
                               : 'text-slate-800'
                         }`}
@@ -435,40 +457,23 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                       </span>
 
                       <div className="mt-1.5 w-full min-h-[14px] flex items-center justify-center">
-                        {total > 0 ? (
-                          <>
-                            <span
-                              className={`sm:hidden font-num text-[11px] font-semibold tracking-tighter leading-none whitespace-nowrap ${
-                                !cell.inCurrentMonth
-                                  ? 'text-emerald-600/35'
-                                  : 'text-emerald-600'
-                              }`}
-                            >
-                              {formatCalendarNumber(total, true)}
-                            </span>
-                            <span
-                              className={`hidden sm:inline font-num text-xs font-semibold tracking-tight leading-none whitespace-nowrap ${
-                                !cell.inCurrentMonth
-                                  ? 'text-emerald-600/35'
-                                  : 'text-emerald-600'
-                              }`}
-                            >
-                              {formatCalendarNumber(total, false)}
-                            </span>
-                          </>
-                        ) : (
-                          noSpendDates.has(cell.dateKey) && (
-                            <span
-                              className={`text-[10px] sm:text-[11px] font-medium leading-none whitespace-nowrap ${
-                                !cell.inCurrentMonth
-                                  ? 'text-slate-300'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              无消费
-                            </span>
-                          )
-                        )}
+                        {!isFuture &&
+                          (total > 0 ? (
+                            <>
+                              <span className="sm:hidden font-num text-[11px] font-semibold tracking-tighter leading-none whitespace-nowrap text-emerald-600">
+                                {formatCalendarNumber(total, true)}
+                              </span>
+                              <span className="hidden sm:inline font-num text-xs font-semibold tracking-tight leading-none whitespace-nowrap text-emerald-600">
+                                {formatCalendarNumber(total, false)}
+                              </span>
+                            </>
+                          ) : (
+                            noSpendDates.has(cell.dateKey) && (
+                              <span className="text-[10px] sm:text-[11px] font-medium leading-none whitespace-nowrap text-slate-400">
+                                无消费
+                              </span>
+                            )
+                          ))}
                       </div>
                     </button>
                   );
@@ -497,34 +502,39 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               dragElastic={0.2}
               onDragStart={handleDragStart}
               onDragEnd={handleDragEnd}
-              className="border-b border-slate-100 cursor-grab active:cursor-grabbing"
+              className="cursor-grab active:cursor-grabbing"
             >
               {monthDayGroups.length === 0 ? (
                 <div className="px-6 py-14 text-center text-xs text-slate-400">
                   暂无记录
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100">
+                <div>
                   {monthDayGroups.map((day) => {
                     const isToday = day.dateKey === todayKey;
+                    const isFuture = day.dateKey > todayKey;
 
                     return (
                       <div
                         key={day.dateKey}
                         onClick={() => {
-                          if (isDraggingRef.current) return;
+                          if (isFuture || isDraggingRef.current) return;
                           onSelectDate(day.dateKey);
                         }}
-                        className="w-full text-left cursor-pointer border-b border-slate-100 active:bg-slate-50"
+                        className={`w-full text-left ${
+                          isFuture
+                            ? 'cursor-default opacity-60'
+                            : 'cursor-pointer active:bg-slate-50'
+                        }`}
                       >
                         {/* Header row: Date + Total merged on one line with full-width gray background */}
-                        <div className="px-4 sm:px-6 py-2.5 bg-slate-100/90 flex items-center justify-between font-num text-xs sm:text-sm font-bold text-slate-900">
+                        <div className="px-4 sm:px-6 py-1.5 bg-slate-100/90 flex items-center justify-between font-num text-[11px] sm:text-xs font-semibold text-slate-800">
                           <div className="flex items-center gap-1.5">
                             <span>
                               {formatChineseShortDate(day.dateKey)} {getWeekdayLabel(day.dateKey)}
                             </span>
                             {isToday && (
-                              <span className="text-[11px] font-semibold text-emerald-600">
+                              <span className="text-[10px] font-semibold text-emerald-600">
                                 今天
                               </span>
                             )}
@@ -537,7 +547,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         {/* Items row / No-spend indicator */}
                         {day.items.every(isNoSpendExpense) ? (
                           <div className="px-4 sm:px-6 py-2 text-xs text-slate-400 bg-white">
-                            今日无消费
+                            无消费
                           </div>
                         ) : (
                           <div className="px-4 sm:px-6 py-2 font-num text-xs text-slate-600 leading-relaxed break-words flex flex-wrap gap-x-2.5 gap-y-1 bg-white">

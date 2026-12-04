@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Check, Forward, Plus, Trash2, X } from 'lucide-react';
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+} from 'motion/react';
+import { Check, Forward, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import type {
   ChatSharePayload,
   Expense,
@@ -54,6 +61,11 @@ interface EditableRowProps {
   audMode: boolean;
   audToCnyRate: number;
   canShare: boolean;
+  isMenuOpen: boolean;
+  openMenuUpward: boolean;
+  isSwipeOpen: boolean;
+  onToggleMenu: (id: string | null) => void;
+  onSwipeOpenChange: (id: string | null) => void;
   onUpdateRow: (
     id: string,
     patch: { title?: string; amount?: number; currency?: ExpenseCurrency },
@@ -70,17 +82,25 @@ const EditableRow: React.FC<EditableRowProps> = ({
   audMode,
   audToCnyRate,
   canShare,
+  isMenuOpen,
+  openMenuUpward,
+  isSwipeOpen,
+  onToggleMenu,
+  onSwipeOpenChange,
   onUpdateRow,
   onDeleteRow,
   onShareRow,
   registerRef,
   onNavigateCell,
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [titleDraft, setTitleDraft] = useState(expense.title);
   const [amountDraft, setAmountDraft] = useState(
     expense.amount > 0 ? String(expense.amount) : '',
   );
   const isEditingAmountRef = useRef(false);
+  const x = useMotionValue(0);
+  const deleteBgOpacity = useTransform(x, [0, -8], [0, 1]);
   const rowCurrency = normalizeCurrency(expense.currency);
   const showCurrencyRow = audMode || rowCurrency === 'AUD';
   const parsedDraftAmount = Number.parseFloat(amountDraft);
@@ -88,6 +108,7 @@ const EditableRow: React.FC<EditableRowProps> = ({
     Number.isFinite(parsedDraftAmount) && parsedDraftAmount > 0
       ? Math.round(parsedDraftAmount * 100) / 100
       : 0;
+  const showShareOption = Boolean(canShare && onShareRow && !expense.id.startsWith('temp-'));
 
   useEffect(() => {
     setTitleDraft(expense.title);
@@ -98,6 +119,12 @@ const EditableRow: React.FC<EditableRowProps> = ({
       setAmountDraft(expense.amount > 0 ? String(expense.amount) : '');
     }
   }, [expense.amount, expense.id]);
+
+  useEffect(() => {
+    if (!isSwipeOpen) {
+      animate(x, 0, prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 450, damping: 38 });
+    }
+  }, [isSwipeOpen, prefersReducedMotion, x]);
 
   const handleTitleChange = (val: string) => {
     setTitleDraft(val);
@@ -138,130 +165,250 @@ const EditableRow: React.FC<EditableRowProps> = ({
   };
 
   return (
-    <div className="px-3.5 sm:px-4 py-2.5 focus-within:bg-emerald-50/35 transition-colors">
-      <div className="flex items-center gap-2 min-h-[40px]">
-        <input
-          ref={(el) => registerRef(index, 'title', el)}
-          type="text"
-          maxLength={60}
-          value={titleDraft}
-          onChange={(e) => handleTitleChange(e.target.value)}
-          onBlur={handleTitleBlur}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              onNavigateCell(index, 'title', 'next');
-            } else if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              onNavigateCell(index, 'title', 'down');
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              onNavigateCell(index, 'title', 'up');
-            }
-          }}
-          placeholder="输入名称..."
-          aria-label={`第 ${index + 1} 项名称`}
-          className="flex-1 min-w-0 py-1 bg-transparent text-sm sm:text-[15px] font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none"
-        />
-
-        <div className="w-28 sm:w-36 flex items-baseline gap-0.5 shrink-0 justify-end">
-          <span
-            className={`font-num text-xs pointer-events-none select-none ${
-              rowCurrency === 'AUD' ? 'text-emerald-600 font-semibold' : 'text-slate-400'
-            }`}
-          >
-            {rowCurrency === 'AUD' ? 'A$' : '¥'}
-          </span>
-          <input
-            ref={(el) => registerRef(index, 'amount', el)}
-            type="number"
-            step="0.01"
-            min="0"
-            inputMode="decimal"
-            value={amountDraft}
-            onFocus={() => {
-              isEditingAmountRef.current = true;
-            }}
-            onChange={(e) => handleAmountChange(e.target.value)}
-            onBlur={handleAmountBlur}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                onNavigateCell(index, 'amount', 'next');
-              } else if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                onNavigateCell(index, 'amount', 'down');
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                onNavigateCell(index, 'amount', 'up');
-              }
-            }}
-            placeholder="0.00"
-            aria-label={`第 ${index + 1} 项金额`}
-            className="w-full py-1 bg-transparent text-right font-num text-sm sm:text-[15px] font-semibold text-slate-900 placeholder:text-slate-300 focus:outline-none"
-          />
-        </div>
-
-        <div className="flex items-center gap-0.5 shrink-0 ml-0.5">
-          {canShare && onShareRow && !expense.id.startsWith('temp-') && (
-            <button
-              type="button"
-              onClick={() => onShareRow(expense)}
-              aria-label={`转发 ${expense.title || `第 ${index + 1} 项`} 到聊天`}
-              className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-            >
-              <Forward className="w-4 h-4" />
-            </button>
-          )}
+    <div className="relative first:rounded-t-2xl last:rounded-b-2xl">
+      {/* Swipe-to-Delete Track */}
+      <div className="relative overflow-hidden first:rounded-t-2xl last:rounded-b-2xl">
+        {/* Red Delete Action Revealed Behind Row on Left Swipe */}
+        <motion.div
+          style={{ opacity: deleteBgOpacity }}
+          className="absolute inset-y-0 right-0 w-20 bg-rose-500 flex items-center justify-center"
+        >
           <button
             type="button"
-            onClick={() => onDeleteRow(expense)}
+            onClick={() => {
+              onSwipeOpenChange(null);
+              onDeleteRow(expense);
+            }}
             aria-label={`删除 ${expense.title || `第 ${index + 1} 项`}`}
-            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-full text-slate-300 active:bg-rose-50 active:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-white text-xs font-medium active:bg-rose-600"
           >
             <Trash2 className="w-4 h-4" />
+            <span>删除</span>
           </button>
-        </div>
-      </div>
+        </motion.div>
 
-      {showCurrencyRow && (
-        <div className="mt-1.5 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100">
-            <button
-              type="button"
-              onClick={() => onUpdateRow(expense.id, { currency: 'AUD' })}
-              className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
-                rowCurrency === 'AUD'
-                  ? 'bg-emerald-500 text-white'
-                  : 'text-slate-500'
-              }`}
-            >
-              澳元
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateRow(expense.id, { currency: 'CNY' })}
-              className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
-                rowCurrency === 'CNY'
-                  ? 'bg-emerald-500 text-white'
-                  : 'text-slate-500'
-              }`}
-            >
-              人民币
-            </button>
-          </div>
+        {/* Draggable Foreground Row */}
+        <motion.div
+          style={{ x }}
+          drag="x"
+          dragDirectionLock
+          dragConstraints={{ left: -80, right: 0 }}
+          dragElastic={{ left: 0.35, right: 0 }}
+          onDragStart={() => {
+            if (isMenuOpen) onToggleMenu(null);
+          }}
+          onDragEnd={(_, info) => {
+            const offsetX = info.offset.x;
+            const velocityX = info.velocity.x;
+            if (offsetX < -145 || (velocityX < -700 && offsetX < -85)) {
+              onSwipeOpenChange(null);
+              onDeleteRow(expense);
+              return;
+            }
+            if (offsetX < -32 || velocityX < -300) {
+              onSwipeOpenChange(expense.id);
+              animate(
+                x,
+                -80,
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: 'spring', stiffness: 450, damping: 38 },
+              );
+            } else {
+              onSwipeOpenChange(null);
+              animate(
+                x,
+                0,
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: 'spring', stiffness: 450, damping: 38 },
+              );
+            }
+          }}
+          onClick={() => {
+            if (isSwipeOpen) {
+              onSwipeOpenChange(null);
+              animate(
+                x,
+                0,
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: 'spring', stiffness: 450, damping: 38 },
+              );
+            }
+          }}
+          className="relative z-10 bg-white"
+        >
+          <div className="px-3.5 sm:px-4 py-2.5 focus-within:bg-emerald-50/35 transition-colors">
+            {/* Line 1: Name + Amount + Three-dot Menu Trigger (All Midline-Aligned) */}
+            <div className="flex items-center gap-2 min-h-[38px]">
+              <input
+                ref={(el) => registerRef(index, 'title', el)}
+                type="text"
+                maxLength={60}
+                value={titleDraft}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                onBlur={handleTitleBlur}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onNavigateCell(index, 'title', 'next');
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    onNavigateCell(index, 'title', 'down');
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    onNavigateCell(index, 'title', 'up');
+                  }
+                }}
+                placeholder="输入名称..."
+                aria-label={`第 ${index + 1} 项名称`}
+                className="flex-1 min-w-0 py-1 bg-transparent text-[13px] sm:text-sm leading-5 font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none"
+              />
 
-          <div className="w-28 sm:w-36 text-right font-num text-[11px]">
-            {rowCurrency === 'AUD' ? (
-              <span className="text-emerald-600 font-medium">
-                ≈ ¥{convertToCny(numericAmount, 'AUD', audToCnyRate).toFixed(2)}
-              </span>
-            ) : (
-              <span className="text-slate-400">人民币</span>
+              <div className="w-28 sm:w-34 shrink-0 flex items-center justify-end gap-0.5">
+                <span
+                  className={`font-num text-xs leading-5 pointer-events-none select-none ${
+                    rowCurrency === 'AUD' ? 'text-emerald-600 font-semibold' : 'text-slate-400'
+                  }`}
+                >
+                  {rowCurrency === 'AUD' ? 'A$' : '¥'}
+                </span>
+                <input
+                  ref={(el) => registerRef(index, 'amount', el)}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  inputMode="decimal"
+                  value={amountDraft}
+                  onFocus={() => {
+                    isEditingAmountRef.current = true;
+                  }}
+                  onChange={(e) => handleAmountChange(e.target.value)}
+                  onBlur={handleAmountBlur}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      onNavigateCell(index, 'amount', 'next');
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      onNavigateCell(index, 'amount', 'down');
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      onNavigateCell(index, 'amount', 'up');
+                    }
+                  }}
+                  placeholder="0.00"
+                  aria-label={`第 ${index + 1} 项金额`}
+                  className="w-full py-1 bg-transparent text-right font-num text-[13px] sm:text-sm leading-5 font-semibold text-slate-900 placeholder:text-slate-300 focus:outline-none"
+                />
+              </div>
+
+              <div className="w-9 shrink-0 flex items-center justify-end">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSwipeOpenChange(null);
+                    onToggleMenu(isMenuOpen ? null : expense.id);
+                  }}
+                  aria-label={`更多操作 ${expense.title || `第 ${index + 1} 项`}`}
+                  aria-expanded={isMenuOpen}
+                  className="w-9 h-9 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Line 2 (AUD Mode): Currency Toggle + Converted CNY Amount (Midline-Aligned) */}
+            {showCurrencyRow && (
+              <div className="mt-1 flex items-center gap-2 min-h-[24px]">
+                <div className="flex-1 min-w-0 flex items-center">
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateRow(expense.id, { currency: 'AUD' })}
+                      className={`px-2 py-0.5 rounded-md text-[11px] leading-tight font-medium transition-colors ${
+                        rowCurrency === 'AUD'
+                          ? 'bg-emerald-500 text-white'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      澳元
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateRow(expense.id, { currency: 'CNY' })}
+                      className={`px-2 py-0.5 rounded-md text-[11px] leading-tight font-medium transition-colors ${
+                        rowCurrency === 'CNY'
+                          ? 'bg-emerald-500 text-white'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      人民币
+                    </button>
+                  </div>
+                </div>
+
+                <div className="w-28 sm:w-34 shrink-0 flex items-center justify-end font-num text-[11px] leading-none">
+                  {rowCurrency === 'AUD' ? (
+                    <span className="text-emerald-600 font-medium">
+                      ≈ ¥{convertToCny(numericAmount, 'AUD', audToCnyRate).toFixed(2)}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">人民币</span>
+                  )}
+                </div>
+
+                <div className="w-9 shrink-0" />
+              </div>
             )}
           </div>
-        </div>
-      )}
+        </motion.div>
+      </div>
+
+      {/* Three-Dot Overflow Menu (Outside overflow-hidden track so it never clips) */}
+      <AnimatePresence>
+        {isMenuOpen && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94, y: openMenuUpward ? 4 : -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: openMenuUpward ? 4 : -4 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.14 }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`absolute right-3.5 z-30 min-w-[118px] bg-white rounded-xl border border-slate-200/90 shadow-lg py-1 ${
+              openMenuUpward ? 'bottom-full mb-1' : 'top-12'
+            }`}
+          >
+            {showShareOption && onShareRow && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleMenu(null);
+                  onShareRow(expense);
+                }}
+                className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-slate-700 active:bg-slate-50"
+              >
+                <Forward className="w-4 h-4 text-slate-500 shrink-0" />
+                <span>转发</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onToggleMenu(null);
+                onDeleteRow(expense);
+              }}
+              className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-rose-600 active:bg-rose-50"
+            >
+              <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+              <span>删除</span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
@@ -277,41 +424,46 @@ const ReadOnlyRow: React.FC<{
   const cnyAmount = getExpenseCnyAmount(expense, audToCnyRate);
 
   return (
-    <div className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm sm:text-[15px] font-medium text-slate-800 truncate">
+    <div className="px-3.5 sm:px-4 py-2.5">
+      <div className="flex items-center gap-2 min-h-[38px]">
+        <div className="min-w-0 flex-1 text-[13px] sm:text-sm font-medium text-slate-800 truncate">
           {expense.title || '未命名'}
         </div>
-        {isAud && (
-          <div className="font-num text-[11px] text-emerald-600 mt-0.5">
-            ≈ ¥{cnyAmount.toFixed(2)}
-          </div>
-        )}
-      </div>
 
-      <div className="flex items-center gap-2 shrink-0">
-        <div className="font-num text-sm sm:text-[15px] font-semibold text-slate-900">
+        <div className="shrink-0 flex items-center justify-end gap-0.5 font-num text-[13px] sm:text-sm font-semibold text-slate-900">
           <span
-            className={`text-xs mr-0.5 ${
+            className={`text-xs ${
               isAud ? 'text-emerald-600' : 'text-slate-400 font-normal'
             }`}
           >
             {isAud ? 'A$' : '¥'}
           </span>
-          {expense.amount.toFixed(2)}
+          <span>{expense.amount.toFixed(2)}</span>
         </div>
 
         {canShare && onShareRow && (
-          <button
-            type="button"
-            onClick={() => onShareRow(expense)}
-            aria-label={`转发 ${expense.title || `第 ${index + 1} 项`} 到聊天`}
-            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-          >
-            <Forward className="w-4 h-4" />
-          </button>
+          <div className="w-9 shrink-0 flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => onShareRow(expense)}
+              aria-label={`转发 ${expense.title || `第 ${index + 1} 项`} 到聊天`}
+              className="w-9 h-9 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <Forward className="w-4 h-4" />
+            </button>
+          </div>
         )}
       </div>
+
+      {isAud && (
+        <div className="mt-0.5 flex items-center gap-2 min-h-[18px]">
+          <div className="flex-1 min-w-0 text-[11px] text-slate-400">澳元</div>
+          <div className="shrink-0 font-num text-[11px] font-medium text-emerald-600 text-right leading-none">
+            ≈ ¥{cnyAmount.toFixed(2)}
+          </div>
+          {canShare && onShareRow && <div className="w-9 shrink-0" />}
+        </div>
+      )}
     </div>
   );
 };
@@ -345,6 +497,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareSentTip, setShareSentTip] = useState<string | null>(null);
   const [confirmNoSpendOpen, setConfirmNoSpendOpen] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const cellRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
 
   const canShare = Boolean(onShareToChat && partnerName && partnerId && myUserId);
@@ -407,7 +561,18 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     setShareError(null);
     setShareSentTip(null);
     setConfirmNoSpendOpen(false);
+    setOpenMenuId(null);
+    setOpenSwipeId(null);
   }, [audMode, dateKey]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handlePointerDown = () => {
+      setOpenMenuId(null);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [openMenuId]);
 
   const handleOpenShareExpense = (expense: Expense) => {
     if (!canShare || !myUserId || !partnerId || !partnerName) return;
@@ -531,6 +696,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
         } else if (shareDraft) {
           setShareDraft(null);
           setShareNote('');
+        } else if (openMenuId) {
+          setOpenMenuId(null);
         } else {
           handleClose();
         }
@@ -676,7 +843,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
               )}
 
               {regularExpenses.length > 0 ? (
-                <div className="bg-white rounded-2xl border border-slate-200/75 divide-y divide-slate-100 overflow-hidden">
+                <div className="bg-white rounded-2xl border border-slate-200/75 divide-y divide-slate-100">
                   {regularExpenses.map((item, idx) =>
                     isReadOnlyView || item.isMine === false ? (
                       <ReadOnlyRow
@@ -695,6 +862,13 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                         audMode={audMode}
                         audToCnyRate={audToCnyRate}
                         canShare={canShare}
+                        isMenuOpen={openMenuId === item.id}
+                        openMenuUpward={
+                          regularExpenses.length > 1 && idx === regularExpenses.length - 1
+                        }
+                        isSwipeOpen={openSwipeId === item.id}
+                        onToggleMenu={setOpenMenuId}
+                        onSwipeOpenChange={setOpenSwipeId}
                         onUpdateRow={onUpdateRow}
                         onDeleteRow={onDeleteRow}
                         onShareRow={handleOpenShareExpense}
@@ -705,9 +879,9 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   )}
                 </div>
               ) : (
-                isReadOnlyView && isNoSpendDay && (
-                  <div className="bg-white rounded-2xl border border-slate-200/75 py-6 px-4 text-center text-xs text-slate-400">
-                    {partnerName || '对方'}今日无消费
+                isReadOnlyView && (
+                  <div className="bg-white rounded-2xl border border-slate-200/75 py-8 px-4 text-center text-xs text-slate-400">
+                    {isNoSpendDay ? `${partnerName || '对方'}当日无消费` : '无记录'}
                   </div>
                 )
               )}
@@ -718,7 +892,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   onBlur={handleNewRowBlur}
                   className="bg-white rounded-2xl border border-slate-200/75 px-3.5 sm:px-4 py-2.5 focus-within:border-emerald-400/80 focus-within:ring-2 focus-within:ring-emerald-500/15 transition-all"
                 >
-                  <div className="flex items-center gap-2 min-h-[40px]">
+                  {/* Line 1: Plus + Name + Amount + Confirm Check (All Midline-Aligned) */}
+                  <div className="flex items-center gap-2 min-h-[38px]">
                     <Plus className="w-4 h-4 text-emerald-500 shrink-0" />
 
                     <input
@@ -738,12 +913,12 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                       }}
                       placeholder="记一笔..."
                       aria-label="新增消费名称"
-                      className="flex-1 min-w-0 py-1 bg-transparent text-sm sm:text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      className="flex-1 min-w-0 py-1 bg-transparent text-[13px] sm:text-sm leading-5 text-slate-900 placeholder:text-slate-400 focus:outline-none"
                     />
 
-                    <div className="w-28 sm:w-36 flex items-baseline gap-0.5 shrink-0 justify-end">
+                    <div className="w-28 sm:w-34 shrink-0 flex items-center justify-end gap-0.5">
                       <span
-                        className={`font-num text-xs pointer-events-none select-none ${
+                        className={`font-num text-xs leading-5 pointer-events-none select-none ${
                           newCurrency === 'AUD'
                             ? 'text-emerald-600 font-semibold'
                             : 'text-slate-400'
@@ -770,55 +945,60 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                         }}
                         placeholder="0.00"
                         aria-label="新增消费金额"
-                        className="w-full py-1 bg-transparent text-right font-num text-sm sm:text-[15px] font-semibold text-slate-900 placeholder:text-slate-300 focus:outline-none"
+                        className="w-full py-1 bg-transparent text-right font-num text-[13px] sm:text-sm leading-5 font-semibold text-slate-900 placeholder:text-slate-300 focus:outline-none"
                       />
                     </div>
 
                     {hasNewDraft && (
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          commitNewRowIfReady(true);
-                        }}
-                        aria-label="确认添加"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full bg-emerald-500 text-white active:opacity-85 shrink-0"
-                      >
-                        <Check className="w-4 h-4" />
-                      </button>
+                      <div className="w-9 shrink-0 flex items-center justify-end">
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            commitNewRowIfReady(true);
+                          }}
+                          aria-label="确认添加"
+                          className="w-9 h-9 flex items-center justify-center rounded-full bg-emerald-500 text-white active:opacity-85 shrink-0"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
 
+                  {/* Line 2 (AUD Mode): Currency Toggle + Converted CNY Amount (Midline-Aligned) */}
                   {audMode && (
-                    <div className="mt-1.5 pl-6 flex items-center justify-between gap-2">
-                      <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100">
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setNewCurrency('AUD')}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
-                            newCurrency === 'AUD'
-                              ? 'bg-emerald-500 text-white'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          澳元
-                        </button>
-                        <button
-                          type="button"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setNewCurrency('CNY')}
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
-                            newCurrency === 'CNY'
-                              ? 'bg-emerald-500 text-white'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          人民币
-                        </button>
+                    <div className="mt-1 flex items-center gap-2 min-h-[24px]">
+                      <div className="flex-1 min-w-0 pl-6 flex items-center">
+                        <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setNewCurrency('AUD')}
+                            className={`px-2 py-0.5 rounded-md text-[11px] leading-tight font-medium transition-colors ${
+                              newCurrency === 'AUD'
+                                ? 'bg-emerald-500 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            澳元
+                          </button>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => setNewCurrency('CNY')}
+                            className={`px-2 py-0.5 rounded-md text-[11px] leading-tight font-medium transition-colors ${
+                              newCurrency === 'CNY'
+                                ? 'bg-emerald-500 text-white'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            人民币
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="w-28 sm:w-36 text-right font-num text-[11px]">
+                      <div className="w-28 sm:w-34 shrink-0 flex items-center justify-end font-num text-[11px] leading-none">
                         {newCurrency === 'AUD' ? (
                           <span className="text-emerald-600 font-medium">
                             ≈ ¥{convertToCny(draftAmountNum, 'AUD', audToCnyRate).toFixed(2)}
@@ -827,6 +1007,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                           <span className="text-slate-400">人民币</span>
                         )}
                       </div>
+
+                      {hasNewDraft && <div className="w-9 shrink-0" />}
                     </div>
                   )}
                 </div>
@@ -872,7 +1054,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                 <div className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl p-5 pb-[var(--safe-bottom-compact)] sm:pb-5 space-y-4">
                   <div className="space-y-1.5">
                     <h3 className="text-base font-semibold text-slate-900">
-                      设为今日无消费？
+                      设为当日无消费？
                     </h3>
                     <p className="text-xs text-slate-500 leading-relaxed">
                       当日已有 {regularExpenses.length} 条消费记录，选择「无消费」将会清空当日已记录的账目。
@@ -901,20 +1083,35 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                 </div>
               </div>
             )}
+          </motion.div>
 
-            {/* Forward Confirm Sheet (No Backdrop Dimming / Blur, Click Outside Closes & Clears Note) */}
+          {/* Forward Confirm Sheet (Unclipped, Slide-In/Out, No Backdrop Dimming/Blur, Click Outside Closes & Clears Note) */}
+          <AnimatePresence>
             {shareDraft && (
-              <div
+              <motion.div
+                key="share-confirm-sheet"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
                 onClick={() => {
                   setShareDraft(null);
                   setShareNote('');
                 }}
-                className="absolute inset-0 z-20 bg-transparent flex items-end sm:items-center justify-center sm:p-4"
+                className="fixed inset-0 z-20 bg-transparent flex items-end sm:items-center justify-center sm:p-4"
               >
-                <form
+                <motion.form
+                  initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+                  }
                   onClick={(e) => e.stopPropagation()}
                   onSubmit={handleConfirmShare}
-                  className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
+                  className="w-full sm:max-w-sm max-h-[92vh] overflow-y-auto bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
@@ -968,10 +1165,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   >
                     {isSendingShare ? '发送中...' : '发送到聊天'}
                   </button>
-                </form>
-              </div>
+                </motion.form>
+              </motion.div>
             )}
-          </motion.div>
+          </AnimatePresence>
         </div>
       )}
     </AnimatePresence>
