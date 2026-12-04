@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { X } from 'lucide-react';
 import type { PartnerStreak } from '../utils/streak';
+import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
 import { IosUserIcon } from './IosIcons';
 
 interface StreakModalProps {
@@ -24,6 +25,8 @@ export const StreakModal: React.FC<StreakModalProps> = ({
   onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const isVisible = isOpen && streak.days > 0;
+  const viewportStyle = useVisualViewportStyle(isVisible);
   const isLit = streak.status === 'active';
 
   useEffect(() => {
@@ -37,9 +40,9 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 
   return (
     <AnimatePresence>
-      {isOpen && streak.days > 0 && (
+      {isVisible && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+          className="fixed inset-0 z-50"
           role="dialog"
           aria-modal="true"
           aria-label="双人连续记录火花"
@@ -51,38 +54,43 @@ export const StreakModal: React.FC<StreakModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             onClick={onClose}
-            className="absolute inset-0 bg-slate-950/40 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs"
           />
 
-          {/* Sliding Bottom Sheet */}
-          <motion.div
-            initial={{ y: prefersReducedMotion ? 0 : '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: prefersReducedMotion ? 0 : '100%' }}
-            transition={
-              prefersReducedMotion
-                ? { duration: 0 }
-                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
-            }
-            className="relative z-10 w-full max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
+          {/* Viewport-Bounded Positioning Layer */}
+          <div
+            style={viewportStyle}
+            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
           >
-            {/* Mobile Sheet Handle */}
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <div className="w-9 h-1 rounded-full bg-slate-200" />
-            </div>
+            {/* Sliding Bottom Sheet */}
+            <motion.div
+              initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+              }
+              className="pointer-events-auto relative w-full max-w-md max-h-[min(88dvh,100%)] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
+            >
+              {/* Mobile Sheet Handle */}
+              <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+                <div className="w-9 h-1 rounded-full bg-slate-200" />
+              </div>
 
-            <div className="flex justify-end px-3 pt-1">
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="关闭"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+              <div className="flex justify-end px-3 pt-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="关闭"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
 
-            <div className="px-6 pb-2 flex flex-col items-center text-center">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 pb-2 flex flex-col items-center text-center">
               {/* Large Animated Spark Icon */}
               <div className="relative w-32 h-32 flex items-center justify-center">
                 {/* Ambient Halo */}
@@ -246,7 +254,8 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                 知道了
               </button>
             </div>
-          </motion.div>
+            </motion.div>
+          </div>
         </div>
       )}
     </AnimatePresence>
