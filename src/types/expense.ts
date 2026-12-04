@@ -42,3 +42,33 @@ export interface MonthlyAiSummary {
   highlights: string[];
   suggestions: string[];
 }
+
+export interface ChatShareItemPreview {
+  title: string;
+  amount: number;
+  currency: ExpenseCurrency;
+}
+
+export interface ChatSharePayload {
+  kind: 'expense' | 'day_total';
+  date: string; // YYYY-MM-DD
+  ownerId: string;
+  ownerName: string;
+  title: string;
+  amount: number;
+  currency: ExpenseCurrency;
+  cnyAmount?: number;
+  itemCount?: number;
+  previewItems?: ChatShareItemPreview[];
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string | null;
+  isMine: boolean;
+  text?: string;
+  share?: ChatSharePayload | null;
+  createdAt: string;
+}

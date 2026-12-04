@@ -5,13 +5,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
-import { RotateCcw } from 'lucide-react';
+import { MessageCircle, RotateCcw } from 'lucide-react';
 import {
   TAB_CLIENT_ID,
   createExpenseApi,
   createPairCodeApi,
   deleteExpenseApi,
   fetchAudCnyRateApi,
+  fetchChatMessagesApi,
   fetchCurrentUser,
   fetchExpenses,
   fetchRealtimeConfigApi,
@@ -19,6 +20,7 @@ import {
   loginAccount,
   logoutAccount,
   registerAccount,
+  sendChatMessageApi,
   syncLocalExpensesApi,
   unpairPartnerApi,
   updateAvatarApi,
@@ -26,6 +28,7 @@ import {
   type AuthResponse,
   type AuthUser,
 } from './api/client';
+import { ChatModal } from './components/ChatModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailModal } from './components/DayDetailModal';
 import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
@@ -34,6 +37,8 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { StreakModal } from './components/StreakModal';
 import { SEED_EXPENSES } from './data/seedExpenses';
 import type {
+  ChatMessage,
+  ChatSharePayload,
   ExchangeRateInfo,
   Expense,
   ExpenseCurrency,
@@ -42,12 +47,47 @@ import type {
 } from './types/expense';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
-import { computePartnerStreak } from './utils/streak';
+import { NO_SPEND_TITLE, computePartnerStreak, isNoSpendExpense } from './utils/streak';
 
 const STORAGE_KEY = 'daxi_ledger_expenses_v1';
 const AUD_MODE_STORAGE_KEY = 'daxi_ledger_aud_mode_v1';
 const AUD_RATE_STORAGE_KEY = 'daxi_ledger_aud_cny_rate_v1';
 const RATE_REFRESH_INTERVAL_MS = 1000 * 60 * 10;
+
+function getChatReadStorageKey(userId: string, partnerId: string): string {
+  return `daxi_chat_read_${userId}_${partnerId}`;
+}
+
+function loadChatReadAt(userId: string, partnerId: string): number {
+  try {
+    const raw = window.localStorage.getItem(getChatReadStorageKey(userId, partnerId));
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveChatReadAt(userId: string, partnerId: string, ts: number): void {
+  try {
+    window.localStorage.setItem(getChatReadStorageKey(userId, partnerId), String(ts));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function mergeChatMessages(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  const map = new Map<string, ChatMessage>();
+  for (const item of prev) {
+    map.set(item.id, item);
+  }
+  for (const item of incoming) {
+    map.set(item.id, item);
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt),
+  );
+}
 
 function loadInitialAudMode(): boolean {
   try {
@@ -147,6 +187,10 @@ export default function App() {
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreakOpen, setIsStreakOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [isLoadingChat, setIsLoadingChat] = useState(false);
+  const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
 
   // Undo Delete Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
@@ -162,8 +206,15 @@ export default function App() {
     >
   >(new Map());
   const tempIdMapRef = useRef<Map<string, string>>(new Map());
+  const cancelledTempIdsRef = useRef<Set<string>>(new Set());
   const supabaseClientRef = useRef<{ key: string; client: SupabaseClient } | null>(null);
   const lastCloudSyncAtRef = useRef<number>(0);
+  const isChatOpenRef = useRef(isChatOpen);
+  isChatOpenRef.current = isChatOpen;
+  const authUserRef = useRef(authUser);
+  authUserRef.current = authUser;
+  const partnerRef = useRef(partner);
+  partnerRef.current = partner;
 
   const isCloudMode = Boolean(authUser);
 
@@ -355,10 +406,74 @@ export default function App() {
     [applyRemoteExpensesSnapshot, authToken],
   );
 
+  const markChatRead = useCallback(
+    (explicitTs?: number) => {
+      const userId = authUserRef.current?.id;
+      const partnerId = partnerRef.current?.id;
+      if (!userId || !partnerId) return;
+      const ts = explicitTs ?? Date.now();
+      setLastReadChatAt((prev) => (ts > prev ? ts : prev));
+      saveChatReadAt(userId, partnerId, ts);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!isCloudMode || !authUser?.id || !partner?.id) {
+      setChatMessages([]);
+      setIsChatOpen(false);
+      setIsLoadingChat(false);
+      setLastReadChatAt(0);
+      return;
+    }
+
+    const storedReadAt = loadChatReadAt(authUser.id, partner.id);
+    setLastReadChatAt(storedReadAt);
+
+    let cancelled = false;
+    setIsLoadingChat(true);
+    fetchChatMessagesApi(authToken)
+      .then((res) => {
+        if (cancelled) return;
+        setChatMessages((prev) => mergeChatMessages(prev, res.messages));
+      })
+      .catch(() => {
+        // Silent load error; background sync/opening will retry
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingChat(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, authUser?.id, isCloudMode, partner?.id]);
+
+  useEffect(() => {
+    if (!isChatOpen || !authUser?.id || !partner?.id) return;
+    const latestMsgTs = chatMessages.reduce((max, m) => {
+      const t = new Date(m.createdAt).getTime();
+      return Number.isFinite(t) && t > max ? t : max;
+    }, 0);
+    markChatRead(Math.max(Date.now(), latestMsgTs));
+  }, [authUser?.id, chatMessages, isChatOpen, markChatRead, partner?.id]);
+
+  const unreadChatCount = useMemo(() => {
+    if (!isCloudMode || !partner?.id || isChatOpen) return 0;
+    return chatMessages.filter((msg) => {
+      if (msg.isMine) return false;
+      const ts = new Date(msg.createdAt).getTime();
+      return Number.isFinite(ts) && ts > lastReadChatAt;
+    }).length;
+  }, [chatMessages, isChatOpen, isCloudMode, lastReadChatAt, partner?.id]);
+
   const syncCloudQuietly = useCallback(
     async (includeProfile: boolean) => {
       if (!isCloudMode) return;
       try {
+        let activePartnerId: string | undefined = partnerRef.current?.id;
         if (includeProfile) {
           const [me, listRes] = await Promise.all([
             fetchCurrentUser(authToken),
@@ -366,16 +481,26 @@ export default function App() {
           ]);
           setAuthUser(me.user);
           applyRemoteExpensesSnapshot(listRes.expenses);
-          setPartner(listRes.partner ?? me.partner);
-          if (!(listRes.partner ?? me.partner)) {
+          const resolvedPartner = listRes.partner ?? me.partner;
+          setPartner(resolvedPartner);
+          activePartnerId = resolvedPartner?.id;
+          if (!resolvedPartner) {
             setOwnerFilter('mine');
           }
         } else {
           const listRes = await fetchExpenses(authToken);
           applyRemoteExpensesSnapshot(listRes.expenses);
           setPartner(listRes.partner);
+          activePartnerId = listRes.partner?.id;
           if (!listRes.partner) {
             setOwnerFilter('mine');
+          }
+        }
+
+        if (activePartnerId) {
+          const chatRes = await fetchChatMessagesApi(authToken).catch(() => null);
+          if (chatRes) {
+            setChatMessages((prev) => mergeChatMessages(prev, chatRes.messages));
           }
         }
       } catch {
@@ -465,6 +590,51 @@ export default function App() {
             if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
             scheduleSync(true);
           })
+          .on('broadcast', { event: 'chat:message' }, (msg) => {
+            const payload = msg?.payload as
+              | { clientId?: string | null; message?: ChatMessage }
+              | undefined;
+            if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
+            const incoming = payload?.message;
+            const me = authUserRef.current;
+            const currentPartner = partnerRef.current;
+            if (
+              !incoming ||
+              typeof incoming.id !== 'string' ||
+              typeof incoming.senderId !== 'string' ||
+              typeof incoming.createdAt !== 'string' ||
+              !me?.id ||
+              !currentPartner?.id
+            ) {
+              return;
+            }
+            if (
+              incoming.senderId !== me.id &&
+              incoming.senderId !== currentPartner.id
+            ) {
+              return;
+            }
+            const isMine = incoming.senderId === me.id;
+            const normalized: ChatMessage = {
+              ...incoming,
+              isMine,
+              senderAvatar: isMine
+                ? (me.avatar ?? null)
+                : (currentPartner.avatar ?? null),
+            };
+            setChatMessages((prev) => {
+              if (prev.some((item) => item.id === normalized.id)) {
+                return prev;
+              }
+              return mergeChatMessages(prev, [normalized]);
+            });
+            if (isChatOpenRef.current) {
+              const msgTs = new Date(normalized.createdAt).getTime();
+              markChatRead(
+                Number.isFinite(msgTs) ? Math.max(Date.now(), msgTs) : Date.now(),
+              );
+            }
+          })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
               if (hasSubscribedOnce || Date.now() - lastCloudSyncAtRef.current > 2000) {
@@ -499,7 +669,7 @@ export default function App() {
         }
       }
     };
-  }, [authToken, authUser?.id, isCloudMode, partner?.id, syncCloudQuietly]);
+  }, [authToken, authUser?.id, isCloudMode, markChatRead, partner?.id, syncCloudQuietly]);
 
   const completeAuthTransition = useCallback(
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
@@ -556,8 +726,20 @@ export default function App() {
     await unpairPartnerApi(authToken);
     setPartner(null);
     setOwnerFilter('mine');
+    setChatMessages([]);
+    setIsChatOpen(false);
     await refreshCloudExpenses(authToken);
   }, [authToken, refreshCloudExpenses]);
+
+  const handleSendChatMessage = useCallback(
+    async (payload: { text?: string; share?: ChatSharePayload | null }) => {
+      if (!isCloudMode || !partner?.id) return;
+      const res = await sendChatMessageApi(payload, authToken);
+      setChatMessages((prev) => mergeChatMessages(prev, [res.message]));
+      markChatRead();
+    },
+    [authToken, isCloudMode, markChatRead, partner?.id],
+  );
 
   const handleLogout = useCallback(async () => {
     for (const entry of pendingPatchRef.current.values()) {
@@ -565,6 +747,7 @@ export default function App() {
     }
     pendingPatchRef.current.clear();
     tempIdMapRef.current.clear();
+    cancelledTempIdsRef.current.clear();
 
     if (supabaseClientRef.current) {
       void supabaseClientRef.current.client.removeAllChannels();
@@ -575,6 +758,8 @@ export default function App() {
     setAuthToken(null);
     setPartner(null);
     setCloudExpenses([]);
+    setChatMessages([]);
+    setIsChatOpen(false);
     setOwnerFilter('mine');
     setDeletedUndo(null);
   }, [authToken]);
@@ -614,12 +799,30 @@ export default function App() {
           amount,
           currency: resolvedCurrency,
         };
-        setLocalExpenses((prev) => [...prev, newItem]);
+        setLocalExpenses((prev) => [
+          ...prev.filter((item) => !(item.date === dateKey && isNoSpendExpense(item))),
+          newItem,
+        ]);
         return;
       }
 
       if (partner && ownerFilter !== 'mine') {
         return;
+      }
+
+      const existingNoSpends = cloudExpenses.filter(
+        (item) => item.date === dateKey && item.isMine !== false && isNoSpendExpense(item),
+      );
+      const noSpendIdsToRemove = new Set<string>();
+      for (const ns of existingNoSpends) {
+        const resolvedNsId = tempIdMapRef.current.get(ns.id) ?? ns.id;
+        noSpendIdsToRemove.add(ns.id);
+        noSpendIdsToRemove.add(resolvedNsId);
+        if (resolvedNsId.startsWith('temp-')) {
+          cancelledTempIdsRef.current.add(resolvedNsId);
+        } else {
+          void deleteExpenseApi(resolvedNsId, authToken).catch(() => null);
+        }
       }
 
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -633,7 +836,10 @@ export default function App() {
         ownerName: authUser?.username,
         isMine: true,
       };
-      setCloudExpenses((prev) => [...prev, optimistic]);
+      setCloudExpenses((prev) => [
+        ...prev.filter((item) => !noSpendIdsToRemove.has(item.id)),
+        optimistic,
+      ]);
 
       void createExpenseApi(
         { date: dateKey, title, amount, currency: resolvedCurrency },
@@ -641,6 +847,12 @@ export default function App() {
       )
         .then(({ expense }) => {
           tempIdMapRef.current.set(tempId, expense.id);
+          if (cancelledTempIdsRef.current.has(tempId)) {
+            cancelledTempIdsRef.current.delete(tempId);
+            void deleteExpenseApi(expense.id, authToken).catch(() => null);
+            setCloudExpenses((prev) => prev.filter((item) => item.id !== tempId));
+            return;
+          }
           setCloudExpenses((prev) =>
             prev.map((item) => (item.id === tempId ? { ...expense, isMine: true } : item)),
           );
@@ -650,7 +862,169 @@ export default function App() {
           showCloudNotice(err instanceof Error ? err.message : '云端保存失败，请重试');
         });
     },
-    [audMode, authToken, authUser, isCloudMode, ownerFilter, partner, showCloudNotice],
+    [
+      audMode,
+      authToken,
+      authUser,
+      cloudExpenses,
+      isCloudMode,
+      ownerFilter,
+      partner,
+      showCloudNotice,
+    ],
+  );
+
+  const handleSetNoSpendDay = useCallback(
+    (dateKey: string) => {
+      if (isCloudMode && partner && ownerFilter !== 'mine') {
+        return;
+      }
+
+      if (!isCloudMode) {
+        const newItem: Expense = {
+          id: `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          date: dateKey,
+          title: NO_SPEND_TITLE,
+          amount: 0,
+          currency: 'CNY',
+        };
+        setLocalExpenses((prev) => [
+          ...prev.filter((item) => item.date !== dateKey),
+          newItem,
+        ]);
+        return;
+      }
+
+      const existingMine = cloudExpenses.filter(
+        (item) => item.date === dateKey && item.isMine !== false,
+      );
+      if (existingMine.length === 1 && isNoSpendExpense(existingMine[0])) {
+        return;
+      }
+
+      const removeIdSet = new Set<string>();
+      const serverDeleteIds: string[] = [];
+      for (const item of existingMine) {
+        const resolvedId = tempIdMapRef.current.get(item.id) ?? item.id;
+        removeIdSet.add(item.id);
+        removeIdSet.add(resolvedId);
+        const pending = pendingPatchRef.current.get(resolvedId);
+        if (pending) {
+          window.clearTimeout(pending.timer);
+          pendingPatchRef.current.delete(resolvedId);
+        }
+        if (resolvedId.startsWith('temp-')) {
+          cancelledTempIdsRef.current.add(resolvedId);
+        } else {
+          serverDeleteIds.push(resolvedId);
+        }
+      }
+
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimistic: Expense = {
+        id: tempId,
+        date: dateKey,
+        title: NO_SPEND_TITLE,
+        amount: 0,
+        currency: 'CNY',
+        userId: authUser?.id,
+        ownerName: authUser?.username,
+        isMine: true,
+      };
+
+      setCloudExpenses((prev) => [
+        ...prev.filter((item) => !removeIdSet.has(item.id)),
+        optimistic,
+      ]);
+
+      void (async () => {
+        if (serverDeleteIds.length > 0) {
+          await Promise.all(
+            serverDeleteIds.map((id) => deleteExpenseApi(id, authToken)),
+          );
+        }
+        const { expense } = await createExpenseApi(
+          { date: dateKey, title: NO_SPEND_TITLE, amount: 0, currency: 'CNY' },
+          authToken,
+        );
+        tempIdMapRef.current.set(tempId, expense.id);
+        if (cancelledTempIdsRef.current.has(tempId)) {
+          cancelledTempIdsRef.current.delete(tempId);
+          await deleteExpenseApi(expense.id, authToken).catch(() => null);
+          setCloudExpenses((prev) => prev.filter((item) => item.id !== tempId));
+          return;
+        }
+        setCloudExpenses((prev) =>
+          prev.map((item) => (item.id === tempId ? { ...expense, isMine: true } : item)),
+        );
+      })().catch((err) => {
+        showCloudNotice(err instanceof Error ? err.message : '设置无消费失败，请重试');
+        void refreshCloudExpenses();
+      });
+    },
+    [
+      authToken,
+      authUser,
+      cloudExpenses,
+      isCloudMode,
+      ownerFilter,
+      partner,
+      refreshCloudExpenses,
+      showCloudNotice,
+    ],
+  );
+
+  const handleClearNoSpendDay = useCallback(
+    (dateKey: string) => {
+      if (isCloudMode && partner && ownerFilter !== 'mine') {
+        return;
+      }
+
+      if (!isCloudMode) {
+        setLocalExpenses((prev) =>
+          prev.filter((item) => !(item.date === dateKey && isNoSpendExpense(item))),
+        );
+        return;
+      }
+
+      const existingNoSpends = cloudExpenses.filter(
+        (item) => item.date === dateKey && item.isMine !== false && isNoSpendExpense(item),
+      );
+      if (existingNoSpends.length === 0) return;
+
+      const removeIdSet = new Set<string>();
+      const serverDeleteIds: string[] = [];
+      for (const item of existingNoSpends) {
+        const resolvedId = tempIdMapRef.current.get(item.id) ?? item.id;
+        removeIdSet.add(item.id);
+        removeIdSet.add(resolvedId);
+        if (resolvedId.startsWith('temp-')) {
+          cancelledTempIdsRef.current.add(resolvedId);
+        } else {
+          serverDeleteIds.push(resolvedId);
+        }
+      }
+
+      setCloudExpenses((prev) => prev.filter((item) => !removeIdSet.has(item.id)));
+
+      if (serverDeleteIds.length > 0) {
+        void Promise.all(
+          serverDeleteIds.map((id) => deleteExpenseApi(id, authToken)),
+        ).catch((err) => {
+          showCloudNotice(err instanceof Error ? err.message : '取消无消费失败，请重试');
+          void refreshCloudExpenses();
+        });
+      }
+    },
+    [
+      authToken,
+      cloudExpenses,
+      isCloudMode,
+      ownerFilter,
+      partner,
+      refreshCloudExpenses,
+      showCloudNotice,
+    ],
   );
 
   const handleUpdateRow = useCallback(
@@ -719,7 +1093,9 @@ export default function App() {
       );
       setDeletedUndo(expense);
 
-      if (!resolvedId.startsWith('temp-')) {
+      if (resolvedId.startsWith('temp-')) {
+        cancelledTempIdsRef.current.add(resolvedId);
+      } else {
         void deleteExpenseApi(resolvedId, authToken).catch((err) => {
           showCloudNotice(err instanceof Error ? err.message : '云端删除失败');
           void refreshCloudExpenses();
@@ -788,11 +1164,18 @@ export default function App() {
         audMode={audMode}
         audToCnyRate={audRateInfo.rate}
         ownerFilter={ownerFilter}
+        myUserId={authUser?.id}
+        myName={authUser?.username}
+        partnerId={partner?.id}
         partnerName={partner?.username}
+        partnerAvatar={partner?.avatar ?? null}
         onClose={() => setModalDateKey(null)}
         onAddRow={handleAddRow}
         onUpdateRow={handleUpdateRow}
         onDeleteRow={handleDeleteRow}
+        onSetNoSpendDay={handleSetNoSpendDay}
+        onClearNoSpendDay={handleClearNoSpendDay}
+        onShareToChat={partner ? handleSendChatMessage : undefined}
       />
 
       <MonthSummaryModal
@@ -814,6 +1197,18 @@ export default function App() {
         onClose={() => setIsStreakOpen(false)}
       />
 
+      {isCloudMode && authUser && partner && (
+        <ChatModal
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          messages={chatMessages}
+          isLoading={isLoadingChat}
+          myAvatar={authUser.avatar ?? null}
+          partner={partner}
+          onSendMessage={handleSendChatMessage}
+        />
+      )}
+
       <SettingsDrawer
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -832,6 +1227,27 @@ export default function App() {
         onUnpairPartner={handleUnpairPartner}
         onLogout={handleLogout}
       />
+
+      {/* Floating Two-Person Chat Launcher */}
+      {isCloudMode && partner && (
+        <button
+          type="button"
+          onClick={() => setIsChatOpen(true)}
+          aria-label={
+            unreadChatCount > 0
+              ? `打开双人聊天，有 ${unreadChatCount} 条未读消息`
+              : '打开双人聊天'
+          }
+          className="fixed right-4 sm:right-6 bottom-[var(--safe-bottom)] z-30 w-13 h-13 rounded-full bg-slate-100 border border-slate-200 text-slate-800 shadow-lg shadow-slate-900/10 flex items-center justify-center active:scale-95 transition-transform"
+        >
+          <MessageCircle className="w-6 h-6" />
+          {unreadChatCount > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-white">
+              {unreadChatCount > 99 ? '99+' : unreadChatCount}
+            </span>
+          )}
+        </button>
+      )}
 
       {/* Undo Toast */}
       {deletedUndo && (

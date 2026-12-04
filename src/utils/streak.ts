@@ -1,6 +1,17 @@
 import type { Expense } from '../types/expense';
 import { addDaysToKey } from './date';
 
+export const NO_SPEND_TITLE = '无消费';
+
+export function isNoSpendExpense(
+  item: Pick<Expense, 'title' | 'amount'>,
+): boolean {
+  return (
+    item.title.trim() === NO_SPEND_TITLE &&
+    Math.round(item.amount * 100) === 0
+  );
+}
+
 export interface PartnerStreak {
   days: number;
   status: 'active' | 'pending' | 'none';

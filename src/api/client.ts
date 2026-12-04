@@ -1,4 +1,6 @@
 import type {
+  ChatMessage,
+  ChatSharePayload,
   ExchangeRateInfo,
   Expense,
   ExpenseCurrency,
@@ -235,6 +237,31 @@ export function unpairPartnerApi(
   return requestJson<{ ok: boolean; partner: null }>(
     '/api/pair/unpair',
     { method: 'POST' },
+    token,
+  );
+}
+
+export interface ChatMessagesResponse {
+  messages: ChatMessage[];
+  partner: PartnerInfo;
+}
+
+export function fetchChatMessagesApi(
+  token?: string | null,
+): Promise<ChatMessagesResponse> {
+  return requestJson<ChatMessagesResponse>('/api/chat', {}, token);
+}
+
+export function sendChatMessageApi(
+  payload: { text?: string; share?: ChatSharePayload | null },
+  token?: string | null,
+): Promise<{ message: ChatMessage }> {
+  return requestJson<{ message: ChatMessage }>(
+    '/api/chat',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
     token,
   );
 }

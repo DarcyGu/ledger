@@ -203,7 +203,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <IosUserIcon className="w-8 h-8 text-emerald-500" />
+                      <IosUserIcon className="w-8 h-8 text-slate-400" />
                     )}
                   </div>
                   <div className="relative z-0 w-10 h-10 rounded-full ring-2 ring-white bg-slate-100 overflow-hidden flex items-center justify-center shadow-xs">
@@ -235,7 +235,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
               <p className="mt-1.5 text-xs text-slate-500">
                 {isLit
                   ? `今日你和 ${partnerName || '对方'} 已共同续上火花`
-                  : `今天你和 ${partnerName || '对方'} 各记一笔即可点亮火花`}
+                  : `今天你和 ${partnerName || '对方'} 各记一笔或设为无消费即可点亮火花`}
               </p>
 
               <button

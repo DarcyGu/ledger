@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import type { Expense, OwnerFilter } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
-import type { PartnerStreak } from '../utils/streak';
+import { isNoSpendExpense, type PartnerStreak } from '../utils/streak';
 import { IosUserIcon, MiniSparkIcon } from './IosIcons';
 import {
   formatCalendarNumber,
@@ -88,12 +88,19 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
   const monthKeyPrefix = getMonthKey(year, monthIndex);
 
-  const { dailyTotals, monthTotal, monthDayGroups } = useMemo(() => {
+  const { dailyTotals, noSpendDates, monthTotal, monthDayGroups } = useMemo(() => {
     const map = new Map<string, number>();
+    const noSpendSet = new Set<string>();
+    const regularCountMap = new Map<string, number>();
     const groupMap = new Map<string, { total: number; items: Expense[] }>();
     let mTotal = 0;
 
     for (const item of expenses) {
+      if (isNoSpendExpense(item)) {
+        noSpendSet.add(item.date);
+      } else {
+        regularCountMap.set(item.date, (regularCountMap.get(item.date) ?? 0) + 1);
+      }
       const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
       map.set(item.date, (map.get(item.date) ?? 0) + cnyAmount);
       if (item.date.startsWith(monthKeyPrefix)) {
@@ -108,6 +115,12 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       }
     }
 
+    for (const dateKey of Array.from(noSpendSet)) {
+      if ((regularCountMap.get(dateKey) ?? 0) > 0) {
+        noSpendSet.delete(dateKey);
+      }
+    }
+
     const sortedGroups = Array.from(groupMap.entries())
       .map(([dateKey, data]) => ({
         dateKey,
@@ -118,6 +131,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
     return {
       dailyTotals: map,
+      noSpendDates: noSpendSet,
       monthTotal: Math.round(mTotal * 100) / 100,
       monthDayGroups: sortedGroups,
     };
@@ -230,11 +244,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                   className="w-7 h-7 rounded-full object-cover ring-1 ring-slate-200/80"
                 />
               ) : (
-                <IosUserIcon
-                  className={`w-7 h-7 ${
-                    username ? 'text-emerald-500' : 'text-slate-400'
-                  }`}
-                />
+                <IosUserIcon className="w-7 h-7 text-slate-400" />
               )}
             </button>
           )}
@@ -283,9 +293,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           <button
             type="button"
             onClick={onOpenMonthSummary}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 active:opacity-85 transition-opacity"
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0 active:bg-slate-200 transition-colors"
           >
-            <BarChart3 className="w-3.5 h-3.5" />
+            <BarChart3 className="w-3.5 h-3.5 text-slate-600" />
             <span>月报</span>
           </button>
         </div>
@@ -425,7 +435,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                       </span>
 
                       <div className="mt-1.5 w-full min-h-[14px] flex items-center justify-center">
-                        {total > 0 && (
+                        {total > 0 ? (
                           <>
                             <span
                               className={`sm:hidden font-num text-[11px] font-semibold tracking-tighter leading-none whitespace-nowrap ${
@@ -446,6 +456,18 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                               {formatCalendarNumber(total, false)}
                             </span>
                           </>
+                        ) : (
+                          noSpendDates.has(cell.dateKey) && (
+                            <span
+                              className={`text-[10px] sm:text-[11px] font-medium leading-none whitespace-nowrap ${
+                                !cell.inCurrentMonth
+                                  ? 'text-slate-300'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              无消费
+                            </span>
+                          )
                         )}
                       </div>
                     </button>
@@ -487,45 +509,52 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                     const isToday = day.dateKey === todayKey;
 
                     return (
-                      <button
+                      <div
                         key={day.dateKey}
-                        type="button"
                         onClick={() => {
                           if (isDraggingRef.current) return;
                           onSelectDate(day.dateKey);
                         }}
-                        className="w-full text-left pt-2 pb-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+                        className="w-full text-left cursor-pointer border-b border-slate-100 active:bg-slate-50"
                       >
-                        {/* Line 1: Date (slightly larger & bold, unified font-num) */}
-                        <div className="px-4 sm:px-6 font-num text-[13px] sm:text-sm font-bold text-slate-900 leading-tight">
-                          {formatChineseShortDate(day.dateKey)} {getWeekdayLabel(day.dateKey)}
-                          {isToday && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-emerald-600">
-                              今天
+                        {/* Header row: Date + Total merged on one line with full-width gray background */}
+                        <div className="px-4 sm:px-6 py-2.5 bg-slate-100/90 flex items-center justify-between font-num text-xs sm:text-sm font-bold text-slate-900">
+                          <div className="flex items-center gap-1.5">
+                            <span>
+                              {formatChineseShortDate(day.dateKey)} {getWeekdayLabel(day.dateKey)}
                             </span>
-                          )}
-                        </div>
-
-                        {/* Line 2: All items merged on one line separated by space (converted to CNY, unified font-num) */}
-                        <div className="px-4 sm:px-6 mt-0.5 pb-1.5 font-num text-xs text-slate-600 leading-snug break-words flex flex-wrap gap-x-2 gap-y-0.5">
-                          {day.items.map((item) => {
-                            const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
-                            return (
-                              <span key={item.id}>
-                                {item.title}
-                                {formatMemoAmount(cnyAmount)}
+                            {isToday && (
+                              <span className="text-[11px] font-semibold text-emerald-600">
+                                今天
                               </span>
-                            );
-                          })}
+                            )}
+                          </div>
+                          <div className="font-semibold text-slate-900 font-num">
+                            ¥{formatMemoAmount(day.total)}
+                          </div>
                         </div>
 
-                        {/* Line 3: Daily Total with gray background behind text only */}
-                        <div className="px-4 sm:px-6">
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100/90 text-xs font-num font-semibold text-slate-900 leading-tight">
-                            合计 {formatMemoAmount(day.total)}
-                          </span>
-                        </div>
-                      </button>
+                        {/* Items row / No-spend indicator */}
+                        {day.items.every(isNoSpendExpense) ? (
+                          <div className="px-4 sm:px-6 py-2 text-xs text-slate-400 bg-white">
+                            今日无消费
+                          </div>
+                        ) : (
+                          <div className="px-4 sm:px-6 py-2 font-num text-xs text-slate-600 leading-relaxed break-words flex flex-wrap gap-x-2.5 gap-y-1 bg-white">
+                            {day.items
+                              .filter((item) => !isNoSpendExpense(item))
+                              .map((item) => {
+                                const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
+                                return (
+                                  <span key={item.id} className="inline-flex items-center gap-1">
+                                    <span className="text-slate-800">{item.title}</span>
+                                    <span className="text-slate-500">{formatMemoAmount(cnyAmount)}</span>
+                                  </span>
+                                );
+                              })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

@@ -449,7 +449,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                                 className="w-10 h-10 rounded-full object-cover ring-1 ring-slate-200/80"
                               />
                             ) : (
-                              <IosUserIcon className="w-10 h-10 text-emerald-500" />
+                              <IosUserIcon className="w-10 h-10 text-slate-400" />
                             )}
                             <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white shadow-xs ring-1 ring-slate-200/80 flex items-center justify-center">
                               <Camera className="w-2.5 h-2.5 text-slate-600" />
@@ -466,7 +466,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           type="button"
                           disabled={Boolean(busyAction)}
                           onClick={handlePickAvatar}
-                          className="min-h-[32px] px-3 rounded-xl bg-emerald-500 text-white text-xs font-semibold active:opacity-85 disabled:opacity-45 shrink-0"
+                          className="min-h-[32px] px-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold active:bg-slate-200 disabled:opacity-45 shrink-0"
                         >
                           {busyAction === 'avatar'
                             ? '上传中...'
