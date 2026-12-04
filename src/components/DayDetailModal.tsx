@@ -99,6 +99,9 @@ const EditableRow: React.FC<EditableRowProps> = ({
     expense.amount > 0 ? String(expense.amount) : '',
   );
   const isEditingAmountRef = useRef(false);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const justSwipedRef = useRef(false);
+  const swipeCleanupRef = useRef<(() => void) | null>(null);
   const x = useMotionValue(0);
   const deleteBgOpacity = useTransform(x, [0, -8], [0, 1]);
   const rowCurrency = normalizeCurrency(expense.currency);
@@ -122,9 +125,145 @@ const EditableRow: React.FC<EditableRowProps> = ({
 
   useEffect(() => {
     if (!isSwipeOpen) {
-      animate(x, 0, prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 450, damping: 38 });
+      animate(
+        x,
+        0,
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { type: 'spring', stiffness: 450, damping: 38 },
+      );
     }
   }, [isSwipeOpen, prefersReducedMotion, x]);
+
+  useEffect(() => {
+    return () => {
+      swipeCleanupRef.current?.();
+      swipeCleanupRef.current = null;
+    };
+  }, []);
+
+  const snapSwipe = (open: boolean) => {
+    if (open) {
+      onSwipeOpenChange(expense.id);
+      animate(
+        x,
+        -80,
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { type: 'spring', stiffness: 450, damping: 38 },
+      );
+    } else {
+      onSwipeOpenChange(null);
+      animate(
+        x,
+        0,
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { type: 'spring', stiffness: 450, damping: 38 },
+      );
+    }
+  };
+
+  const handleRowPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    swipeCleanupRef.current?.();
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startOffset = x.get();
+    let phase: 'pending' | 'horizontal' | 'vertical' = 'pending';
+    let lastX = startX;
+    let lastTime = performance.now();
+    let velocityX = 0;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleEnd);
+      window.removeEventListener('pointercancel', handleEnd);
+      swipeCleanupRef.current = null;
+    };
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+
+      if (phase === 'pending') {
+        if (Math.hypot(dx, dy) < 6) return;
+        if (Math.abs(dy) > Math.abs(dx)) {
+          phase = 'vertical';
+          cleanup();
+          return;
+        }
+        phase = 'horizontal';
+        justSwipedRef.current = true;
+        if (isMenuOpen) onToggleMenu(null);
+        const activeEl = document.activeElement;
+        if (activeEl instanceof HTMLElement && rowRef.current?.contains(activeEl)) {
+          activeEl.blur();
+        }
+        window.getSelection()?.removeAllRanges();
+      }
+
+      if (phase === 'horizontal') {
+        if (moveEvent.cancelable) {
+          moveEvent.preventDefault();
+        }
+        window.getSelection()?.removeAllRanges();
+
+        const now = performance.now();
+        const dt = now - lastTime;
+        if (dt > 0) {
+          velocityX = (moveEvent.clientX - lastX) / dt;
+        }
+        lastX = moveEvent.clientX;
+        lastTime = now;
+
+        const raw = startOffset + dx;
+        let clamped = raw;
+        if (raw > 0) {
+          clamped = 0;
+        } else if (raw < -80) {
+          clamped = Math.max(-88, -80 + (raw + 80) * 0.2);
+        }
+        x.set(clamped);
+      }
+    };
+
+    const handleEnd = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== pointerId) return;
+      cleanup();
+      if (phase === 'horizontal') {
+        const currentX = x.get();
+        const dx = endEvent.clientX - startX;
+        const shouldOpen =
+          currentX <= -32 || (dx < -18 && velocityX < -0.25);
+        snapSwipe(shouldOpen);
+        window.setTimeout(() => {
+          justSwipedRef.current = false;
+        }, 120);
+      }
+    };
+
+    window.addEventListener('pointermove', handleMove, { passive: false });
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+    swipeCleanupRef.current = cleanup;
+  };
+
+  const handleRowClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (justSwipedRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (isSwipeOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      snapSwipe(false);
+    }
+  };
 
   const handleTitleChange = (val: string) => {
     setTitleDraft(val);
@@ -187,57 +326,13 @@ const EditableRow: React.FC<EditableRowProps> = ({
           </button>
         </motion.div>
 
-        {/* Draggable Foreground Row */}
+        {/* Draggable Foreground Row (Swipeable Anywhere Across Row) */}
         <motion.div
+          ref={rowRef}
           style={{ x }}
-          drag="x"
-          dragDirectionLock
-          dragConstraints={{ left: -80, right: 0 }}
-          dragElastic={{ left: 0.35, right: 0 }}
-          onDragStart={() => {
-            if (isMenuOpen) onToggleMenu(null);
-          }}
-          onDragEnd={(_, info) => {
-            const offsetX = info.offset.x;
-            const velocityX = info.velocity.x;
-            if (offsetX < -145 || (velocityX < -700 && offsetX < -85)) {
-              onSwipeOpenChange(null);
-              onDeleteRow(expense);
-              return;
-            }
-            if (offsetX < -32 || velocityX < -300) {
-              onSwipeOpenChange(expense.id);
-              animate(
-                x,
-                -80,
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 450, damping: 38 },
-              );
-            } else {
-              onSwipeOpenChange(null);
-              animate(
-                x,
-                0,
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 450, damping: 38 },
-              );
-            }
-          }}
-          onClick={() => {
-            if (isSwipeOpen) {
-              onSwipeOpenChange(null);
-              animate(
-                x,
-                0,
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 450, damping: 38 },
-              );
-            }
-          }}
-          className="relative z-10 bg-white"
+          onPointerDownCapture={handleRowPointerDownCapture}
+          onClickCapture={handleRowClickCapture}
+          className="relative z-10 bg-white touch-pan-y"
         >
           <div className="px-3.5 sm:px-4 py-2.5 focus-within:bg-emerald-50/35 transition-colors">
             {/* Line 1: Name + Amount + Three-dot Menu Trigger (All Midline-Aligned) */}
@@ -263,7 +358,7 @@ const EditableRow: React.FC<EditableRowProps> = ({
                 }}
                 placeholder="输入名称..."
                 aria-label={`第 ${index + 1} 项名称`}
-                className="flex-1 min-w-0 py-1 bg-transparent text-[13px] sm:text-sm leading-5 font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none"
+                className="flex-1 min-w-0 py-1 bg-transparent text-[13px] sm:text-sm leading-5 font-medium text-slate-900 placeholder:text-slate-300 focus:outline-none touch-pan-y"
               />
 
               <div className="w-28 sm:w-34 shrink-0 flex items-center justify-end gap-0.5">
@@ -300,7 +395,7 @@ const EditableRow: React.FC<EditableRowProps> = ({
                   }}
                   placeholder="0.00"
                   aria-label={`第 ${index + 1} 项金额`}
-                  className="w-full py-1 bg-transparent text-right font-num text-[13px] sm:text-sm leading-5 font-semibold text-slate-900 placeholder:text-slate-300 focus:outline-none"
+                  className="w-full py-1 bg-transparent text-right font-num text-[13px] sm:text-sm leading-5 font-semibold text-slate-900 placeholder:text-slate-300 focus:outline-none touch-pan-y"
                 />
               </div>
 
