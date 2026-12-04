@@ -4,37 +4,18 @@
   :root {
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Noto Sans SC", "Plus Jakarta Sans", sans-serif;
     --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
-    --safe-top: env(safe-area-inset-top, 0px);
-    --safe-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 14px), 24px);
-    --safe-bottom-compact: max(calc(env(safe-area-inset-bottom, 0px) + 10px), 20px);
-  }
-
-  html,
-  body,
-  #root {
-    height: 100%;
-    background-color: #FFFFFF;
-    color: #0F172A;
-    overscroll-behavior: none;
+    --safe-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 16px), 34px);
+    --safe-bottom-compact: max(calc(env(safe-area-inset-bottom, 0px) + 10px), 24px);
   }
 
   html,
   body {
     font-family: var(--font-sans);
+    background-color: #FFFFFF;
+    color: #0F172A;
+    overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
-    -webkit-touch-callout: none;
     -webkit-font-smoothing: antialiased;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-
-  input,
-  textarea,
-  [contenteditable="true"],
-  .select-text {
-    -webkit-user-select: text;
-    user-select: text;
-    -webkit-touch-callout: default;
   }
 
   input,
@@ -51,28 +32,6 @@
   input[type="number"] {
     -moz-appearance: textfield;
     appearance: textfield;
-  }
-}
-
-.hairline-b {
-  position: relative;
-}
-
-.hairline-b::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background-color: rgba(15, 23, 42, 0.08);
-  pointer-events: none;
-}
-
-@media (min-resolution: 2dppx), (-webkit-min-device-pixel-ratio: 2) {
-  .hairline-b::after {
-    transform: scaleY(0.5);
-    transform-origin: 0 100%;
   }
 }
 

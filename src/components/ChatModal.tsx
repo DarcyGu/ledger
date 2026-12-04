@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Send, X } from 'lucide-react';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
-import { useModalViewport } from '../hooks/useVisualViewportStyle';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 
@@ -42,7 +41,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   onSendMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const { containerRef, viewportStyle, isKeyboardOpen } = useModalViewport(isOpen);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -72,7 +70,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       el.scrollTop = el.scrollHeight;
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [isOpen, messages.length, viewportStyle?.height]);
+  }, [isOpen, messages.length]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -100,7 +98,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fixed inset-0 z-50"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`与 ${partner.username} 聊天`}
@@ -112,40 +110,25 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
           />
 
-          {/* Viewport-Bounded Positioning Layer */}
-          <div
-            ref={containerRef}
-            style={viewportStyle}
-            onClick={(e) => {
-              if (e.target === e.currentTarget) onClose();
-            }}
-            className={`fixed inset-x-0 top-0 h-dvh z-10 flex flex-col items-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 ${
-              isKeyboardOpen ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'
-            }`}
+          {/* Chat Sheet / Modal */}
+          <motion.div
+            initial={{ y: prefersReducedMotion ? 0 : '100%', opacity: prefersReducedMotion ? 1 : 0.9 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: prefersReducedMotion ? 0 : '100%', opacity: prefersReducedMotion ? 1 : 0.9 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+            }
+            className="relative z-10 w-full sm:max-w-lg h-[88vh] sm:h-[680px] sm:max-h-[86vh] bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/80 shadow-2xl overflow-hidden flex flex-col"
           >
-            {/* Chat Sheet / Modal */}
-            <motion.div
-              initial={{ y: prefersReducedMotion ? 0 : '100%', opacity: prefersReducedMotion ? 1 : 0.9 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: prefersReducedMotion ? 0 : '100%', opacity: prefersReducedMotion ? 1 : 0.9 }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
-              }
-              className={`mt-auto sm:my-auto shrink-0 relative w-full sm:max-w-lg ${
-                isKeyboardOpen
-                  ? 'h-[86dvh] sm:h-[680px]'
-                  : 'h-[min(86dvh,100%)] sm:h-[min(680px,100%)] max-h-full'
-              } bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/80 shadow-2xl overflow-hidden flex flex-col`}
-            >
-              {/* Mobile Drag Handle */}
-              <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-white shrink-0">
-                <div className="w-9 h-1 rounded-full bg-slate-200" />
-              </div>
+            {/* Mobile Drag Handle */}
+            <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-white shrink-0">
+              <div className="w-9 h-1 rounded-full bg-slate-200" />
+            </div>
 
             {/* Header */}
             <div className="flex items-center justify-between gap-3 px-4 py-3 bg-white border-b border-slate-200/80 shrink-0">
@@ -178,14 +161,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             {/* Messages Feed */}
             <div
               ref={scrollRef}
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-4 py-4 flex flex-col"
+              className="flex-1 overflow-y-auto px-3.5 sm:px-4 py-4 space-y-3"
             >
-              <div className={isKeyboardOpen ? 'mt-auto space-y-3' : 'space-y-3'}>
-                {isLoading && messages.length === 0 ? (
-                  <div className="py-16 text-center text-xs text-slate-400">
-                    正在加载消息...
-                  </div>
-                ) : (
+              {isLoading && messages.length === 0 ? (
+                <div className="py-16 text-center text-xs text-slate-400">
+                  正在加载消息...
+                </div>
+              ) : (
                 messages.map((msg, idx) => {
                   const prevMsg = idx > 0 ? messages[idx - 1] : null;
                   const showTimestamp =
@@ -228,7 +210,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
                           {msg.text && (
                             <div
-                              className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap select-text ${
+                              className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
                                 msg.isMine
                                   ? 'bg-emerald-500 text-white rounded-tr-sm'
                                   : 'bg-white text-slate-800 border border-slate-200/80 rounded-tl-sm'
@@ -242,8 +224,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     </div>
                   );
                 })
-                )}
-              </div>
+              )}
             </div>
 
             {/* Composer */}
@@ -275,8 +256,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 </button>
               </form>
             </div>
-            </motion.div>
-          </div>
+          </motion.div>
         </div>
       )}
     </AnimatePresence>
