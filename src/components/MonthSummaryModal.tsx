@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 import type { Expense, MonthlyAiSummary } from '../types/expense';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
 import { getExpenseCnyAmount } from '../utils/currency';
 import { isNoSpendExpense } from '../utils/streak';
 import {
@@ -70,7 +69,6 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
   onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(isOpen);
   const monthKey = getMonthKey(year, monthIndex);
   const monthLabel = formatChineseMonth(year, monthIndex);
 
@@ -281,7 +279,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fixed inset-0 z-40"
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`${monthLabel} 月报`}
@@ -293,30 +291,25 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/45 backdrop-blur-xs"
+            className="absolute inset-0 bg-slate-950/45 backdrop-blur-xs"
           />
 
-          {/* Viewport-Bounded Positioning Layer */}
-          <div
-            style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+          {/* Sliding Sheet */}
+          <motion.div
+            initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+            }
+            className="relative z-10 w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
           >
-            {/* Sliding Sheet */}
-            <motion.div
-              initial={{ y: prefersReducedMotion ? 0 : '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: prefersReducedMotion ? 0 : '100%' }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
-              }
-              className="pointer-events-auto relative w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[min(88dvh,100%)] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
-            >
-              {/* Mobile Sheet Handle */}
-              <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-                <div className="w-10 h-1 rounded-full bg-slate-200" />
-              </div>
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+              <div className="w-10 h-1 rounded-full bg-slate-200" />
+            </div>
 
         {/* Sticky Header */}
         <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-white shrink-0">
@@ -367,7 +360,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="overflow-y-auto overscroll-contain flex-1 min-h-0 px-4 sm:px-6 py-5 space-y-6">
+        <div className="overflow-y-auto flex-1 px-4 sm:px-6 py-5 space-y-6">
           {/* Deterministic Monthly Metrics Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-xl overflow-hidden">
             <div className="bg-white p-3.5">
@@ -549,8 +542,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
             </div>
           )}
         </div>
-            </motion.div>
-          </div>
+          </motion.div>
         </div>
       )}
     </AnimatePresence>

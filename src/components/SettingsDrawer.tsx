@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../api/client';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
 import { IosUserIcon } from './IosIcons';
@@ -53,7 +52,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onLogout,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(isOpen);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -243,7 +241,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fixed inset-0 z-50"
+          className="fixed inset-0 z-50 flex justify-end"
           role="dialog"
           aria-modal="true"
           aria-label="设置"
@@ -255,47 +253,42 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
           />
 
-          {/* Viewport-Bounded Positioning Layer */}
-          <div
-            style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex justify-end pointer-events-none"
+          {/* Right Sliding iOS Grouped Drawer */}
+          <motion.aside
+            initial={{ x: prefersReducedMotion ? 0 : '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: prefersReducedMotion ? 0 : '100%' }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 38 }
+            }
+            drag="x"
+            dragConstraints={{ left: 0 }}
+            dragElastic={{ left: 0, right: 0.3 }}
+            onDragEnd={handleDragEnd}
+            className="relative z-10 w-[76vw] max-w-[300px] h-full bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]"
           >
-            {/* Right Sliding iOS Grouped Drawer */}
-            <motion.aside
-              initial={{ x: prefersReducedMotion ? 0 : '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: prefersReducedMotion ? 0 : '100%' }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 420, damping: 38 }
-              }
-              drag="x"
-              dragConstraints={{ left: 0 }}
-              dragElastic={{ left: 0, right: 0.3 }}
-              onDragEnd={handleDragEnd}
-              className="pointer-events-auto relative w-[76vw] max-w-[300px] h-full max-h-full bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]"
-            >
-              {/* iOS Navigation Bar */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200/70 bg-[#F2F2F7]/90 backdrop-blur-md shrink-0">
-                <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight pl-1">
-                  设置
-                </h2>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="关闭设置"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-200/70"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+            {/* iOS Navigation Bar */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200/70 bg-[#F2F2F7]/90 backdrop-blur-md shrink-0">
+              <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight pl-1">
+                设置
+              </h2>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="关闭设置"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-200/70"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              {/* Scrollable iOS Grouped List */}
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-5">
+            {/* Scrollable iOS Grouped List */}
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
               <input
                 ref={avatarInputRef}
                 type="file"
@@ -697,9 +690,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   </button>
                 </div>
               )}
-              </div>
-            </motion.aside>
-          </div>
+            </div>
+          </motion.aside>
         </div>
       )}
     </AnimatePresence>

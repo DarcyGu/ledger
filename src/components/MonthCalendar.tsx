@@ -190,18 +190,18 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   return (
     <section
       aria-label="月度记账视图"
-      className="w-full flex-1 min-h-0 bg-white flex flex-col overflow-hidden"
+      className="w-full flex-1 bg-white flex flex-col"
     >
-      {/* iOS Translucent Top Navigation Bar */}
-      <header className="shrink-0 z-30 bg-white/85 backdrop-blur-xl pt-[var(--safe-top)] hairline-b">
-        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 h-12 sm:h-13">
+      {/* Sticky Top Row: Month Switcher + Top-Right User Icon */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md pt-[env(safe-area-inset-top)] border-b border-slate-100">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 h-13 sm:h-14">
           <div className="flex items-center gap-1 min-w-0">
             <div className="flex items-center">
               <button
                 type="button"
                 onClick={() => onChangeMonth(-1)}
                 aria-label="上个月"
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-700 active:scale-95 transition-transform"
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -212,7 +212,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 type="button"
                 onClick={() => onChangeMonth(1)}
                 aria-label="下个月"
-                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-700 active:scale-95 transition-transform"
+                className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 active:scale-95 transition-transform"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
@@ -251,23 +251,23 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         </div>
       </header>
 
-      {/* Toolbar Row: Segmented View Switcher + Monthly Report + Monthly Total */}
-      <div className="shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2 hairline-b bg-white">
+      {/* Toolbar Row: Segmented View Switcher + AI Summary + Monthly Total */}
+      <div className="flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6 py-2.5 border-b border-slate-100 bg-white">
         <div className="flex items-center gap-2">
           {/* iOS Segmented Control */}
           <div
             role="tablist"
             aria-label="视图切换"
-            className="flex items-center gap-0.5 p-0.5 bg-slate-100/90 rounded-[10px]"
+            className="flex items-center gap-0.5 p-1 bg-slate-100 rounded-xl"
           >
             <button
               type="button"
               role="tab"
               aria-selected={displayMode === 'calendar'}
               onClick={() => onChangeDisplayMode('calendar')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
                 displayMode === 'calendar'
-                  ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500'
               }`}
             >
@@ -279,9 +279,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               role="tab"
               aria-selected={displayMode === 'list'}
               onClick={() => onChangeDisplayMode('list')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
                 displayMode === 'list'
-                  ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500'
               }`}
             >
@@ -293,7 +293,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           <button
             type="button"
             onClick={onOpenMonthSummary}
-            className="min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-slate-100/90 text-slate-900 text-xs font-medium whitespace-nowrap shrink-0 active:bg-slate-200 transition-colors"
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-900 text-xs font-medium whitespace-nowrap shrink-0 active:bg-slate-200 transition-colors"
           >
             <BarChart3 className="w-3.5 h-3.5 text-slate-900" />
             <span>月报</span>
@@ -317,21 +317,21 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
       {/* Paired Two-Person Filter Strip */}
       {partnerName && onChangeOwnerFilter && (
-        <div className="shrink-0 flex items-center justify-between gap-2 px-3 sm:px-6 py-1.5 hairline-b bg-white">
+        <div className="flex items-center justify-between gap-2 px-3 sm:px-6 py-2 border-b border-slate-100 bg-slate-50/40">
           <div className="flex items-center gap-2 min-w-0">
             <div
               role="tablist"
               aria-label="账单归属"
-              className="flex items-center gap-0.5 p-0.5 bg-slate-100/90 rounded-[10px] shrink-0"
+              className="flex items-center gap-0.5 p-0.5 bg-slate-100 rounded-xl shrink-0"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={ownerFilter === 'mine'}
                 onClick={() => onChangeOwnerFilter('mine')}
-                className={`min-h-[30px] px-3.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[32px] px-3.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
                   ownerFilter === 'mine'
-                    ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                    ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-500'
                 }`}
               >
@@ -342,9 +342,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 role="tab"
                 aria-selected={ownerFilter === 'partner'}
                 onClick={() => onChangeOwnerFilter('partner')}
-                className={`min-h-[30px] px-3.5 rounded-[8px] text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[32px] px-3.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 ${
                   ownerFilter === 'partner'
-                    ? 'bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                    ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-500'
                 }`}
               >
@@ -357,7 +357,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                 type="button"
                 onClick={onOpenStreak}
                 aria-label={`双人连续记录 ${partnerStreak.days} 天`}
-                className={`min-h-[30px] inline-flex items-center gap-0.5 px-1 text-xs font-num font-semibold active:opacity-70 active:scale-95 transition-all shrink-0 ${
+                className={`min-h-[32px] inline-flex items-center gap-0.5 px-1 text-xs font-num font-semibold active:opacity-70 active:scale-95 transition-all shrink-0 ${
                   partnerStreak.status === 'active'
                     ? 'text-orange-500'
                     : 'text-slate-400'
@@ -374,21 +374,21 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         </div>
       )}
 
-      {/* Mode 1: Calendar Grid (iOS Calendar Style - Locked Single Screen) */}
+      {/* Mode 1: Calendar Grid (iOS Calendar Style) */}
       {displayMode === 'calendar' ? (
         <>
-          <div className="shrink-0 grid grid-cols-7 hairline-b bg-white">
+          <div className="grid grid-cols-7 border-b border-slate-100 bg-white">
             {weekdayHeaders.map((wd) => (
               <div
                 key={wd}
-                className="py-1.5 text-center text-[11px] sm:text-xs font-medium text-slate-400"
+                className="py-2 text-center text-[11px] sm:text-xs font-medium text-slate-500"
               >
                 {wd}
               </div>
             ))}
           </div>
 
-          <div className="relative flex-1 min-h-0 overflow-x-hidden overflow-y-auto no-scrollbar overscroll-y-contain touch-pan-y select-none bg-white">
+          <div className="relative overflow-hidden touch-pan-y select-none">
             <AnimatePresence mode="popLayout" initial={false} custom={direction}>
               <motion.div
                 key={monthKey}
@@ -416,8 +416,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                       <div
                         key={cell.dateKey}
                         aria-hidden="true"
-                        className={`relative min-h-[64px] sm:min-h-[84px] bg-white ${
-                          isLastRow ? '' : 'hairline-b'
+                        className={`min-h-[70px] sm:min-h-[90px] bg-white ${
+                          isLastRow ? '' : 'border-b border-slate-100'
                         }`}
                       />
                     );
@@ -440,8 +440,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           ? `${cell.dateKey}，未来日期不可编辑`
                           : `${cell.dateKey}，${total.toFixed(2)} 元`
                       }
-                      className={`relative flex flex-col items-center justify-start min-h-[64px] sm:min-h-[84px] pt-2 pb-2 sm:py-2.5 px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 bg-white ${
-                        isLastRow ? '' : 'hairline-b'
+                      className={`relative flex flex-col items-center justify-start min-h-[70px] sm:min-h-[90px] pt-2 pb-2.5 sm:py-3 px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 bg-white ${
+                        isLastRow ? '' : 'border-b border-slate-100'
                       } ${isFuture ? 'cursor-default' : 'active:bg-slate-50'}`}
                     >
                       <span
@@ -483,8 +483,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           </div>
         </>
       ) : (
-        /* Mode 2: Internal-Scrolling Memo List */
-        <div className="relative flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-y-contain touch-pan-y select-none bg-white pb-[calc(env(safe-area-inset-bottom,0px)+84px)]">
+        /* Mode 2: Compact Memo-Style List (6-7 days visible per screen) */
+        <div className="relative overflow-hidden touch-pan-y select-none">
           <AnimatePresence mode="popLayout" initial={false} custom={direction}>
             <motion.div
               key={`${monthKey}-list`}

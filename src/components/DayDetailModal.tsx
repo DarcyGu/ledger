@@ -23,7 +23,6 @@ import {
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 import { isNoSpendExpense } from '../utils/streak';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
 
 interface DayDetailModalProps {
   dateKey: string | null;
@@ -584,7 +583,6 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   onShareToChat,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(Boolean(dateKey));
   const [newTitle, setNewTitle] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newCurrency, setNewCurrency] = useState<ExpenseCurrency>(audMode ? 'AUD' : 'CNY');
@@ -842,7 +840,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
     <AnimatePresence>
       {dateKey && (
         <div
-          className="fixed inset-0 z-40"
+          className="fixed inset-0 z-40 flex items-end sm:items-center justify-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`${formatChineseFullDate(dateKey)} 明细`}
@@ -854,30 +852,25 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             onClick={handleClose}
-            className="fixed inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
           />
 
-          {/* Viewport-Bounded Positioning Layer */}
-          <div
-            style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+          {/* Consumer Bottom Sheet / Modal */}
+          <motion.div
+            initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+            animate={{ y: 0 }}
+            exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+            }
+            className="relative z-10 w-full max-w-lg bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden max-h-[88vh] flex flex-col"
           >
-            {/* Consumer Bottom Sheet / Modal */}
-            <motion.div
-              initial={{ y: prefersReducedMotion ? 0 : '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: prefersReducedMotion ? 0 : '100%' }}
-              transition={
-                prefersReducedMotion
-                  ? { duration: 0 }
-                  : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
-              }
-              className="pointer-events-auto relative w-full max-w-lg bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden max-h-[min(86dvh,100%)] flex flex-col"
-            >
-              {/* Mobile Drag Handle */}
-              <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center bg-white shrink-0">
-                <div className="w-9 h-1 rounded-full bg-slate-200" />
-              </div>
+            {/* Mobile Drag Handle */}
+            <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center bg-white shrink-0">
+              <div className="w-9 h-1 rounded-full bg-slate-200" />
+            </div>
 
             {/* Clean Consumer Header */}
             <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 bg-white border-b border-slate-200/75 shrink-0">
@@ -913,7 +906,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
             </div>
 
             {/* Scrollable Consumer Card List */}
-            <div className="overflow-y-auto overscroll-contain flex-1 min-h-0 p-3.5 sm:p-4 space-y-3">
+            <div className="overflow-y-auto flex-1 p-3.5 sm:p-4 space-y-3">
               {/* No-Spend Toggle Card */}
               {!isReadOnlyView && (
                 <div className="bg-white rounded-2xl border border-slate-200/75 px-4 py-3 flex items-center justify-between gap-3">
@@ -1150,24 +1143,10 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
               </div>
             </div>
 
-            </motion.div>
-          </div>
-
-          {/* Confirm Clear Records for No-Spend Day */}
-          {confirmNoSpendOpen && (
-            <div className="fixed inset-0 z-20">
-              <div
-                onClick={() => setConfirmNoSpendOpen(false)}
-                className="fixed inset-0 bg-slate-950/35 backdrop-blur-[2px]"
-              />
-              <div
-                style={viewportStyle}
-                className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
-              >
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="pointer-events-auto w-full sm:max-w-sm max-h-[min(86dvh,100%)] overflow-y-auto overscroll-contain bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl p-5 pb-[var(--safe-bottom-compact)] sm:pb-5 space-y-4"
-                >
+            {/* Confirm Clear Records for No-Spend Day */}
+            {confirmNoSpendOpen && (
+              <div className="absolute inset-0 z-20 bg-slate-950/35 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4">
+                <div className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl p-5 pb-[var(--safe-bottom-compact)] sm:pb-5 space-y-4">
                   <div className="space-y-1.5">
                     <h3 className="text-base font-semibold text-slate-900">
                       设为当日无消费？
@@ -1198,8 +1177,8 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+          </motion.div>
 
           {/* Forward Confirm Sheet (Unclipped, Slide-In/Out, No Backdrop Dimming/Blur, Click Outside Closes & Clears Note) */}
           <AnimatePresence>
@@ -1214,25 +1193,21 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   setShareDraft(null);
                   setShareNote('');
                 }}
-                className="fixed inset-0 z-20 bg-transparent"
+                className="fixed inset-0 z-20 bg-transparent flex items-end sm:items-center justify-center sm:p-4"
               >
-                <div
-                  style={viewportStyle}
-                  className="fixed inset-x-0 top-0 h-dvh flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+                <motion.form
+                  initial={{ y: prefersReducedMotion ? 0 : '100%' }}
+                  animate={{ y: 0 }}
+                  exit={{ y: prefersReducedMotion ? 0 : '100%' }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                  onSubmit={handleConfirmShare}
+                  className="w-full sm:max-w-sm max-h-[92vh] overflow-y-auto bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
                 >
-                  <motion.form
-                    initial={{ y: prefersReducedMotion ? 0 : '100%' }}
-                    animate={{ y: 0 }}
-                    exit={{ y: prefersReducedMotion ? 0 : '100%' }}
-                    transition={
-                      prefersReducedMotion
-                        ? { duration: 0 }
-                        : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
-                    }
-                    onClick={(e) => e.stopPropagation()}
-                    onSubmit={handleConfirmShare}
-                    className="pointer-events-auto w-full sm:max-w-sm max-h-[min(90dvh,100%)] overflow-y-auto overscroll-contain bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
-                  >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       {partnerAvatar ? (
@@ -1285,8 +1260,7 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   >
                     {isSendingShare ? '发送中...' : '发送到聊天'}
                   </button>
-                  </motion.form>
-                </div>
+                </motion.form>
               </motion.div>
             )}
           </AnimatePresence>
