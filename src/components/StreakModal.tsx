@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { X } from 'lucide-react';
 import type { PartnerStreak } from '../utils/streak';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
+import { useModalViewport } from '../hooks/useVisualViewportStyle';
 import { IosUserIcon } from './IosIcons';
 
 interface StreakModalProps {
@@ -26,7 +26,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const isVisible = isOpen && streak.days > 0;
-  const viewportStyle = useVisualViewportStyle(isVisible);
+  const { containerRef, viewportStyle } = useModalViewport(isVisible);
   const isLit = streak.status === 'active';
 
   useEffect(() => {
@@ -59,8 +59,12 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 
           {/* Viewport-Bounded Positioning Layer */}
           <div
+            ref={containerRef}
             style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
+            className="fixed inset-x-0 top-0 h-dvh z-10 flex flex-col items-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 overflow-hidden"
           >
             {/* Sliding Bottom Sheet */}
             <motion.div
@@ -72,7 +76,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                   ? { duration: 0 }
                   : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
               }
-              className="pointer-events-auto relative w-full max-w-md max-h-[min(88dvh,100%)] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
+              className="mt-auto sm:my-auto shrink-0 relative w-full max-w-md max-h-[min(88dvh,100%)] bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
             >
               {/* Mobile Sheet Handle */}
               <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">

@@ -23,7 +23,7 @@ import {
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 import { isNoSpendExpense } from '../utils/streak';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
+import { useModalViewport } from '../hooks/useVisualViewportStyle';
 
 interface DayDetailModalProps {
   dateKey: string | null;
@@ -584,11 +584,12 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
   onShareToChat,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(Boolean(dateKey));
   const [newTitle, setNewTitle] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newCurrency, setNewCurrency] = useState<ExpenseCurrency>(audMode ? 'AUD' : 'CNY');
   const [shareDraft, setShareDraft] = useState<ChatSharePayload | null>(null);
+  const { containerRef, viewportStyle, isKeyboardOpen } = useModalViewport(Boolean(dateKey));
+  const shareViewport = useModalViewport(Boolean(shareDraft));
   const [shareNote, setShareNote] = useState('');
   const [isSendingShare, setIsSendingShare] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
@@ -859,8 +860,14 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
 
           {/* Viewport-Bounded Positioning Layer */}
           <div
+            ref={containerRef}
             style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) handleClose();
+            }}
+            className={`fixed inset-x-0 top-0 h-dvh z-10 flex flex-col items-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 ${
+              isKeyboardOpen ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'
+            }`}
           >
             {/* Consumer Bottom Sheet / Modal */}
             <motion.div
@@ -872,7 +879,9 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                   ? { duration: 0 }
                   : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
               }
-              className="pointer-events-auto relative w-full max-w-lg bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden max-h-[min(86dvh,100%)] flex flex-col"
+              className={`mt-auto sm:my-auto shrink-0 relative w-full max-w-lg bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden ${
+                isKeyboardOpen ? 'max-h-[86dvh]' : 'max-h-[min(86dvh,100%)]'
+              } flex flex-col`}
             >
               {/* Mobile Drag Handle */}
               <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center bg-white shrink-0">
@@ -1217,8 +1226,19 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                 className="fixed inset-0 z-20 bg-transparent"
               >
                 <div
-                  style={viewportStyle}
-                  className="fixed inset-x-0 top-0 h-dvh flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+                  ref={shareViewport.containerRef}
+                  style={shareViewport.viewportStyle}
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) {
+                      setShareDraft(null);
+                      setShareNote('');
+                    }
+                  }}
+                  className={`fixed inset-x-0 top-0 h-dvh flex flex-col items-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 ${
+                    shareViewport.isKeyboardOpen
+                      ? 'overflow-y-auto overscroll-contain'
+                      : 'overflow-hidden'
+                  }`}
                 >
                   <motion.form
                     initial={{ y: prefersReducedMotion ? 0 : '100%' }}
@@ -1231,7 +1251,11 @@ export const DayDetailModal: React.FC<DayDetailModalProps> = ({
                     }
                     onClick={(e) => e.stopPropagation()}
                     onSubmit={handleConfirmShare}
-                    className="pointer-events-auto w-full sm:max-w-sm max-h-[min(90dvh,100%)] overflow-y-auto overscroll-contain bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
+                    className={`mt-auto sm:my-auto shrink-0 w-full sm:max-w-sm ${
+                      shareViewport.isKeyboardOpen
+                        ? 'max-h-[90dvh]'
+                        : 'max-h-[min(90dvh,100%)]'
+                    } overflow-y-auto overscroll-contain bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200/90 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3`}
                   >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">

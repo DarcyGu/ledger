@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 import type { Expense, MonthlyAiSummary } from '../types/expense';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
+import { useModalViewport } from '../hooks/useVisualViewportStyle';
 import { getExpenseCnyAmount } from '../utils/currency';
 import { isNoSpendExpense } from '../utils/streak';
 import {
@@ -70,7 +70,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
   onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(isOpen);
+  const { containerRef, viewportStyle } = useModalViewport(isOpen);
   const monthKey = getMonthKey(year, monthIndex);
   const monthLabel = formatChineseMonth(year, monthIndex);
 
@@ -298,8 +298,12 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
           {/* Viewport-Bounded Positioning Layer */}
           <div
+            ref={containerRef}
             style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
+            className="fixed inset-x-0 top-0 h-dvh z-10 flex flex-col items-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 overflow-hidden"
           >
             {/* Sliding Sheet */}
             <motion.div
@@ -311,7 +315,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
                   ? { duration: 0 }
                   : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
               }
-              className="pointer-events-auto relative w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[min(88dvh,100%)] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
+              className="mt-auto sm:my-auto shrink-0 relative w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[min(88dvh,100%)] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
             >
               {/* Mobile Sheet Handle */}
               <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">

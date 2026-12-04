@@ -192,8 +192,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       aria-label="月度记账视图"
       className="w-full flex-1 min-h-0 bg-white flex flex-col overflow-hidden"
     >
-      {/* iOS Translucent Top Navigation Bar */}
-      <header className="shrink-0 z-30 bg-white/85 backdrop-blur-xl pt-[var(--safe-top)] hairline-b">
+      {/* Top Navigation Bar */}
+      <header className="shrink-0 z-30 bg-white pt-[var(--safe-top)] hairline-b">
         <div className="flex items-center justify-between gap-2 px-3 sm:px-6 h-12 sm:h-13">
           <div className="flex items-center gap-1 min-w-0">
             <div className="flex items-center">

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../api/client';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
+import { useModalViewport } from '../hooks/useVisualViewportStyle';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
 import { IosUserIcon } from './IosIcons';
@@ -53,7 +53,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onLogout,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(isOpen);
+  const { containerRef, viewportStyle, isKeyboardOpen } = useModalViewport(isOpen);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -260,8 +260,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
           {/* Viewport-Bounded Positioning Layer */}
           <div
+            ref={containerRef}
             style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex justify-end pointer-events-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
+            className={`fixed inset-x-0 top-0 h-dvh z-10 flex justify-end ${
+              isKeyboardOpen ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'
+            }`}
           >
             {/* Right Sliding iOS Grouped Drawer */}
             <motion.aside
@@ -277,10 +283,12 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               dragConstraints={{ left: 0 }}
               dragElastic={{ left: 0, right: 0.3 }}
               onDragEnd={handleDragEnd}
-              className="pointer-events-auto relative w-[76vw] max-w-[300px] h-full max-h-full bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]"
+              className={`shrink-0 relative w-[76vw] max-w-[300px] ${
+                isKeyboardOpen ? 'min-h-full h-dvh' : 'h-full max-h-full'
+              } bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]`}
             >
               {/* iOS Navigation Bar */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200/70 bg-[#F2F2F7]/90 backdrop-blur-md shrink-0">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200/70 bg-[#F2F2F7] shrink-0">
                 <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight pl-1">
                   设置
                 </h2>

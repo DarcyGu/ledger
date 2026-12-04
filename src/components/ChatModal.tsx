@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Send, X } from 'lucide-react';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
-import { useVisualViewportStyle } from '../hooks/useVisualViewportStyle';
+import { useModalViewport } from '../hooks/useVisualViewportStyle';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 
@@ -42,7 +42,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   onSendMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const viewportStyle = useVisualViewportStyle(isOpen);
+  const { containerRef, viewportStyle, isKeyboardOpen } = useModalViewport(isOpen);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -117,8 +117,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
           {/* Viewport-Bounded Positioning Layer */}
           <div
+            ref={containerRef}
             style={viewportStyle}
-            className="fixed inset-x-0 top-0 h-dvh z-10 flex items-end sm:items-center justify-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 pointer-events-none"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
+            className={`fixed inset-x-0 top-0 h-dvh z-10 flex flex-col items-center pt-[max(env(safe-area-inset-top),16px)] sm:p-4 ${
+              isKeyboardOpen ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden'
+            }`}
           >
             {/* Chat Sheet / Modal */}
             <motion.div
@@ -130,7 +136,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   ? { duration: 0 }
                   : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
               }
-              className="pointer-events-auto relative w-full sm:max-w-lg h-[min(86dvh,100%)] sm:h-[min(680px,100%)] max-h-full bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/80 shadow-2xl overflow-hidden flex flex-col"
+              className={`mt-auto sm:my-auto shrink-0 relative w-full sm:max-w-lg ${
+                isKeyboardOpen
+                  ? 'h-[86dvh] sm:h-[680px]'
+                  : 'h-[min(86dvh,100%)] sm:h-[min(680px,100%)] max-h-full'
+              } bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/80 shadow-2xl overflow-hidden flex flex-col`}
             >
               {/* Mobile Drag Handle */}
               <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-white shrink-0">
@@ -168,13 +178,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             {/* Messages Feed */}
             <div
               ref={scrollRef}
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-4 py-4 space-y-3"
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 sm:px-4 py-4 flex flex-col"
             >
-              {isLoading && messages.length === 0 ? (
-                <div className="py-16 text-center text-xs text-slate-400">
-                  正在加载消息...
-                </div>
-              ) : (
+              <div className={isKeyboardOpen ? 'mt-auto space-y-3' : 'space-y-3'}>
+                {isLoading && messages.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-slate-400">
+                    正在加载消息...
+                  </div>
+                ) : (
                 messages.map((msg, idx) => {
                   const prevMsg = idx > 0 ? messages[idx - 1] : null;
                   const showTimestamp =
@@ -231,7 +242,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     </div>
                   );
                 })
-              )}
+                )}
+              </div>
             </div>
 
             {/* Composer */}
