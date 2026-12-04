@@ -1136,8 +1136,8 @@ export default function App() {
   }, [deletedUndo]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#0F172A] pb-[var(--safe-bottom)]">
-      <main className="flex-1 flex flex-col w-full">
+    <div className="h-dvh overflow-hidden flex flex-col bg-white text-[#0F172A]">
+      <main className="flex-1 min-h-0 flex flex-col w-full bg-white">
         <MonthCalendar
           year={activeYm.year}
           monthIndex={activeYm.monthIndex}

@@ -210,7 +210,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
                           {msg.text && (
                             <div
-                              className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
+                              className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap select-text ${
                                 msg.isMine
                                   ? 'bg-emerald-500 text-white rounded-tr-sm'
                                   : 'bg-white text-slate-800 border border-slate-200/80 rounded-tl-sm'
