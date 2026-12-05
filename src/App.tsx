@@ -19,6 +19,7 @@ import {
   joinPairCodeApi,
   loginAccount,
   logoutAccount,
+  markChatReadApi,
   registerAccount,
   sendChatMessageApi,
   syncLocalExpensesApi,
@@ -30,7 +31,7 @@ import {
 } from './api/client';
 import { ChatModal } from './components/ChatModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
-import { DayDetailModal } from './components/DayDetailModal';
+import { DayDetailPanel } from './components/DayDetailPanel';
 import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
 import { MonthSummaryModal } from './components/MonthSummaryModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -183,7 +184,7 @@ export default function App() {
     monthIndex: todayDate.getMonth(),
   });
   const [monthDirection, setMonthDirection] = useState<number>(1);
-  const [modalDateKey, setModalDateKey] = useState<string | null>(null);
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(() => todayKey);
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreakOpen, setIsStreakOpen] = useState(false);
@@ -213,8 +214,11 @@ export default function App() {
   isChatOpenRef.current = isChatOpen;
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
+  const authTokenRef = useRef(authToken);
+  authTokenRef.current = authToken;
   const partnerRef = useRef(partner);
   partnerRef.current = partner;
+  const lastSyncedReadAtRef = useRef<number>(0);
 
   const isCloudMode = Boolean(authUser);
 
@@ -406,6 +410,30 @@ export default function App() {
     [applyRemoteExpensesSnapshot, authToken],
   );
 
+  const applyServerReadAt = useCallback((serverReadAt?: number) => {
+    const userId = authUserRef.current?.id;
+    const partnerId = partnerRef.current?.id;
+    if (
+      !userId ||
+      !partnerId ||
+      typeof serverReadAt !== 'number' ||
+      !Number.isFinite(serverReadAt) ||
+      serverReadAt <= 0
+    ) {
+      return;
+    }
+    if (serverReadAt > lastSyncedReadAtRef.current) {
+      lastSyncedReadAtRef.current = serverReadAt;
+    }
+    setLastReadChatAt((prev) => {
+      const next = Math.max(prev, serverReadAt);
+      if (next > prev) {
+        saveChatReadAt(userId, partnerId, next);
+      }
+      return next;
+    });
+  }, []);
+
   const markChatRead = useCallback(
     (explicitTs?: number) => {
       const userId = authUserRef.current?.id;
@@ -414,11 +442,27 @@ export default function App() {
       const ts = explicitTs ?? Date.now();
       setLastReadChatAt((prev) => (ts > prev ? ts : prev));
       saveChatReadAt(userId, partnerId, ts);
+
+      if (ts > lastSyncedReadAtRef.current) {
+        lastSyncedReadAtRef.current = ts;
+        void markChatReadApi(ts, authTokenRef.current)
+          .then((res) => {
+            if (typeof res?.lastReadAt === 'number' && res.lastReadAt > 0) {
+              applyServerReadAt(res.lastReadAt);
+            }
+          })
+          .catch(() => {
+            if (lastSyncedReadAtRef.current === ts) {
+              lastSyncedReadAtRef.current = 0;
+            }
+          });
+      }
     },
-    [],
+    [applyServerReadAt],
   );
 
   useEffect(() => {
+    lastSyncedReadAtRef.current = 0;
     if (!isCloudMode || !authUser?.id || !partner?.id) {
       setChatMessages([]);
       setIsChatOpen(false);
@@ -436,6 +480,9 @@ export default function App() {
       .then((res) => {
         if (cancelled) return;
         setChatMessages((prev) => mergeChatMessages(prev, res.messages));
+        if (typeof res.lastReadAt === 'number' && res.lastReadAt > 0) {
+          applyServerReadAt(res.lastReadAt);
+        }
       })
       .catch(() => {
         // Silent load error; background sync/opening will retry
@@ -449,7 +496,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authToken, authUser?.id, isCloudMode, partner?.id]);
+  }, [applyServerReadAt, authToken, authUser?.id, isCloudMode, partner?.id]);
 
   useEffect(() => {
     if (!isChatOpen || !authUser?.id || !partner?.id) return;
@@ -501,13 +548,16 @@ export default function App() {
           const chatRes = await fetchChatMessagesApi(authToken).catch(() => null);
           if (chatRes) {
             setChatMessages((prev) => mergeChatMessages(prev, chatRes.messages));
+            if (typeof chatRes.lastReadAt === 'number' && chatRes.lastReadAt > 0) {
+              applyServerReadAt(chatRes.lastReadAt);
+            }
           }
         }
       } catch {
         // Silent background sync; keep current state on transient failure
       }
     },
-    [applyRemoteExpensesSnapshot, authToken, isCloudMode],
+    [applyRemoteExpensesSnapshot, applyServerReadAt, authToken, isCloudMode],
   );
 
   useEffect(() => {
@@ -635,6 +685,29 @@ export default function App() {
               );
             }
           })
+          .on('broadcast', { event: 'chat:read' }, (msg) => {
+            const payload = msg?.payload as
+              | {
+                  actorId?: string | null;
+                  clientId?: string | null;
+                  partnerId?: string | null;
+                  lastReadAt?: number;
+                }
+              | undefined;
+            if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
+            const me = authUserRef.current;
+            const currentPartner = partnerRef.current;
+            if (
+              !me?.id ||
+              !currentPartner?.id ||
+              payload?.actorId !== me.id ||
+              payload?.partnerId !== currentPartner.id ||
+              typeof payload?.lastReadAt !== 'number'
+            ) {
+              return;
+            }
+            applyServerReadAt(payload.lastReadAt);
+          })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
               if (hasSubscribedOnce || Date.now() - lastCloudSyncAtRef.current > 2000) {
@@ -669,7 +742,15 @@ export default function App() {
         }
       }
     };
-  }, [authToken, authUser?.id, isCloudMode, markChatRead, partner?.id, syncCloudQuietly]);
+  }, [
+    applyServerReadAt,
+    authToken,
+    authUser?.id,
+    isCloudMode,
+    markChatRead,
+    partner?.id,
+    syncCloudQuietly,
+  ]);
 
   const completeAuthTransition = useCallback(
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
@@ -764,24 +845,20 @@ export default function App() {
     setDeletedUndo(null);
   }, [authToken]);
 
-  const handleChangeMonth = useCallback((delta: number) => {
-    setMonthDirection(delta);
-    setActiveYm((prev) => addMonthsToYm(prev.year, prev.monthIndex, delta));
-  }, []);
+  const handleChangeMonth = useCallback(
+    (delta: number) => {
+      setMonthDirection(delta);
+      const nextYm = addMonthsToYm(activeYm.year, activeYm.monthIndex, delta);
+      setActiveYm(nextYm);
+      setSelectedDateKey(null);
+    },
+    [activeYm.monthIndex, activeYm.year],
+  );
 
-  const handleJumpToCurrentMonth = useCallback(() => {
-    const nowY = todayDate.getFullYear();
-    const nowM = todayDate.getMonth();
-    const currentTotalMonths = activeYm.year * 12 + activeYm.monthIndex;
-    const targetTotalMonths = nowY * 12 + nowM;
-    setMonthDirection(targetTotalMonths >= currentTotalMonths ? 1 : -1);
-    setActiveYm({ year: nowY, monthIndex: nowM });
-  }, [activeYm, todayDate]);
-
-  const handleOpenDayModal = useCallback(
+  const handleSelectDate = useCallback(
     (dateKey: string) => {
       if (dateKey > todayKey) return;
-      setModalDateKey(dateKey);
+      setSelectedDateKey(dateKey);
     },
     [todayKey],
   );
@@ -1136,7 +1213,11 @@ export default function App() {
   }, [deletedUndo]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#0F172A] pb-[var(--safe-bottom)]">
+    <div
+      className={`min-h-screen flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
+        isCloudMode && partner ? 'pb-24 sm:pb-24' : 'pb-[var(--safe-bottom)]'
+      }`}
+    >
       <main className="flex-1 flex flex-col w-full">
         <MonthCalendar
           year={activeYm.year}
@@ -1144,9 +1225,9 @@ export default function App() {
           direction={monthDirection}
           displayMode={calendarDisplayMode}
           todayKey={todayKey}
+          selectedDateKey={selectedDateKey}
           expenses={filteredExpenses}
           audToCnyRate={audRateInfo.rate}
-          username={authUser?.username}
           avatarUrl={authUser?.avatar ?? null}
           partnerName={partner?.username}
           ownerFilter={ownerFilter}
@@ -1156,31 +1237,35 @@ export default function App() {
           onOpenStreak={() => setIsStreakOpen(true)}
           onChangeDisplayMode={setCalendarDisplayMode}
           onChangeMonth={handleChangeMonth}
-          onJumpToCurrentMonth={handleJumpToCurrentMonth}
-          onSelectDate={handleOpenDayModal}
+          onSelectDate={handleSelectDate}
+          isSummaryOpen={isSummaryOpen}
           onOpenMonthSummary={() => setIsSummaryOpen(true)}
+          detailPanel={
+            selectedDateKey ? (
+              <DayDetailPanel
+                dateKey={selectedDateKey}
+                todayKey={todayKey}
+                expenses={filteredExpenses}
+                audMode={audMode}
+                audToCnyRate={audRateInfo.rate}
+                ownerFilter={ownerFilter}
+                myUserId={authUser?.id}
+                myName={authUser?.username}
+                partnerId={partner?.id}
+                partnerName={partner?.username}
+                partnerAvatar={partner?.avatar ?? null}
+                onAddRow={handleAddRow}
+                onUpdateRow={handleUpdateRow}
+                onDeleteRow={handleDeleteRow}
+                onSetNoSpendDay={handleSetNoSpendDay}
+                onClearNoSpendDay={handleClearNoSpendDay}
+                onShareToChat={partner ? handleSendChatMessage : undefined}
+                onOpenChat={partner ? () => setIsChatOpen(true) : undefined}
+              />
+            ) : undefined
+          }
         />
       </main>
-
-      <DayDetailModal
-        dateKey={modalDateKey}
-        expenses={filteredExpenses}
-        audMode={audMode}
-        audToCnyRate={audRateInfo.rate}
-        ownerFilter={ownerFilter}
-        myUserId={authUser?.id}
-        myName={authUser?.username}
-        partnerId={partner?.id}
-        partnerName={partner?.username}
-        partnerAvatar={partner?.avatar ?? null}
-        onClose={() => setModalDateKey(null)}
-        onAddRow={handleAddRow}
-        onUpdateRow={handleUpdateRow}
-        onDeleteRow={handleDeleteRow}
-        onSetNoSpendDay={handleSetNoSpendDay}
-        onClearNoSpendDay={handleClearNoSpendDay}
-        onShareToChat={partner ? handleSendChatMessage : undefined}
-      />
 
       <MonthSummaryModal
         isOpen={isSummaryOpen}
@@ -1232,7 +1317,7 @@ export default function App() {
         onLogout={handleLogout}
       />
 
-      {/* Floating Two-Person Chat Launcher (Apple Liquid Glass) */}
+      {/* Floating Two-Person Chat Launcher (Apple Liquid Glass Gray) */}
       {isCloudMode && partner && (
         <button
           type="button"
@@ -1242,11 +1327,11 @@ export default function App() {
               ? `打开双人聊天，有 ${unreadChatCount} 条未读消息`
               : '打开双人聊天'
           }
-          className="fixed right-6 sm:right-8 bottom-[var(--safe-bottom)] z-30 w-14 h-14 rounded-full bg-gradient-to-b from-white/75 to-white/45 backdrop-blur-2xl backdrop-saturate-180 border border-white/80 ring-1 ring-slate-900/6 text-slate-800 shadow-[0_10px_32px_rgba(15,23,42,0.14),inset_0_1px_2px_rgba(255,255,255,0.95)] flex items-center justify-center active:scale-95 transition-transform"
+          className="fixed right-5 sm:right-8 bottom-[var(--safe-bottom)] z-30 w-14 h-14 rounded-full bg-gradient-to-b from-[#fbfbfa]/90 to-[#fbfbfa]/75 backdrop-blur-2xl backdrop-saturate-180 border border-[#fbfbfa]/90 text-slate-600 shadow-[0_10px_28px_rgba(0,0,0,0.35),inset_0_1px_2px_rgba(255,255,255,0.95)] flex items-center justify-center active:scale-95 transition-transform"
         >
           <MessageCircle className="w-[26px] h-[26px]" />
           {unreadChatCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-white">
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-[#fbfbfa]">
               {unreadChatCount > 99 ? '99+' : unreadChatCount}
             </span>
           )}
@@ -1257,7 +1342,7 @@ export default function App() {
       {deletedUndo && (
         <div
           role="status"
-          className="fixed bottom-[var(--safe-bottom)] left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-900 text-white text-xs sm:text-sm shadow-lg"
+          className="fixed bottom-[var(--safe-bottom)] left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 text-slate-900 text-xs sm:text-sm shadow-xl"
         >
           <span className="truncate max-w-[200px] sm:max-w-xs">
             已删除「{deletedUndo.title || '未命名'}」
@@ -1265,7 +1350,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleUndoDelete}
-            className="inline-flex items-center gap-1 font-semibold text-emerald-400 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 font-semibold text-emerald-600 whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>撤销</span>
@@ -1277,7 +1362,7 @@ export default function App() {
       {cloudNotice && (
         <div
           role="alert"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-rose-900 text-white text-xs sm:text-sm shadow-lg max-w-[90vw] truncate"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-[#fbfbfa] border border-rose-200 text-rose-700 text-xs sm:text-sm shadow-lg max-w-[90vw] truncate"
         >
           {cloudNotice}
         </div>

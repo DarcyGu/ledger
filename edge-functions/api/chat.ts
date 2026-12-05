@@ -14,6 +14,7 @@ import {
   broadcastSupabaseEvents,
   extractClientId,
   getTopicsForUserAndPartner,
+  getUserRealtimeTopic,
 } from '../_lib/supabaseRealtime.ts';
 
 export async function onRequestGet(context: EdgeRequestContext): Promise<Response> {
@@ -28,12 +29,12 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
       return jsonResponse({ error: '请先登录' }, 401);
     }
 
-    const { messages, partner } = await listUpstashChatMessages(cfg, auth.user);
+    const { messages, partner, lastReadAt } = await listUpstashChatMessages(cfg, auth.user);
     if (!partner) {
       return jsonResponse({ error: '请先绑定双人共享账号' }, 400);
     }
 
-    return jsonResponse({ messages, partner }, 200);
+    return jsonResponse({ messages, partner, lastReadAt }, 200);
   } catch (err) {
     console.error('[Edge Chat GET] Error:', err);
     return jsonResponse({ error: '读取聊天记录失败，请稍后重试' }, 500);
@@ -86,23 +87,40 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       partner.id,
       context.env,
     );
-    await broadcastSupabaseEvents(context.env, {
-      topics,
-      event: 'chat:message',
-      actorId: auth.user.id,
-      clientId: extractClientId(context.request),
-      reason: 'chat:send',
-      extraPayload: {
-        message: {
-          id: message.id,
-          senderId: message.senderId,
-          senderName: message.senderName,
-          text: message.text,
-          share: message.share ?? null,
-          createdAt: message.createdAt,
+    const senderTopic = await getUserRealtimeTopic(auth.user.id, context.env);
+    const clientId = extractClientId(context.request);
+    const msgTs = Date.parse(message.createdAt);
+
+    await Promise.all([
+      broadcastSupabaseEvents(context.env, {
+        topics,
+        event: 'chat:message',
+        actorId: auth.user.id,
+        clientId,
+        reason: 'chat:send',
+        extraPayload: {
+          message: {
+            id: message.id,
+            senderId: message.senderId,
+            senderName: message.senderName,
+            text: message.text,
+            share: message.share ?? null,
+            createdAt: message.createdAt,
+          },
         },
-      },
-    });
+      }),
+      broadcastSupabaseEvents(context.env, {
+        topics: [senderTopic],
+        event: 'chat:read',
+        actorId: auth.user.id,
+        clientId,
+        reason: 'chat:send',
+        extraPayload: {
+          partnerId: partner.id,
+          lastReadAt: Number.isFinite(msgTs) ? msgTs : Date.now(),
+        },
+      }),
+    ]);
 
     return jsonResponse({ message }, 201);
   } catch (err) {

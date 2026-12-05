@@ -13,6 +13,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
 import { IosUserIcon } from './IosIcons';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
@@ -52,6 +53,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onLogout,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  useBodyScrollLock(isOpen);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -253,10 +255,10 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             onClick={onClose}
-            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
           />
 
-          {/* Right Sliding iOS Grouped Drawer */}
+          {/* Right Sliding Up-Style Grouped Drawer */}
           <motion.aside
             initial={{ x: prefersReducedMotion ? 0 : '100%' }}
             animate={{ x: 0 }}
@@ -270,25 +272,25 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             dragConstraints={{ left: 0 }}
             dragElastic={{ left: 0, right: 0.3 }}
             onDragEnd={handleDragEnd}
-            className="relative z-10 w-[76vw] max-w-[300px] h-full bg-[#F2F2F7] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)]"
+            className="relative z-10 w-[76vw] max-w-[300px] h-full bg-[#1a1a22] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)] border-l border-white/10"
           >
-            {/* iOS Navigation Bar */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200/70 bg-[#F2F2F7]/90 backdrop-blur-md shrink-0">
-              <h2 className="text-[17px] font-semibold text-slate-900 tracking-tight pl-1">
+            {/* Navigation Bar */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#1a1a22]/95 backdrop-blur-md shrink-0 touch-none">
+              <h2 className="text-[17px] font-bold text-[#fbfbfa] tracking-tight pl-1">
                 设置
               </h2>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="关闭设置"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-200/70"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Scrollable iOS Grouped List */}
-            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+            {/* Scrollable Grouped List */}
+            <div className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-4 py-4 space-y-5">
               <input
                 ref={avatarInputRef}
                 type="file"
@@ -299,25 +301,25 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               />
 
               {error && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 text-xs text-rose-700">
+                <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-400/30 text-xs text-rose-200">
                   {error}
                 </div>
               )}
               {notice && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 text-xs text-emerald-800">
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-xs text-emerald-200">
                   {notice}
                 </div>
               )}
 
               {!user ? (
                 <div className="space-y-3">
-                  <div className="px-1 text-xs font-medium text-slate-500">云端账号</div>
+                  <div className="px-1 text-xs font-medium text-slate-400">云端账号</div>
 
                   {/* Segmented Tab */}
                   <div
                     role="tablist"
                     aria-label="登录或注册"
-                    className="grid grid-cols-2 gap-1 p-1 bg-slate-200/75 rounded-xl"
+                    className="grid grid-cols-2 gap-1 p-1 bg-white/12 rounded-xl"
                   >
                     <button
                       type="button"
@@ -326,8 +328,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       onClick={() => handleSwitchAuthTab('register')}
                       className={`min-h-[36px] rounded-lg text-xs font-medium ${
                         authTab === 'register'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-500'
+                          ? 'bg-emerald-500 text-white shadow-xs'
+                          : 'text-slate-300'
                       }`}
                     >
                       注册
@@ -339,8 +341,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       onClick={() => handleSwitchAuthTab('login')}
                       className={`min-h-[36px] rounded-lg text-xs font-medium ${
                         authTab === 'login'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-500'
+                          ? 'bg-emerald-500 text-white shadow-xs'
+                          : 'text-slate-300'
                       }`}
                     >
                       登录
@@ -348,7 +350,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   </div>
 
                   <form onSubmit={handleAuthSubmit} className="space-y-3">
-                    <div className="bg-white rounded-2xl overflow-hidden divide-y divide-slate-100">
+                    <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                       <div className="flex items-center px-4 min-h-[48px]">
                         <label
                           htmlFor="settings-username"
@@ -405,7 +407,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             }`}
                           >
                             <span
-                              className={`block w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                              className={`block w-6 h-6 rounded-full bg-[#fbfbfa] shadow-sm transition-transform ${
                                 syncLocalChecked ? 'translate-x-5.5' : 'translate-x-0.5'
                               }`}
                             />
@@ -431,8 +433,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 <>
                   {/* Group 1: Account */}
                   <div className="space-y-1.5">
-                    <div className="px-1 text-xs font-medium text-slate-500">账号</div>
-                    <div className="bg-white rounded-2xl overflow-hidden divide-y divide-slate-100">
+                    <div className="px-1 text-xs font-medium text-slate-400">账号</div>
+                    <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                       <div className="flex items-center justify-between gap-2 px-4 min-h-[60px]">
                         <button
                           type="button"
@@ -451,7 +453,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                             ) : (
                               <IosUserIcon className="w-10 h-10 text-slate-400" />
                             )}
-                            <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white shadow-xs ring-1 ring-slate-200/80 flex items-center justify-center">
+                            <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#fbfbfa] shadow-xs ring-1 ring-slate-200/80 flex items-center justify-center">
                               <Camera className="w-2.5 h-2.5 text-slate-600" />
                             </span>
                           </div>
@@ -480,8 +482,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
                   {/* Group 2: Two-Person Sharing */}
                   <div className="space-y-1.5">
-                    <div className="px-1 text-xs font-medium text-slate-500">双人共享</div>
-                    <div className="bg-white rounded-2xl overflow-hidden divide-y divide-slate-100">
+                    <div className="px-1 text-xs font-medium text-slate-400">双人共享</div>
+                    <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                       {partner ? (
                         <>
                           <div className="flex items-center justify-between gap-2 px-4 min-h-[48px]">
@@ -617,7 +619,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               {/* Optional PWA Install Group */}
               {showInstallOption && (
                 <div className="space-y-1.5">
-                  <div className="bg-white rounded-2xl overflow-hidden divide-y divide-slate-100">
+                  <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                     <button
                       type="button"
                       onClick={() => {
@@ -644,8 +646,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
               {/* Currency / AUD Mode Group (Last setting group before Logout) */}
               <div className="space-y-1.5">
-                <div className="px-1 text-xs font-medium text-slate-500">货币</div>
-                <div className="bg-white rounded-2xl overflow-hidden divide-y divide-slate-100">
+                <div className="px-1 text-xs font-medium text-slate-400">货币</div>
+                <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <div className="flex items-center justify-between px-4 min-h-[48px]">
                     <span className="text-[15px] text-slate-800">澳元模式</span>
                     <button
@@ -659,7 +661,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       }`}
                     >
                       <span
-                        className={`block w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                        className={`block w-6 h-6 rounded-full bg-[#fbfbfa] shadow-sm transition-transform ${
                           audMode ? 'translate-x-5.5' : 'translate-x-0.5'
                         }`}
                       />
@@ -679,7 +681,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
               {/* Logout Group */}
               {user && (
-                <div className="bg-white rounded-2xl overflow-hidden">
+                <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <button
                     type="button"
                     disabled={Boolean(busyAction)}

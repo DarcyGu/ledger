@@ -60,13 +60,22 @@ export function getWeekdayHeaders(): string[] {
   return WEEKDAYS_SHORT;
 }
 
-export function formatChineseMonth(year: number, monthIndex: number): string {
-  return `${year}年${monthIndex + 1}月`;
+export function formatChineseMonth(
+  year: number,
+  monthIndex: number,
+  currentYear: number = new Date().getFullYear(),
+): string {
+  return year === currentYear ? `${monthIndex + 1}月` : `${year}年${monthIndex + 1}月`;
 }
 
-export function formatChineseFullDate(dateKey: string): string {
+export function formatChineseFullDate(
+  dateKey: string,
+  currentYear: number = new Date().getFullYear(),
+): string {
   const d = parseDateKey(dateKey);
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === currentYear
+    ? `${d.getMonth() + 1}月${d.getDate()}日`
+    : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
 export function formatChineseShortDate(dateKey: string): string {

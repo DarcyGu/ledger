@@ -4,6 +4,7 @@ import { Send, X } from 'lucide-react';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface ChatModalProps {
   isOpen: boolean;
@@ -47,6 +48,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [draftText, setDraftText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+
+  useBodyScrollLock(isOpen);
 
   useEffect(() => {
     if (!isOpen) {
@@ -110,7 +113,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
             onClick={onClose}
-            className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
           />
 
           {/* Chat Sheet / Modal */}
@@ -123,27 +126,27 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 ? { duration: 0 }
                 : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
             }
-            className="relative z-10 w-full sm:max-w-lg h-[88vh] sm:h-[680px] sm:max-h-[86vh] bg-[#F7F8FA] rounded-t-3xl sm:rounded-2xl border border-slate-200/80 shadow-2xl overflow-hidden flex flex-col"
+            className="relative z-10 w-full sm:max-w-lg h-[88vh] sm:h-[680px] sm:max-h-[86vh] bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col"
           >
             {/* Mobile Drag Handle */}
-            <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-white shrink-0">
-              <div className="w-9 h-1 rounded-full bg-slate-200" />
+            <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-[#1a1a22] shrink-0 touch-none">
+              <div className="w-9 h-1 rounded-full bg-white/20" />
             </div>
 
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-white border-b border-slate-200/80 shrink-0">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#1a1a22] border-b border-white/10 shrink-0 touch-none">
               <div className="flex items-center gap-2.5 min-w-0">
                 {partner.avatar ? (
                   <img
                     src={partner.avatar}
                     alt={partner.username}
                     referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0"
+                    className="w-9 h-9 rounded-full object-cover ring-1 ring-white/20 shrink-0"
                   />
                 ) : (
                   <IosUserIcon className="w-9 h-9 text-slate-400 shrink-0" />
                 )}
-                <div className="text-[16px] font-semibold text-slate-900 truncate">
+                <div className="text-[16px] font-semibold text-[#fbfbfa] truncate">
                   {partner.username}
                 </div>
               </div>
@@ -152,7 +155,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="关闭聊天"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 shrink-0"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10 shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -161,7 +164,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             {/* Messages Feed */}
             <div
               ref={scrollRef}
-              className="flex-1 overflow-y-auto px-3.5 sm:px-4 py-4 space-y-3"
+              className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4 py-4 space-y-3"
             >
               {isLoading && messages.length === 0 ? (
                 <div className="py-16 text-center text-xs text-slate-400">
@@ -213,7 +216,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
                                 msg.isMine
                                   ? 'bg-emerald-500 text-white rounded-tr-sm'
-                                  : 'bg-white text-slate-800 border border-slate-200/80 rounded-tl-sm'
+                                  : 'bg-[#fbfbfa] text-slate-900 border border-slate-200/80 rounded-tl-sm'
                               }`}
                             >
                               {msg.text}
@@ -228,9 +231,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             </div>
 
             {/* Composer */}
-            <div className="bg-white border-t border-slate-200/80 px-3 sm:px-4 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3 space-y-2 shrink-0">
+            <div className="bg-[#1a1a22] border-t border-white/10 px-3 sm:px-4 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3 space-y-2 shrink-0 touch-none">
               {sendError && (
-                <div className="text-xs text-rose-600 px-1">{sendError}</div>
+                <div className="text-xs text-rose-400 px-1">{sendError}</div>
               )}
 
               <form onSubmit={handleSubmit} className="flex items-center gap-2">
@@ -242,14 +245,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   onChange={(e) => setDraftText(e.target.value)}
                   placeholder="发消息..."
                   aria-label="聊天消息输入框"
-                  className="flex-1 min-w-0 min-h-[44px] px-4 rounded-2xl bg-slate-100 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-slate-50 focus:ring-2 focus:ring-emerald-500/40"
+                  className="flex-1 min-w-0 min-h-[44px] px-4 rounded-2xl bg-[#fbfbfa] text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                 />
 
                 <button
                   type="submit"
                   disabled={!canSend}
                   aria-label="发送消息"
-                  className="min-h-[44px] px-4 rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:opacity-85 disabled:opacity-40"
+                  className={`min-h-[44px] px-4 rounded-2xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:opacity-85 transition-colors ${
+                    canSend
+                      ? 'bg-emerald-500 text-white shadow-sm'
+                      : 'bg-white/15 text-slate-400'
+                  }`}
                 >
                   <Send className="w-4 h-4" />
                   <span>发送</span>

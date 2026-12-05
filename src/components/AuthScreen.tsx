@@ -49,8 +49,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#F7F8FA] flex flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 sm:p-7">
+    <div className="min-h-screen w-full bg-[#1a1a22] flex flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="w-full max-w-sm bg-[#fbfbfa] border border-slate-200 rounded-2xl p-6 sm:p-7">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
           <img
@@ -83,7 +83,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             }}
             className={`py-2 rounded-lg text-xs font-semibold ${
               mode === 'login'
-                ? 'bg-white text-slate-900 shadow-xs'
+                ? 'bg-[#fbfbfa] text-slate-900 shadow-xs'
                 : 'text-slate-500'
             }`}
           >
@@ -99,7 +99,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             }}
             className={`py-2 rounded-lg text-xs font-semibold ${
               mode === 'register'
-                ? 'bg-white text-slate-900 shadow-xs'
+                ? 'bg-[#fbfbfa] text-slate-900 shadow-xs'
                 : 'text-slate-500'
             }`}
           >
@@ -127,7 +127,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                 setErrorMsg('');
               }}
               placeholder="输入 2-32 位账号名称"
-              className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-900"
+              className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-[#fbfbfa] focus:border-emerald-500"
             />
           </div>
 
@@ -152,7 +152,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                   setErrorMsg('');
                 }}
                 placeholder="至少 6 位密码"
-                className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-900"
+                className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-[#fbfbfa] focus:border-emerald-500"
               />
               <button
                 type="button"
@@ -188,7 +188,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                   setErrorMsg('');
                 }}
                 placeholder="再次输入密码"
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-slate-900"
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-[#fbfbfa] focus:border-emerald-500"
               />
             </div>
           )}
@@ -202,7 +202,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full min-h-[44px] rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-50"
+            className="w-full min-h-[44px] rounded-xl bg-emerald-500 text-white text-sm font-semibold disabled:opacity-50"
           >
             {submitting
               ? mode === 'login'

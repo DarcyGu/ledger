@@ -244,6 +244,7 @@ export function unpairPartnerApi(
 export interface ChatMessagesResponse {
   messages: ChatMessage[];
   partner: PartnerInfo;
+  lastReadAt?: number;
 }
 
 export function fetchChatMessagesApi(
@@ -261,6 +262,22 @@ export function sendChatMessageApi(
     {
       method: 'POST',
       body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function markChatReadApi(
+  readAt?: number,
+  token?: string | null,
+): Promise<{ lastReadAt: number }> {
+  return requestJson<{ lastReadAt: number }>(
+    '/api/chat/read',
+    {
+      method: 'POST',
+      body: JSON.stringify(
+        typeof readAt === 'number' && Number.isFinite(readAt) ? { readAt } : {},
+      ),
     },
     token,
   );

@@ -4,7 +4,8 @@ export type RealtimeBroadcastEvent =
   | 'ledger:changed'
   | 'profile:changed'
   | 'pair:changed'
-  | 'chat:message';
+  | 'chat:message'
+  | 'chat:read';
 
 export interface SupabaseRealtimeConfig {
   url: string;

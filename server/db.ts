@@ -115,6 +115,7 @@ export interface LedgerDatabase {
       createdAt: string;
     }>;
     partner: PartnerInfo | null;
+    lastReadAt?: number;
   }>;
   createChatMessage(params: {
     id: string;
@@ -132,6 +133,7 @@ export interface LedgerDatabase {
     share?: unknown;
     createdAt: string;
   }>;
+  markChatRead(userId: string, partnerId: string, readAt?: number): Promise<number>;
 }
 
 const ENV_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
@@ -182,6 +184,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       createdAt: string;
     }>
   >();
+  private readonly chatReadMap = new Map<string, number>();
 
   async init(): Promise<void> {
     // No initialization needed for in-memory preview fallback
@@ -489,14 +492,16 @@ class MemoryLedgerDatabase implements LedgerDatabase {
   async listChatMessages(user: { id: string; username: string }) {
     const partner = await this.getPartnerInfo(user.id);
     if (!partner) {
-      return { messages: [], partner: null };
+      return { messages: [], partner: null, lastReadAt: 0 };
     }
     const [a, b] = [user.id, partner.id].sort();
     const roomKey = `${a}:${b}`;
     const meRecord = this.usersById.get(user.id);
     const stored = this.chatRooms.get(roomKey) ?? [];
+    const lastReadAt = this.chatReadMap.get(`${user.id}:${partner.id}`) ?? 0;
     return {
       partner,
+      lastReadAt,
       messages: stored.slice(-100).map((msg) => {
         const isMine = msg.senderId === user.id;
         return {
@@ -523,7 +528,8 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const [a, b] = [params.senderId, params.partnerId].sort();
     const roomKey = `${a}:${b}`;
     const list = this.chatRooms.get(roomKey) ?? [];
-    const createdAt = new Date().toISOString();
+    const nowMs = Date.now();
+    const createdAt = new Date(nowMs).toISOString();
     const entry = {
       id: params.id,
       senderId: params.senderId,
@@ -536,6 +542,8 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       list.splice(0, list.length - 200);
     }
     this.chatRooms.set(roomKey, list);
+    const readKey = `${params.senderId}:${params.partnerId}`;
+    this.chatReadMap.set(readKey, Math.max(this.chatReadMap.get(readKey) ?? 0, nowMs));
     const sender = this.usersById.get(params.senderId);
     return {
       id: entry.id,
@@ -547,6 +555,25 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       share: entry.share,
       createdAt,
     };
+  }
+
+  async markChatRead(userId: string, partnerId: string, readAt?: number): Promise<number> {
+    const readKey = `${userId}:${partnerId}`;
+    const existing = this.chatReadMap.get(readKey) ?? 0;
+    const [a, b] = [userId, partnerId].sort();
+    const stored = this.chatRooms.get(`${a}:${b}`) ?? [];
+    const latestMsg = stored[stored.length - 1];
+    const latestMsgTs = latestMsg ? Date.parse(latestMsg.createdAt) : 0;
+    const safeLatestMsgTs = Number.isFinite(latestMsgTs) ? latestMsgTs : 0;
+    const serverNow = Date.now();
+    const maxAllowed = Math.max(serverNow, safeLatestMsgTs) + 5000;
+    const safeRequested =
+      typeof readAt === 'number' && Number.isFinite(readAt) && readAt > 0
+        ? Math.min(Math.floor(readAt), maxAllowed)
+        : 0;
+    const nextReadAt = Math.max(existing, serverNow, safeLatestMsgTs, safeRequested);
+    this.chatReadMap.set(readKey, nextReadAt);
+    return nextReadAt;
   }
 }
 
@@ -1001,6 +1028,10 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
   async createChatMessage(): Promise<never> {
     throw new Error('当前数据库模式暂不支持双人聊天，请配置 Upstash Redis');
   }
+
+  async markChatRead(): Promise<number> {
+    return 0;
+  }
 }
 
 class CloudBasePostgresDatabase implements LedgerDatabase {
@@ -1367,6 +1398,10 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
 
   async createChatMessage(): Promise<never> {
     throw new Error('当前数据库模式暂不支持双人聊天，请配置 Upstash Redis');
+  }
+
+  async markChatRead(): Promise<number> {
+    return 0;
   }
 }
 

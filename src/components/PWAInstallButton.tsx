@@ -37,7 +37,7 @@ export const PWAInstallButton: React.FC = () => {
 
         {showIOSGuide && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-4 pt-[max(env(safe-area-inset-top),16px)] pb-[max(env(safe-area-inset-bottom),16px)]"
             role="dialog"
             aria-modal="true"
             aria-label="添加到主屏幕指南"
@@ -45,7 +45,7 @@ export const PWAInstallButton: React.FC = () => {
               if (e.target === e.currentTarget) setShowIOSGuide(false);
             }}
           >
-            <div className="w-full max-w-sm rounded-2xl bg-white p-5 border border-slate-200 shadow-xl">
+            <div className="w-full max-w-sm max-h-[min(88dvh,100%)] overflow-y-auto overscroll-contain rounded-2xl bg-[#fbfbfa] p-5 border border-slate-200 shadow-xl">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-bold text-slate-900">
                   安装「达西记账」到主屏幕
