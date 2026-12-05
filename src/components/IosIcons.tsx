@@ -44,9 +44,9 @@ export const MiniSparkIcon: React.FC<{ lit: boolean; className?: string }> = ({
         <linearGradient id={outerGradId} x1="0" y1="0" x2="0" y2="1">
           {lit ? (
             <>
-              <stop offset="0%" stopColor="#FBBF24" />
-              <stop offset="55%" stopColor="#F97316" />
-              <stop offset="100%" stopColor="#EA580C" />
+              <stop offset="0%" stopColor="#FDE047" />
+              <stop offset="55%" stopColor="#FBBF24" />
+              <stop offset="100%" stopColor="#F59E0B" />
             </>
           ) : (
             <>

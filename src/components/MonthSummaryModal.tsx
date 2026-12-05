@@ -11,6 +11,7 @@ import {
   formatCurrencyExact,
   getMonthKey,
 } from '../utils/date';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface MonthSummaryModalProps {
   isOpen: boolean;
@@ -69,6 +70,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
   onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  useBodyScrollLock(isOpen);
   const monthKey = getMonthKey(year, monthIndex);
   const monthLabel = formatChineseMonth(year, monthIndex);
 
@@ -291,7 +293,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
             onClick={onClose}
-            className="absolute inset-0 bg-slate-950/45 backdrop-blur-xs"
+            className="absolute inset-0 bg-black/55 backdrop-blur-xs touch-none"
           />
 
           {/* Sliding Sheet */}
@@ -304,28 +306,28 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
                 ? { duration: 0 }
                 : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
             }
-            className="relative z-10 w-full max-w-2xl bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
+            className="relative z-10 w-full max-w-2xl bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col pb-[var(--safe-bottom-compact)] sm:pb-0"
           >
             {/* Mobile Sheet Handle */}
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <div className="w-10 h-1 rounded-full bg-slate-200" />
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-[#1a1a22] shrink-0 touch-none">
+              <div className="w-10 h-1 rounded-full bg-white/20" />
             </div>
 
         {/* Sticky Header */}
-        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-slate-200 bg-white shrink-0">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-white/10 bg-[#1a1a22] shrink-0 touch-none">
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-semibold text-slate-900 tracking-tight truncate">
+            <h2 className="text-base sm:text-lg font-bold text-[#fbfbfa] tracking-tight truncate">
               {monthLabel}
             </h2>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-num">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 font-num">
               <span>{activeDays}天</span>
-              <span aria-hidden="true" className="text-slate-300">
+              <span aria-hidden="true" className="text-slate-600">
                 ·
               </span>
               <span>{monthExpenses.length}笔</span>
               {momDiffPct !== null && (
                 <>
-                  <span aria-hidden="true" className="text-slate-300">
+                  <span aria-hidden="true" className="text-slate-600">
                     ·
                   </span>
                   <span>
@@ -342,7 +344,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={() => void requestSummary(true)}
-                className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50 active:opacity-75"
+                className="min-h-[40px] px-3 inline-flex items-center gap-1.5 rounded-xl bg-white/14 text-xs font-medium text-slate-200 whitespace-nowrap shrink-0 disabled:opacity-50 active:opacity-75"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
                 <span>重新生成</span>
@@ -352,7 +354,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="关闭月报"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 active:bg-slate-100"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-300 active:bg-white/10"
             >
               <X className="w-5 h-5" />
             </button>
@@ -360,24 +362,24 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="overflow-y-auto flex-1 px-4 sm:px-6 py-5 space-y-6">
+        <div className="overflow-y-auto overscroll-contain touch-pan-y flex-1 px-4 sm:px-6 py-5 space-y-5">
           {/* Deterministic Monthly Metrics Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200/80 border border-slate-200/80 rounded-xl overflow-hidden">
-            <div className="bg-white p-3.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="bg-[#fbfbfa] rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="text-[11px] text-slate-500">本月总支出</div>
               <div className="mt-1 font-num text-base sm:text-lg font-bold text-emerald-600 truncate">
                 {formatCurrencyExact(monthTotal)}
               </div>
             </div>
 
-            <div className="bg-white p-3.5">
+            <div className="bg-[#fbfbfa] rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="text-[11px] text-slate-500">记账日均</div>
               <div className="mt-1 font-num text-base sm:text-lg font-bold text-slate-900 truncate">
                 {formatCurrencyExact(dailyAverage)}
               </div>
             </div>
 
-            <div className="bg-white p-3.5">
+            <div className="bg-[#fbfbfa] rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="text-[11px] text-slate-500">
                 单日最高{peakDay ? ` · ${formatChineseShortDate(peakDay.date)}` : ''}
               </div>
@@ -386,7 +388,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
               </div>
             </div>
 
-            <div className="bg-white p-3.5">
+            <div className="bg-[#fbfbfa] rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="text-[11px] text-slate-500 truncate">
                 单笔最高{topExpense ? ` · ${topExpense.title}` : ''}
               </div>
@@ -398,12 +400,12 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
           {/* Empty Month State */}
           {monthExpenses.length === 0 ? (
-            <div className="py-10 text-center text-sm text-slate-400">
+            <div className="bg-[#fbfbfa] rounded-2xl py-10 text-center text-sm text-slate-400">
               本月暂无记录
             </div>
           ) : loading ? (
             /* Loading State */
-            <div className="space-y-4 py-2" aria-live="polite">
+            <div className="bg-[#fbfbfa] rounded-2xl p-4 space-y-4" aria-live="polite">
               <div className="text-xs font-medium text-slate-500">
                 分析中...
               </div>
@@ -420,8 +422,8 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
             </div>
           ) : error ? (
             /* Error State */
-            <div className="border border-rose-200 bg-rose-50/70 rounded-xl p-4 space-y-3">
-              <div className="text-sm font-medium text-rose-900">{error}</div>
+            <div className="border border-slate-200 bg-[#fbfbfa] rounded-2xl p-4 space-y-3">
+              <div className="text-sm font-medium text-slate-800">{error}</div>
               <button
                 type="button"
                 onClick={() => void requestSummary(true)}
@@ -433,7 +435,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           ) : summary ? (
             <>
               {/* Headline & Narrative Overview */}
-              <div className="space-y-2">
+              <div className="bg-[#fbfbfa] rounded-2xl p-4 space-y-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-snug text-balance">
                   {summary.headline}
                 </h3>
@@ -442,9 +444,9 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
               {/* Category Breakdown */}
               {summary.categories.length > 0 && (
-                <div className="border-t border-slate-100 pt-5 space-y-3.5">
+                <div className="bg-[#fbfbfa] rounded-2xl p-4 space-y-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-semibold text-slate-800">分类占比</span>
+                    <span className="font-semibold text-slate-900">分类占比</span>
                   </div>
 
                   <div className="space-y-3.5">
@@ -480,10 +482,10 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
                                 idx === 0
                                   ? 'bg-emerald-500'
                                   : idx === 1
-                                    ? 'bg-emerald-500/70'
+                                    ? 'bg-emerald-400'
                                     : idx === 2
-                                      ? 'bg-emerald-500/45'
-                                      : 'bg-emerald-500/25'
+                                      ? 'bg-emerald-300'
+                                      : 'bg-emerald-200'
                               }`}
                               style={{ width: `${barWidth}%` }}
                             />
@@ -497,8 +499,8 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
               {/* Concrete Highlights */}
               {summary.highlights.length > 0 && (
-                <div className="border-t border-slate-100 pt-5 space-y-3">
-                  <div className="text-xs font-semibold text-slate-800">消费洞察</div>
+                <div className="bg-[#fbfbfa] rounded-2xl p-4 space-y-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className="text-xs font-semibold text-slate-900">消费洞察</div>
                   <ol className="divide-y divide-slate-100">
                     {summary.highlights.map((item, idx) => (
                       <li key={idx} className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3">
@@ -514,15 +516,15 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
               {/* Actionable Suggestions */}
               {summary.suggestions.length > 0 && (
-                <div className="bg-emerald-50/60 border border-emerald-500/20 rounded-xl p-4 space-y-2.5">
-                  <div className="text-xs font-semibold text-emerald-800">建议</div>
+                <div className="bg-[#fbfbfa] rounded-2xl p-4 space-y-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className="text-xs font-semibold text-emerald-700">建议</div>
                   <ol className="space-y-2">
                     {summary.suggestions.map((tip, idx) => (
                       <li key={idx} className="flex items-start gap-2.5">
-                        <span className="font-num text-xs font-semibold text-emerald-600/80 shrink-0 mt-0.5">
+                        <span className="font-num text-xs font-semibold text-emerald-600 shrink-0 mt-0.5">
                           {String(idx + 1).padStart(2, '0')}
                         </span>
-                        <span className="text-sm text-slate-700 leading-relaxed">{tip}</span>
+                        <span className="text-sm text-slate-800 leading-relaxed">{tip}</span>
                       </li>
                     ))}
                   </ol>
@@ -534,9 +536,9 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
               <button
                 type="button"
                 onClick={() => void requestSummary(false)}
-                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:opacity-85 transition-opacity"
+                className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:opacity-85 transition-opacity shadow-sm"
               >
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4 text-white" />
                 <span>AI分析</span>
               </button>
             </div>

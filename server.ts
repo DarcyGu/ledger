@@ -51,10 +51,12 @@ import {
   onRequestGet as edgeChatGet,
   onRequestPost as edgeChatPost,
 } from './edge-functions/api/chat.ts';
+import { onRequestPost as edgeChatReadPost } from './edge-functions/api/chat/read.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
   getTopicsForUserAndPartner,
+  getUserRealtimeTopic,
   type RealtimeBroadcastEvent,
 } from './edge-functions/_lib/supabaseRealtime.ts';
 
@@ -418,6 +420,10 @@ async function startServer() {
       void runEdgeHandler(req, res, edgeChatPost);
       return;
     }
+    if (p === '/chat/read' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeChatReadPost);
+      return;
+    }
     if (p.startsWith('/expenses/')) {
       const id = decodeURIComponent(p.slice('/expenses/'.length));
       if (m === 'PATCH') {
@@ -704,7 +710,7 @@ async function startServer() {
   // Two-person chat routes (local fallback mode)
   app.get('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const { messages, partner } = await db.listChatMessages({
+      const { messages, partner, lastReadAt } = await db.listChatMessages({
         id: req.authUser!.id,
         username: req.authUser!.username,
       });
@@ -712,10 +718,52 @@ async function startServer() {
         res.status(400).json({ error: '请先绑定双人共享账号' });
         return;
       }
-      res.json({ messages, partner });
+      res.json({ messages, partner, lastReadAt: lastReadAt ?? 0 });
     } catch (err) {
       console.error('[Chat GET] Error:', err);
       res.status(500).json({ error: '读取聊天记录失败' });
+    }
+  });
+
+  app.post('/api/chat/read', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const partner = await db.getPartnerInfo(req.authUser!.id);
+      if (!partner) {
+        res.status(400).json({ error: '请先绑定双人共享账号' });
+        return;
+      }
+      const body = req.body as Record<string, unknown> | undefined;
+      const requestedReadAt =
+        typeof body?.readAt === 'number' && Number.isFinite(body.readAt)
+          ? body.readAt
+          : undefined;
+      const lastReadAt = await db.markChatRead(
+        req.authUser!.id,
+        partner.id,
+        requestedReadAt,
+      );
+      if (getSupabaseRealtimeConfig()) {
+        const userTopic = await getUserRealtimeTopic(req.authUser!.id);
+        await broadcastSupabaseEvents(undefined, {
+          topics: [userTopic],
+          event: 'chat:read',
+          actorId: req.authUser!.id,
+          clientId: getExpressClientId(req),
+          reason: 'chat:read',
+          extraPayload: {
+            partnerId: partner.id,
+            lastReadAt,
+          },
+        });
+      }
+      res.json({ lastReadAt });
+    } catch (err) {
+      console.error('[Chat Read POST] Error:', err);
+      res.status(500).json({ error: '同步已读状态失败' });
     }
   });
 
@@ -762,6 +810,21 @@ async function startServer() {
           },
         },
       );
+      if (getSupabaseRealtimeConfig()) {
+        const senderTopic = await getUserRealtimeTopic(req.authUser!.id);
+        const msgTs = Date.parse(message.createdAt);
+        await broadcastSupabaseEvents(undefined, {
+          topics: [senderTopic],
+          event: 'chat:read',
+          actorId: req.authUser!.id,
+          clientId: getExpressClientId(req),
+          reason: 'chat:send',
+          extraPayload: {
+            partnerId: partner.id,
+            lastReadAt: Number.isFinite(msgTs) ? msgTs : Date.now(),
+          },
+        });
+      }
       res.status(201).json({ message });
     } catch (err) {
       console.error('[Chat POST] Error:', err);

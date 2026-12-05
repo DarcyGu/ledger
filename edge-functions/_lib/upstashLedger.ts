@@ -911,6 +911,21 @@ function chatRoomKey(userIdA: string, userIdB: string): string {
   return `ledger:chat:${a}:${b}`;
 }
 
+function chatReadKey(userId: string, partnerId: string): string {
+  return `ledger:chat:read:${userId}:${partnerId}`;
+}
+
+function parseReadAtValue(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  }
+  if (typeof raw === 'string') {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  }
+  return 0;
+}
+
 interface StoredChatMessage {
   id: string;
   senderId: string;
@@ -1034,24 +1049,72 @@ export function validateChatMessagePayload(
   return { ok: true, text, share };
 }
 
+export async function markUpstashChatRead(
+  cfg: UpstashConfig,
+  userId: string,
+  partnerId: string,
+  requestedReadAt?: number,
+): Promise<number> {
+  const readKey = chatReadKey(userId, partnerId);
+  const roomKey = chatRoomKey(userId, partnerId);
+  const results = await redisPipeline(cfg, [
+    ['GET', readKey],
+    ['LRANGE', roomKey, -1, -1],
+  ]);
+
+  const existingReadAt = parseReadAtValue(results[0]?.result);
+  let latestMsgTs = 0;
+  const rawLastList = results[1]?.result;
+  if (Array.isArray(rawLastList) && typeof rawLastList[0] === 'string') {
+    try {
+      const parsed = JSON.parse(rawLastList[0]) as { createdAt?: string };
+      if (parsed?.createdAt) {
+        const ts = Date.parse(parsed.createdAt);
+        if (Number.isFinite(ts) && ts > 0) {
+          latestMsgTs = ts;
+        }
+      }
+    } catch {
+      // Ignore malformed entry
+    }
+  }
+
+  const serverNow = Date.now();
+  const maxAllowed = Math.max(serverNow, latestMsgTs) + 5000;
+  const safeRequested =
+    typeof requestedReadAt === 'number' && Number.isFinite(requestedReadAt) && requestedReadAt > 0
+      ? Math.min(Math.floor(requestedReadAt), maxAllowed)
+      : 0;
+  const nextReadAt = Math.max(existingReadAt, serverNow, latestMsgTs, safeRequested);
+
+  if (nextReadAt > existingReadAt) {
+    await redisCmd(cfg, 'SET', readKey, String(nextReadAt));
+  }
+  return nextReadAt;
+}
+
 export async function listUpstashChatMessages(
   cfg: UpstashConfig,
   user: StoredUserRecord,
-): Promise<{ messages: ChatMessageRecord[]; partner: PublicPartnerInfo | null }> {
+): Promise<{
+  messages: ChatMessageRecord[];
+  partner: PublicPartnerInfo | null;
+  lastReadAt: number;
+}> {
   const partner = await getPartnerInfo(cfg, user);
   if (!partner) {
-    return { messages: [], partner: null };
+    return { messages: [], partner: null, lastReadAt: 0 };
   }
 
-  const rawList = await redisCmd<unknown>(
-    cfg,
-    'LRANGE',
-    chatRoomKey(user.id, partner.id),
-    -100,
-    -1,
-  );
+  const results = await redisPipeline(cfg, [
+    ['LRANGE', chatRoomKey(user.id, partner.id), -100, -1],
+    ['GET', chatReadKey(user.id, partner.id)],
+  ]);
+
+  const rawList = results[0]?.result;
+  const lastReadAt = parseReadAtValue(results[1]?.result);
   if (!Array.isArray(rawList)) {
-    return { messages: [], partner };
+    return { messages: [], partner, lastReadAt };
   }
 
   const messages: ChatMessageRecord[] = [];
@@ -1078,7 +1141,7 @@ export async function listUpstashChatMessages(
     }
   }
 
-  return { messages, partner };
+  return { messages, partner, lastReadAt };
 }
 
 export async function createUpstashChatMessage(
@@ -1088,7 +1151,8 @@ export async function createUpstashChatMessage(
   payload: { text?: string; share?: ChatSharePayload | null },
 ): Promise<ChatMessageRecord> {
   const id = `msg-${crypto.randomUUID()}`;
-  const createdAt = new Date().toISOString();
+  const nowMs = Date.now();
+  const createdAt = new Date(nowMs).toISOString();
   const stored: StoredChatMessage = {
     id,
     senderId: user.id,
@@ -1098,9 +1162,11 @@ export async function createUpstashChatMessage(
   };
 
   const key = chatRoomKey(user.id, partner.id);
+  const readKey = chatReadKey(user.id, partner.id);
   await redisPipeline(cfg, [
     ['RPUSH', key, JSON.stringify(stored)],
     ['LTRIM', key, -200, -1],
+    ['SET', readKey, String(nowMs)],
   ]);
 
   return {
