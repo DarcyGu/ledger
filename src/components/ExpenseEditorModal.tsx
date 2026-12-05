@@ -162,8 +162,8 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const amountInputRef = useRef<HTMLInputElement | null>(null);
   const pendingCaretRef = useRef<number | null>(null);
   const wasOpenRef = useRef(false);
-  const interactingWithKeypadRef = useRef(false);
-  const interactingWithTitleRef = useRef(false);
+  const lockFocusFieldRef = useRef<'amount' | 'title' | null>(null);
+  const lockFocusTimerRef = useRef<number | null>(null);
   const savePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const didSaveOnPointerUpRef = useRef(false);
   const deletePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
@@ -171,7 +171,6 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const closePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const didCloseOnPointerUpRef = useRef(false);
   const sessionActionTakenRef = useRef(false);
-  const backdropPointerDownRef = useRef(false);
 
   const isIosTouch = useMemo(() => {
     if (typeof navigator === 'undefined') return false;
@@ -191,12 +190,40 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
 
   useBodyScrollLock(isOpen);
 
+  const clearFocusLock = useCallback(() => {
+    if (lockFocusTimerRef.current !== null) {
+      window.clearTimeout(lockFocusTimerRef.current);
+      lockFocusTimerRef.current = null;
+    }
+    lockFocusFieldRef.current = null;
+  }, []);
+
+  const holdFocusLock = useCallback(
+    (field: 'amount' | 'title' | null) => {
+      if (lockFocusTimerRef.current !== null) {
+        window.clearTimeout(lockFocusTimerRef.current);
+        lockFocusTimerRef.current = null;
+      }
+      lockFocusFieldRef.current = field;
+    },
+    [],
+  );
+
+  const scheduleReleaseFocusLock = useCallback(() => {
+    if (!lockFocusFieldRef.current) return;
+    if (lockFocusTimerRef.current !== null) {
+      window.clearTimeout(lockFocusTimerRef.current);
+    }
+    lockFocusTimerRef.current = window.setTimeout(() => {
+      lockFocusTimerRef.current = null;
+      lockFocusFieldRef.current = null;
+    }, 120);
+  }, []);
+
   useEffect(() => {
     if (!isOpen) {
       wasOpenRef.current = false;
-      interactingWithKeypadRef.current = false;
-      interactingWithTitleRef.current = false;
-      backdropPointerDownRef.current = false;
+      clearFocusLock();
       savePressRef.current = null;
       deletePressRef.current = null;
       closePressRef.current = null;
@@ -211,8 +238,8 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     wasOpenRef.current = true;
     if (!isOpening) return;
 
+    clearFocusLock();
     sessionActionTakenRef.current = false;
-    backdropPointerDownRef.current = false;
     didSaveOnPointerUpRef.current = false;
     didDeleteOnPointerUpRef.current = false;
     didCloseOnPointerUpRef.current = false;
@@ -280,6 +307,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     const liveTitle = (titleInputRef.current?.value ?? title).trim();
     if (!liveTitle || numericAmount <= 0) return;
     sessionActionTakenRef.current = true;
+    clearFocusLock();
     titleInputRef.current?.blur();
     amountInputRef.current?.blur();
     setActiveField(null);
@@ -288,25 +316,27 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
       amount: numericAmount,
       currency,
     });
-  }, [currency, numericAmount, onSave, title]);
+  }, [clearFocusLock, currency, numericAmount, onSave, title]);
 
   const handleCloseClick = useCallback(() => {
     if (sessionActionTakenRef.current) return;
     sessionActionTakenRef.current = true;
+    clearFocusLock();
     titleInputRef.current?.blur();
     amountInputRef.current?.blur();
     setActiveField(null);
     onClose();
-  }, [onClose]);
+  }, [clearFocusLock, onClose]);
 
   const handleDeleteClick = useCallback(() => {
     if (!onDelete || sessionActionTakenRef.current) return;
     sessionActionTakenRef.current = true;
+    clearFocusLock();
     titleInputRef.current?.blur();
     amountInputRef.current?.blur();
     setActiveField(null);
     onDelete();
-  }, [onDelete]);
+  }, [clearFocusLock, onDelete]);
 
   const syncCaretFromInput = useCallback(() => {
     const input = amountInputRef.current;
@@ -367,55 +397,60 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         handleCloseClick();
+        return;
+      }
+      if (
+        document.activeElement === titleInputRef.current ||
+        document.activeElement === amountInputRef.current
+      ) {
+        return;
+      }
+      if (e.key === 'Enter' && canSave) {
+        e.preventDefault();
+        handleSave();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleCloseClick, isOpen]);
+  }, [canSave, handleCloseClick, handleSave, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
-    let titleFallbackTimer: number | null = null;
-    const clearKeypadInteraction = () => {
-      window.requestAnimationFrame(() => {
-        interactingWithKeypadRef.current = false;
-      });
-      if (interactingWithTitleRef.current) {
-        if (titleFallbackTimer !== null) {
-          window.clearTimeout(titleFallbackTimer);
-        }
-        titleFallbackTimer = window.setTimeout(() => {
-          titleFallbackTimer = null;
-          interactingWithTitleRef.current = false;
-          if (
-            document.activeElement !== titleInputRef.current &&
-            document.activeElement !== amountInputRef.current
-          ) {
-            setActiveField((prev) => (prev === 'amount' ? null : prev));
-          }
-        }, 160);
-      }
-    };
-    window.addEventListener('pointerup', clearKeypadInteraction);
-    window.addEventListener('pointercancel', clearKeypadInteraction);
+    window.addEventListener('pointerup', scheduleReleaseFocusLock);
+    window.addEventListener('pointercancel', scheduleReleaseFocusLock);
     return () => {
-      if (titleFallbackTimer !== null) {
-        window.clearTimeout(titleFallbackTimer);
-      }
-      window.removeEventListener('pointerup', clearKeypadInteraction);
-      window.removeEventListener('pointercancel', clearKeypadInteraction);
+      window.removeEventListener('pointerup', scheduleReleaseFocusLock);
+      window.removeEventListener('pointercancel', scheduleReleaseFocusLock);
     };
-  }, [isOpen]);
+  }, [isOpen, scheduleReleaseFocusLock]);
+
+  useEffect(() => {
+    return () => {
+      if (lockFocusTimerRef.current !== null) {
+        window.clearTimeout(lockFocusTimerRef.current);
+      }
+    };
+  }, []);
 
   const focusAmountField = () => {
+    clearFocusLock();
     titleInputRef.current?.blur();
     setActiveField('amount');
-    window.requestAnimationFrame(() => {
-      const input = amountInputRef.current;
-      if (input && document.activeElement !== input) {
-        input.focus({ preventScroll: true });
-      }
-    });
+    const input = amountInputRef.current;
+    if (input && document.activeElement !== input) {
+      input.focus({ preventScroll: true });
+      setIsAmountFocused(document.activeElement === input);
+    }
+  };
+
+  const focusTitleField = () => {
+    clearFocusLock();
+    amountInputRef.current?.blur();
+    setActiveField('title');
+    const input = titleInputRef.current;
+    if (input && document.activeElement !== input) {
+      input.focus({ preventScroll: true });
+    }
   };
 
   return (
@@ -433,18 +468,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            onPointerDown={(e) => {
-              backdropPointerDownRef.current = e.target === e.currentTarget;
-            }}
-            onPointerCancel={() => {
-              backdropPointerDownRef.current = false;
-            }}
-            onClick={(e) => {
-              const startedOnBackdrop = backdropPointerDownRef.current;
-              backdropPointerDownRef.current = false;
-              if (!startedOnBackdrop || e.target !== e.currentTarget) return;
-              handleCloseClick();
-            }}
+            onClick={handleCloseClick}
             className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
           />
 
@@ -464,21 +488,58 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 ? { duration: 0 }
                 : { type: 'spring', stiffness: 430, damping: 38, mass: 0.9 }
             }
-            onClick={(e) => {
-              if (!activeField) return;
+            onPointerDown={(e) => {
               const target = e.target as HTMLElement | null;
               if (
-                target?.closest('[data-amount-zone="true"]') ||
-                target?.closest('[data-keypad-zone="true"]') ||
-                target?.closest('[data-title-zone="true"]') ||
-                target?.closest('[data-header-action="true"]') ||
-                target?.closest('[data-save-action="true"]')
+                target === amountInputRef.current ||
+                target === titleInputRef.current
+              ) {
+                clearFocusLock();
+                return;
+              }
+              if (target?.closest('[data-header-action="true"]')) {
+                clearFocusLock();
+                return;
+              }
+              if (target?.closest('[data-save-action="true"]') && canSave) {
+                clearFocusLock();
+                return;
+              }
+              if (
+                target?.closest('[data-amount-zone="true"]') &&
+                !target.closest('[data-currency-action="true"]')
+              ) {
+                if (activeField === 'amount') {
+                  holdFocusLock('amount');
+                } else {
+                  clearFocusLock();
+                }
+                return;
+              }
+              if (
+                target?.closest('[data-title-zone="true"]') &&
+                !target.closest('[data-clear-title="true"]')
+              ) {
+                if (activeField === 'title') {
+                  holdFocusLock('title');
+                } else {
+                  clearFocusLock();
+                }
+                return;
+              }
+              if (activeField) {
+                holdFocusLock(activeField);
+              }
+            }}
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (
+                target === amountInputRef.current ||
+                target === titleInputRef.current
               ) {
                 return;
               }
-              amountInputRef.current?.blur();
-              titleInputRef.current?.blur();
-              setActiveField(null);
+              e.preventDefault();
             }}
             className="relative z-10 w-full sm:max-w-md bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94dvh] flex flex-col border border-white/10"
           >
@@ -598,6 +659,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
 
                     {showCurrencySelector && (
                       <div
+                        data-currency-action="true"
                         className="inline-flex items-center p-0.5 rounded-lg bg-white/10"
                         onClick={(e) => e.stopPropagation()}
                       >
@@ -605,7 +667,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                           type="button"
                           onPointerDown={(e) => {
                             e.preventDefault();
-                            interactingWithKeypadRef.current = activeField === 'amount';
+                            holdFocusLock(activeField);
                           }}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setCurrency('AUD')}
@@ -621,7 +683,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                           type="button"
                           onPointerDown={(e) => {
                             e.preventDefault();
-                            interactingWithKeypadRef.current = activeField === 'amount';
+                            holdFocusLock(activeField);
                           }}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setCurrency('CNY')}
@@ -667,7 +729,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                             setInputScrollLeft(e.currentTarget.scrollLeft);
                           }}
                           onBlur={() => {
-                            if (interactingWithKeypadRef.current) {
+                            if (lockFocusFieldRef.current === 'amount') {
                               window.requestAnimationFrame(() => {
                                 const input = amountInputRef.current;
                                 if (!input) return;
@@ -677,9 +739,6 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                               return;
                             }
                             setIsAmountFocused(false);
-                            if (interactingWithTitleRef.current) {
-                              return;
-                            }
                             setActiveField((prev) => (prev === 'amount' ? null : prev));
                           }}
                           onSelect={syncCaretFromInput}
@@ -688,8 +747,9 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                           onScroll={(e) => setInputScrollLeft(e.currentTarget.scrollLeft)}
                           onChange={handleAmountNativeChange}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
+                            if (e.key === 'Enter' && canSave) {
                               e.preventDefault();
+                              handleSave();
                             }
                           }}
                           placeholder="0.00"
@@ -735,14 +795,21 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 {/* Name / Message Row (Uses Native System Keyboard Only) */}
                 <div
                   data-title-zone="true"
-                  onPointerDown={() => {
-                    interactingWithTitleRef.current = true;
+                  onClick={(e) => {
+                    const target = e.target as HTMLElement | null;
+                    if (
+                      target === titleInputRef.current ||
+                      target?.closest('[data-clear-title="true"]')
+                    ) {
+                      return;
+                    }
+                    focusTitleField();
                   }}
-                  className="flex items-center gap-2 min-h-[40px]"
+                  className="flex items-center gap-2 min-h-[40px] cursor-text"
                 >
                   <label
                     htmlFor="expense-editor-title"
-                    className="text-xs font-medium text-slate-400 shrink-0 w-9"
+                    className="text-xs font-medium text-slate-400 shrink-0 w-9 cursor-pointer"
                   >
                     名称
                   </label>
@@ -753,17 +820,24 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     maxLength={60}
                     enterKeyHint="done"
                     value={title}
-                    onFocus={() => {
-                      interactingWithTitleRef.current = false;
-                      setActiveField('title');
+                    onFocus={() => setActiveField('title')}
+                    onBlur={() => {
+                      if (lockFocusFieldRef.current === 'title') {
+                        window.requestAnimationFrame(() => {
+                          const input = titleInputRef.current;
+                          if (input && document.activeElement !== input) {
+                            input.focus({ preventScroll: true });
+                          }
+                        });
+                        return;
+                      }
+                      setActiveField((prev) => (prev === 'title' ? null : prev));
                     }}
-                    onBlur={() =>
-                      setActiveField((prev) => (prev === 'title' ? null : prev))
-                    }
                     onChange={(e) => setTitle(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
+                        clearFocusLock();
                         e.currentTarget.blur();
                       }
                     }}
@@ -773,7 +847,11 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                   {title.length > 0 && (
                     <button
                       type="button"
-                      onPointerDown={(e) => e.preventDefault()}
+                      data-clear-title="true"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        holdFocusLock(activeField);
+                      }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => setTitle('')}
                       aria-label="清空名称"
@@ -832,7 +910,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 data-keypad-zone="true"
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  interactingWithKeypadRef.current = true;
+                  holdFocusLock('amount');
                 }}
                 onMouseDown={(e) => e.preventDefault()}
                 className="bg-[#20202a] border-t border-white/10 rounded-t-2xl px-2.5 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3.5 shrink-0 touch-none select-none"
@@ -846,7 +924,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                       type="button"
                       onPointerDown={(e) => {
                         e.preventDefault();
-                        interactingWithKeypadRef.current = true;
+                        holdFocusLock('amount');
                       }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleKeypadPress(item.digit)}
@@ -866,7 +944,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     type="button"
                     onPointerDown={(e) => {
                       e.preventDefault();
-                      interactingWithKeypadRef.current = true;
+                      holdFocusLock('amount');
                     }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('.')}
@@ -880,7 +958,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     type="button"
                     onPointerDown={(e) => {
                       e.preventDefault();
-                      interactingWithKeypadRef.current = true;
+                      holdFocusLock('amount');
                     }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('0')}
@@ -893,7 +971,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     type="button"
                     onPointerDown={(e) => {
                       e.preventDefault();
-                      interactingWithKeypadRef.current = true;
+                      holdFocusLock('amount');
                     }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('backspace')}
