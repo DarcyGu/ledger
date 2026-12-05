@@ -165,11 +165,27 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const interactingWithKeypadRef = useRef(false);
   const savePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const didSaveOnPointerUpRef = useRef(false);
+  const deletePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const didDeleteOnPointerUpRef = useRef(false);
+  const closePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const didCloseOnPointerUpRef = useRef(false);
+  const sessionActionTakenRef = useRef(false);
+
+  const isIosTouch = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    return (
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }, []);
 
   const [title, setTitle] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [currency, setCurrency] = useState<ExpenseCurrency>(audMode ? 'AUD' : 'CNY');
   const [activeField, setActiveField] = useState<'amount' | 'title' | null>(null);
+  const [isAmountFocused, setIsAmountFocused] = useState(false);
+  const [caretIndex, setCaretIndex] = useState(0);
+  const [inputScrollLeft, setInputScrollLeft] = useState(0);
 
   useBodyScrollLock(isOpen);
 
@@ -178,8 +194,12 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
       wasOpenRef.current = false;
       interactingWithKeypadRef.current = false;
       savePressRef.current = null;
-      didSaveOnPointerUpRef.current = false;
+      deletePressRef.current = null;
+      closePressRef.current = null;
       setActiveField(null);
+      setIsAmountFocused(false);
+      setCaretIndex(0);
+      setInputScrollLeft(0);
       return;
     }
 
@@ -187,10 +207,15 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     wasOpenRef.current = true;
     if (!isOpening) return;
 
+    sessionActionTakenRef.current = false;
     didSaveOnPointerUpRef.current = false;
+    didDeleteOnPointerUpRef.current = false;
+    didCloseOnPointerUpRef.current = false;
+    let initialAmt = '';
     if (mode === 'edit' && initialExpense) {
+      initialAmt = initialExpense.amount > 0 ? String(initialExpense.amount) : '';
       setTitle(initialExpense.title);
-      setAmountStr(initialExpense.amount > 0 ? String(initialExpense.amount) : '');
+      setAmountStr(initialAmt);
       setCurrency(normalizeCurrency(initialExpense.currency));
     } else {
       setTitle('');
@@ -198,15 +223,24 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
       setCurrency(audMode ? 'AUD' : 'CNY');
     }
     setActiveField('amount');
+    setCaretIndex(initialAmt.length);
+    setInputScrollLeft(0);
 
-    const rafId = window.requestAnimationFrame(() => {
+    const tryFocusAmount = () => {
       const input = amountInputRef.current;
-      if (input) {
-        input.focus({ preventScroll: true });
-        const len = input.value.length;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      const len = input.value.length;
+      try {
         input.setSelectionRange(len, len);
+      } catch {
+        // Ignore selection errors
       }
-    });
+      setIsAmountFocused(document.activeElement === input);
+    };
+
+    tryFocusAmount();
+    const rafId = window.requestAnimationFrame(tryFocusAmount);
     return () => window.cancelAnimationFrame(rafId);
   }, [audMode, initialExpense, isOpen, mode]);
 
@@ -216,7 +250,12 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     pendingCaretRef.current = null;
     const input = amountInputRef.current;
     if (input && document.activeElement === input) {
-      input.setSelectionRange(pos, pos);
+      try {
+        input.setSelectionRange(pos, pos);
+      } catch {
+        // Ignore selection errors
+      }
+      setInputScrollLeft(input.scrollLeft);
     }
   }, [amountStr]);
 
@@ -232,8 +271,10 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const cnyEquivalent = convertToCny(numericAmount, currency, audToCnyRate);
 
   const handleSave = useCallback(() => {
+    if (sessionActionTakenRef.current) return;
     const liveTitle = (titleInputRef.current?.value ?? title).trim();
     if (!liveTitle || numericAmount <= 0) return;
+    sessionActionTakenRef.current = true;
     titleInputRef.current?.blur();
     amountInputRef.current?.blur();
     setActiveField(null);
@@ -244,6 +285,35 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     });
   }, [currency, numericAmount, onSave, title]);
 
+  const handleCloseClick = useCallback(() => {
+    if (sessionActionTakenRef.current) return;
+    sessionActionTakenRef.current = true;
+    titleInputRef.current?.blur();
+    amountInputRef.current?.blur();
+    setActiveField(null);
+    onClose();
+  }, [onClose]);
+
+  const handleDeleteClick = useCallback(() => {
+    if (!onDelete || sessionActionTakenRef.current) return;
+    sessionActionTakenRef.current = true;
+    titleInputRef.current?.blur();
+    amountInputRef.current?.blur();
+    setActiveField(null);
+    onDelete();
+  }, [onDelete]);
+
+  const syncCaretFromInput = useCallback(() => {
+    const input = amountInputRef.current;
+    if (!input) return;
+    const pos =
+      typeof input.selectionStart === 'number'
+        ? input.selectionStart
+        : input.value.length;
+    setCaretIndex(pos);
+    setInputScrollLeft(input.scrollLeft);
+  }, []);
+
   const handleKeypadPress = useCallback(
     (key: string) => {
       const input = amountInputRef.current;
@@ -251,24 +321,27 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
         titleInputRef.current?.blur();
         setActiveField('amount');
       }
-      if (input && document.activeElement !== input) {
+      const wasFocused = Boolean(input && document.activeElement === input);
+      if (input && !wasFocused) {
         input.focus({ preventScroll: true });
+        setIsAmountFocused(document.activeElement === input);
       }
 
       const start =
-        input && typeof input.selectionStart === 'number'
+        wasFocused && input && typeof input.selectionStart === 'number'
           ? input.selectionStart
-          : amountStr.length;
+          : caretIndex;
       const end =
-        input && typeof input.selectionEnd === 'number'
+        wasFocused && input && typeof input.selectionEnd === 'number'
           ? input.selectionEnd
-          : amountStr.length;
+          : start;
 
       const result = applyKeypadKeyAtSelection(amountStr, start, end, key);
       pendingCaretRef.current = result.caret;
+      setCaretIndex(result.caret);
       setAmountStr(result.value);
     },
-    [activeField, amountStr],
+    [activeField, amountStr, caretIndex],
   );
 
   const handleAmountNativeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -277,7 +350,9 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     if (sanitized === null) return;
     const rawCaret = e.target.selectionStart ?? sanitized.length;
     const delta = sanitized.length - e.target.value.length;
-    pendingCaretRef.current = Math.max(0, Math.min(sanitized.length, rawCaret + delta));
+    const nextCaret = Math.max(0, Math.min(sanitized.length, rawCaret + delta));
+    pendingCaretRef.current = nextCaret;
+    setCaretIndex(nextCaret);
     setAmountStr(sanitized);
   };
 
@@ -286,23 +361,12 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
-        return;
-      }
-      if (
-        document.activeElement === titleInputRef.current ||
-        document.activeElement === amountInputRef.current
-      ) {
-        return;
-      }
-      if (e.key === 'Enter' && canSave) {
-        e.preventDefault();
-        handleSave();
+        handleCloseClick();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [canSave, handleSave, isOpen, onClose]);
+  }, [handleCloseClick, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -345,11 +409,11 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            onClick={onClose}
+            onClick={handleCloseClick}
             className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
           />
 
-          {/* Bottom Sheet / Modal (#1a1a22 Theme Gray + #fbfbfa Card) */}
+          {/* Bottom Sheet / Modal (#1a1a22 Theme Gray) */}
           <motion.div
             initial={{
               y: prefersReducedMotion ? 0 : '100%',
@@ -365,13 +429,57 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 ? { duration: 0 }
                 : { type: 'spring', stiffness: 430, damping: 38, mass: 0.9 }
             }
+            onPointerDown={(e) => {
+              if (activeField !== 'amount') return;
+              const target = e.target as HTMLElement | null;
+              if (
+                target?.closest('[data-amount-zone="true"]') ||
+                target?.closest('[data-keypad-zone="true"]') ||
+                target?.closest('[data-header-action="true"]') ||
+                target?.closest('[data-save-action="true"]')
+              ) {
+                return;
+              }
+              amountInputRef.current?.blur();
+              setActiveField(null);
+            }}
             className="relative z-10 w-full sm:max-w-md bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94dvh] flex flex-col border border-white/10"
           >
             {/* Header Bar */}
             <div className="flex items-center justify-between px-3 py-2.5 bg-[#1a1a22] border-b border-white/10 shrink-0 touch-none">
               <button
                 type="button"
-                onClick={onClose}
+                data-header-action="true"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  didCloseOnPointerUpRef.current = false;
+                  closePressRef.current = {
+                    pointerId: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                  };
+                }}
+                onPointerUp={(e) => {
+                  const press = closePressRef.current;
+                  closePressRef.current = null;
+                  if (!press || press.pointerId !== e.pointerId) return;
+                  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 16) {
+                    e.preventDefault();
+                    didCloseOnPointerUpRef.current = true;
+                    handleCloseClick();
+                  }
+                }}
+                onPointerCancel={() => {
+                  closePressRef.current = null;
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (didCloseOnPointerUpRef.current) {
+                    didCloseOnPointerUpRef.current = false;
+                    return;
+                  }
+                  handleCloseClick();
+                }}
                 aria-label="关闭"
                 className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10"
               >
@@ -390,7 +498,37 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
               {mode === 'edit' && onDelete ? (
                 <button
                   type="button"
-                  onClick={onDelete}
+                  data-header-action="true"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    didDeleteOnPointerUpRef.current = false;
+                    deletePressRef.current = {
+                      pointerId: e.pointerId,
+                      x: e.clientX,
+                      y: e.clientY,
+                    };
+                  }}
+                  onPointerUp={(e) => {
+                    const press = deletePressRef.current;
+                    deletePressRef.current = null;
+                    if (!press || press.pointerId !== e.pointerId) return;
+                    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 16) {
+                      e.preventDefault();
+                      didDeleteOnPointerUpRef.current = true;
+                      handleDeleteClick();
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    deletePressRef.current = null;
+                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (didDeleteOnPointerUpRef.current) {
+                      didDeleteOnPointerUpRef.current = false;
+                      return;
+                    }
+                    handleDeleteClick();
+                  }}
                   aria-label="删除此笔消费"
                   className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-rose-400 active:bg-rose-500/15"
                 >
@@ -404,8 +542,9 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
             {/* Entry Inputs (Directly on #1a1a22) + Save Action */}
             <div className="px-4 sm:px-5 pt-4 pb-3 space-y-4 overflow-y-auto overscroll-contain touch-pan-y">
               <div className="space-y-3.5">
-                {/* Amount Row (Native <input inputMode="none"> preserves native blinking caret & cursor movement while using front-end numeric keypad) */}
+                {/* Amount Row (Native <input inputMode="none"> + mobile/iOS-safe blinking caret overlay) */}
                 <div
+                  data-amount-zone="true"
                   onClick={(e) => {
                     if (e.target === amountInputRef.current) return;
                     focusAmountField();
@@ -470,36 +609,77 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                       >
                         {currency === 'AUD' ? 'A$' : '¥'}
                       </span>
-                      <input
-                        id="expense-editor-amount"
-                        ref={amountInputRef}
-                        type="text"
-                        inputMode="none"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        value={amountStr}
-                        onFocus={() => setActiveField('amount')}
-                        onBlur={() => {
-                          if (interactingWithKeypadRef.current) {
-                            window.requestAnimationFrame(() => {
-                              amountInputRef.current?.focus({ preventScroll: true });
-                            });
-                            return;
-                          }
-                          setActiveField((prev) => (prev === 'amount' ? null : prev));
-                        }}
-                        onChange={handleAmountNativeChange}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && canSave) {
-                            e.preventDefault();
-                            handleSave();
-                          }
-                        }}
-                        placeholder="0.00"
-                        aria-label="金额"
-                        className="w-full min-w-0 bg-transparent font-num text-[32px] leading-none font-bold tracking-tight text-[#fbfbfa] placeholder:text-slate-500 caret-emerald-400 focus:outline-none selection:bg-emerald-500/30"
-                      />
+                      <div className="relative flex-1 min-w-0">
+                        <input
+                          id="expense-editor-amount"
+                          ref={amountInputRef}
+                          type="text"
+                          inputMode="none"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          value={amountStr}
+                          onFocus={(e) => {
+                            setActiveField('amount');
+                            setIsAmountFocused(true);
+                            const pos =
+                              typeof e.currentTarget.selectionStart === 'number'
+                                ? e.currentTarget.selectionStart
+                                : e.currentTarget.value.length;
+                            setCaretIndex(pos);
+                            setInputScrollLeft(e.currentTarget.scrollLeft);
+                          }}
+                          onBlur={() => {
+                            if (interactingWithKeypadRef.current) {
+                              window.requestAnimationFrame(() => {
+                                const input = amountInputRef.current;
+                                if (!input) return;
+                                input.focus({ preventScroll: true });
+                                setIsAmountFocused(document.activeElement === input);
+                              });
+                              return;
+                            }
+                            setIsAmountFocused(false);
+                            setActiveField((prev) => (prev === 'amount' ? null : prev));
+                          }}
+                          onSelect={syncCaretFromInput}
+                          onClick={syncCaretFromInput}
+                          onKeyUp={syncCaretFromInput}
+                          onScroll={(e) => setInputScrollLeft(e.currentTarget.scrollLeft)}
+                          onChange={handleAmountNativeChange}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                            }
+                          }}
+                          placeholder="0.00"
+                          aria-label="金额"
+                          className={`w-full min-w-0 bg-transparent font-num text-[32px] leading-none font-bold tracking-tight text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none selection:bg-emerald-500/30 ${
+                            activeField === 'amount' && (isIosTouch || !isAmountFocused)
+                              ? 'caret-transparent'
+                              : 'caret-emerald-400'
+                          }`}
+                        />
+                        {activeField === 'amount' && (isIosTouch || !isAmountFocused) && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 flex items-center overflow-hidden"
+                          >
+                            <div
+                              className="flex items-center whitespace-pre font-num text-[32px] leading-none font-bold tracking-tight"
+                              style={{ transform: `translateX(-${inputScrollLeft}px)` }}
+                            >
+                              <span className="invisible">
+                                {amountStr.slice(0, caretIndex)}
+                              </span>
+                              <span
+                                key={`${caretIndex}-${amountStr.length}`}
+                                className="animate-caret-blink inline-block w-[2.5px] h-[30px] rounded-full bg-emerald-400 shrink-0"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {currency === 'AUD' && (
@@ -558,6 +738,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
 
               <button
                 type="button"
+                data-save-action="true"
                 disabled={!canSave}
                 onPointerDown={(e) => {
                   e.preventDefault();
@@ -599,6 +780,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
             {/* Custom Front-End Numeric Keypad (Shown ONLY when Amount is focused; hidden otherwise) */}
             {activeField === 'amount' && (
               <div
+                data-keypad-zone="true"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   interactingWithKeypadRef.current = true;

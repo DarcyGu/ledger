@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
-import { MessageCircle, RotateCcw } from 'lucide-react';
+import { CheckCircle2, MessageCircle, RotateCcw } from 'lucide-react';
 import {
   TAB_CLIENT_ID,
   createExpenseApi,
@@ -193,8 +193,9 @@ export default function App() {
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
 
-  // Undo Delete Toast + Cloud Error Toast
+  // Undo Delete Toast + Saved Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ title: string } | null>(null);
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
 
   const pendingPatchRef = useRef<
@@ -884,6 +885,8 @@ export default function App() {
           ...prev.filter((item) => !(item.date === dateKey && isNoSpendExpense(item))),
           newItem,
         ]);
+        setDeletedUndo(null);
+        setSavedNotice({ title });
         return;
       }
 
@@ -921,6 +924,8 @@ export default function App() {
         ...prev.filter((item) => !noSpendIdsToRemove.has(item.id)),
         optimistic,
       ]);
+      setDeletedUndo(null);
+      setSavedNotice({ title });
 
       void createExpenseApi(
         { date: dateKey, title, amount, currency: resolvedCurrency },
@@ -1114,9 +1119,15 @@ export default function App() {
       patch: { title?: string; amount?: number; currency?: ExpenseCurrency },
     ) => {
       if (!isCloudMode) {
+        const targetTitle =
+          patch.title ??
+          localExpenses.find((item) => item.id === id)?.title ??
+          '未命名';
         setLocalExpenses((prev) =>
           prev.map((item) => (item.id === id ? { ...item, ...patch } : item)),
         );
+        setDeletedUndo(null);
+        setSavedNotice({ title: targetTitle });
         return;
       }
 
@@ -1125,11 +1136,19 @@ export default function App() {
       }
 
       const resolvedId = tempIdMapRef.current.get(id) ?? id;
+      const targetTitle =
+        patch.title ??
+        cloudExpenses.find(
+          (item) => item.id === id || item.id === resolvedId,
+        )?.title ??
+        '未命名';
       setCloudExpenses((prev) =>
         prev.map((item) =>
           item.id === id || item.id === resolvedId ? { ...item, ...patch } : item,
         ),
       );
+      setDeletedUndo(null);
+      setSavedNotice({ title: targetTitle });
 
       const existing = pendingPatchRef.current.get(resolvedId);
       if (existing) {
@@ -1148,7 +1167,16 @@ export default function App() {
 
       pendingPatchRef.current.set(resolvedId, { timer, patch: mergedPatch });
     },
-    [authToken, isCloudMode, ownerFilter, partner, refreshCloudExpenses, showCloudNotice],
+    [
+      authToken,
+      cloudExpenses,
+      isCloudMode,
+      localExpenses,
+      ownerFilter,
+      partner,
+      refreshCloudExpenses,
+      showCloudNotice,
+    ],
   );
 
   const handleDeleteRow = useCallback(
@@ -1158,6 +1186,7 @@ export default function App() {
 
       if (!isCloudMode) {
         setLocalExpenses((prev) => prev.filter((item) => item.id !== expense.id));
+        setSavedNotice(null);
         setDeletedUndo(expense);
         return;
       }
@@ -1172,6 +1201,7 @@ export default function App() {
       setCloudExpenses((prev) =>
         prev.filter((item) => item.id !== expense.id && item.id !== resolvedId),
       );
+      setSavedNotice(null);
       setDeletedUndo(expense);
 
       if (resolvedId.startsWith('temp-')) {
@@ -1211,6 +1241,14 @@ export default function App() {
     }, 5000);
     return () => window.clearTimeout(timer);
   }, [deletedUndo]);
+
+  useEffect(() => {
+    if (!savedNotice) return;
+    const timer = window.setTimeout(() => {
+      setSavedNotice(null);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [savedNotice]);
 
   return (
     <div
@@ -1355,6 +1393,19 @@ export default function App() {
             <RotateCcw className="w-3.5 h-3.5" />
             <span>撤销</span>
           </button>
+        </div>
+      )}
+
+      {/* Saved Toast */}
+      {!deletedUndo && savedNotice && (
+        <div
+          role="status"
+          className="fixed bottom-[var(--safe-bottom)] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 text-slate-900 text-xs sm:text-sm shadow-xl"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span className="truncate max-w-[240px] sm:max-w-xs">
+            已保存「{savedNotice.title || '未命名'}」
+          </span>
         </div>
       )}
 
