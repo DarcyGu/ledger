@@ -163,6 +163,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const pendingCaretRef = useRef<number | null>(null);
   const wasOpenRef = useRef(false);
   const interactingWithKeypadRef = useRef(false);
+  const interactingWithTitleRef = useRef(false);
   const savePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const didSaveOnPointerUpRef = useRef(false);
   const deletePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
@@ -170,6 +171,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const closePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const didCloseOnPointerUpRef = useRef(false);
   const sessionActionTakenRef = useRef(false);
+  const backdropPointerDownRef = useRef(false);
 
   const isIosTouch = useMemo(() => {
     if (typeof navigator === 'undefined') return false;
@@ -193,6 +195,8 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     if (!isOpen) {
       wasOpenRef.current = false;
       interactingWithKeypadRef.current = false;
+      interactingWithTitleRef.current = false;
+      backdropPointerDownRef.current = false;
       savePressRef.current = null;
       deletePressRef.current = null;
       closePressRef.current = null;
@@ -208,6 +212,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
     if (!isOpening) return;
 
     sessionActionTakenRef.current = false;
+    backdropPointerDownRef.current = false;
     didSaveOnPointerUpRef.current = false;
     didDeleteOnPointerUpRef.current = false;
     didCloseOnPointerUpRef.current = false;
@@ -370,14 +375,33 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    let titleFallbackTimer: number | null = null;
     const clearKeypadInteraction = () => {
       window.requestAnimationFrame(() => {
         interactingWithKeypadRef.current = false;
       });
+      if (interactingWithTitleRef.current) {
+        if (titleFallbackTimer !== null) {
+          window.clearTimeout(titleFallbackTimer);
+        }
+        titleFallbackTimer = window.setTimeout(() => {
+          titleFallbackTimer = null;
+          interactingWithTitleRef.current = false;
+          if (
+            document.activeElement !== titleInputRef.current &&
+            document.activeElement !== amountInputRef.current
+          ) {
+            setActiveField((prev) => (prev === 'amount' ? null : prev));
+          }
+        }, 160);
+      }
     };
     window.addEventListener('pointerup', clearKeypadInteraction);
     window.addEventListener('pointercancel', clearKeypadInteraction);
     return () => {
+      if (titleFallbackTimer !== null) {
+        window.clearTimeout(titleFallbackTimer);
+      }
       window.removeEventListener('pointerup', clearKeypadInteraction);
       window.removeEventListener('pointercancel', clearKeypadInteraction);
     };
@@ -409,7 +433,18 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            onClick={handleCloseClick}
+            onPointerDown={(e) => {
+              backdropPointerDownRef.current = e.target === e.currentTarget;
+            }}
+            onPointerCancel={() => {
+              backdropPointerDownRef.current = false;
+            }}
+            onClick={(e) => {
+              const startedOnBackdrop = backdropPointerDownRef.current;
+              backdropPointerDownRef.current = false;
+              if (!startedOnBackdrop || e.target !== e.currentTarget) return;
+              handleCloseClick();
+            }}
             className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
           />
 
@@ -429,18 +464,20 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 ? { duration: 0 }
                 : { type: 'spring', stiffness: 430, damping: 38, mass: 0.9 }
             }
-            onPointerDown={(e) => {
-              if (activeField !== 'amount') return;
+            onClick={(e) => {
+              if (!activeField) return;
               const target = e.target as HTMLElement | null;
               if (
                 target?.closest('[data-amount-zone="true"]') ||
                 target?.closest('[data-keypad-zone="true"]') ||
+                target?.closest('[data-title-zone="true"]') ||
                 target?.closest('[data-header-action="true"]') ||
                 target?.closest('[data-save-action="true"]')
               ) {
                 return;
               }
               amountInputRef.current?.blur();
+              titleInputRef.current?.blur();
               setActiveField(null);
             }}
             className="relative z-10 w-full sm:max-w-md bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94dvh] flex flex-col border border-white/10"
@@ -640,6 +677,9 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                               return;
                             }
                             setIsAmountFocused(false);
+                            if (interactingWithTitleRef.current) {
+                              return;
+                            }
                             setActiveField((prev) => (prev === 'amount' ? null : prev));
                           }}
                           onSelect={syncCaretFromInput}
@@ -693,7 +733,13 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 <div className="h-px bg-white/10" />
 
                 {/* Name / Message Row (Uses Native System Keyboard Only) */}
-                <div className="flex items-center gap-2 min-h-[40px]">
+                <div
+                  data-title-zone="true"
+                  onPointerDown={() => {
+                    interactingWithTitleRef.current = true;
+                  }}
+                  className="flex items-center gap-2 min-h-[40px]"
+                >
                   <label
                     htmlFor="expense-editor-title"
                     className="text-xs font-medium text-slate-400 shrink-0 w-9"
@@ -707,7 +753,10 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     maxLength={60}
                     enterKeyHint="done"
                     value={title}
-                    onFocus={() => setActiveField('title')}
+                    onFocus={() => {
+                      interactingWithTitleRef.current = false;
+                      setActiveField('title');
+                    }}
                     onBlur={() =>
                       setActiveField((prev) => (prev === 'title' ? null : prev))
                     }
