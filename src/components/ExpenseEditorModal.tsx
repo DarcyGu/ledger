@@ -161,16 +161,33 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
   const pendingCaretRef = useRef<number | null>(null);
+  const wasOpenRef = useRef(false);
+  const interactingWithKeypadRef = useRef(false);
+  const savePressRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const didSaveOnPointerUpRef = useRef(false);
 
   const [title, setTitle] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [currency, setCurrency] = useState<ExpenseCurrency>(audMode ? 'AUD' : 'CNY');
-  const [activeField, setActiveField] = useState<'amount' | 'title'>('amount');
+  const [activeField, setActiveField] = useState<'amount' | 'title' | null>(null);
 
   useBodyScrollLock(isOpen);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      interactingWithKeypadRef.current = false;
+      savePressRef.current = null;
+      didSaveOnPointerUpRef.current = false;
+      setActiveField(null);
+      return;
+    }
+
+    const isOpening = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    if (!isOpening) return;
+
+    didSaveOnPointerUpRef.current = false;
     if (mode === 'edit' && initialExpense) {
       setTitle(initialExpense.title);
       setAmountStr(initialExpense.amount > 0 ? String(initialExpense.amount) : '');
@@ -215,13 +232,17 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
   const cnyEquivalent = convertToCny(numericAmount, currency, audToCnyRate);
 
   const handleSave = useCallback(() => {
-    if (!canSave) return;
+    const liveTitle = (titleInputRef.current?.value ?? title).trim();
+    if (!liveTitle || numericAmount <= 0) return;
+    titleInputRef.current?.blur();
+    amountInputRef.current?.blur();
+    setActiveField(null);
     onSave({
-      title: title.trim(),
+      title: liveTitle,
       amount: numericAmount,
       currency,
     });
-  }, [canSave, currency, numericAmount, onSave, title]);
+  }, [currency, numericAmount, onSave, title]);
 
   const handleKeypadPress = useCallback(
     (key: string) => {
@@ -274,22 +295,31 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
       ) {
         return;
       }
-      if (/^\d$/.test(e.key) || e.key === '.') {
-        e.preventDefault();
-        handleKeypadPress(e.key);
-      } else if (e.key === 'Backspace') {
-        e.preventDefault();
-        handleKeypadPress('backspace');
-      } else if (e.key === 'Enter' && canSave) {
+      if (e.key === 'Enter' && canSave) {
         e.preventDefault();
         handleSave();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [canSave, handleKeypadPress, handleSave, isOpen, onClose]);
+  }, [canSave, handleSave, isOpen, onClose]);
 
-  const switchToAmountKeypad = () => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const clearKeypadInteraction = () => {
+      window.requestAnimationFrame(() => {
+        interactingWithKeypadRef.current = false;
+      });
+    };
+    window.addEventListener('pointerup', clearKeypadInteraction);
+    window.addEventListener('pointercancel', clearKeypadInteraction);
+    return () => {
+      window.removeEventListener('pointerup', clearKeypadInteraction);
+      window.removeEventListener('pointercancel', clearKeypadInteraction);
+    };
+  }, [isOpen]);
+
+  const focusAmountField = () => {
     titleInputRef.current?.blur();
     setActiveField('amount');
     window.requestAnimationFrame(() => {
@@ -371,14 +401,14 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
               )}
             </div>
 
-            {/* #fbfbfa Entry Card + Save Action */}
-            <div className="px-3.5 pt-3.5 pb-3 space-y-3 overflow-y-auto overscroll-contain touch-pan-y">
-              <div className="bg-[#fbfbfa] rounded-2xl shadow-sm px-4 py-3.5 space-y-3">
+            {/* Entry Inputs (Directly on #1a1a22) + Save Action */}
+            <div className="px-4 sm:px-5 pt-4 pb-3 space-y-4 overflow-y-auto overscroll-contain touch-pan-y">
+              <div className="space-y-3.5">
                 {/* Amount Row (Native <input inputMode="none"> preserves native blinking caret & cursor movement while using front-end numeric keypad) */}
                 <div
                   onClick={(e) => {
                     if (e.target === amountInputRef.current) return;
-                    switchToAmountKeypad();
+                    focusAmountField();
                   }}
                   className="cursor-text"
                 >
@@ -392,29 +422,37 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
 
                     {showCurrencySelector && (
                       <div
-                        className="inline-flex items-center p-0.5 rounded-lg bg-slate-100"
+                        className="inline-flex items-center p-0.5 rounded-lg bg-white/10"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
                           type="button"
-                          onPointerDown={(e) => e.preventDefault()}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            interactingWithKeypadRef.current = activeField === 'amount';
+                          }}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setCurrency('AUD')}
                           className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                             currency === 'AUD'
                               ? 'bg-emerald-500 text-white shadow-2xs'
-                              : 'text-slate-500'
+                              : 'text-slate-300'
                           }`}
                         >
                           澳元
                         </button>
                         <button
                           type="button"
-                          onPointerDown={(e) => e.preventDefault()}
+                          onPointerDown={(e) => {
+                            e.preventDefault();
+                            interactingWithKeypadRef.current = activeField === 'amount';
+                          }}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => setCurrency('CNY')}
                           className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                             currency === 'CNY'
                               ? 'bg-emerald-500 text-white shadow-2xs'
-                              : 'text-slate-500'
+                              : 'text-slate-300'
                           }`}
                         >
                           人民币
@@ -427,7 +465,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     <div className="flex items-baseline gap-1 min-w-0 flex-1">
                       <span
                         className={`font-num text-xl font-semibold shrink-0 select-none ${
-                          currency === 'AUD' ? 'text-emerald-600' : 'text-slate-400'
+                          currency === 'AUD' ? 'text-emerald-400' : 'text-slate-400'
                         }`}
                       >
                         {currency === 'AUD' ? 'A$' : '¥'}
@@ -442,6 +480,15 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                         spellCheck={false}
                         value={amountStr}
                         onFocus={() => setActiveField('amount')}
+                        onBlur={() => {
+                          if (interactingWithKeypadRef.current) {
+                            window.requestAnimationFrame(() => {
+                              amountInputRef.current?.focus({ preventScroll: true });
+                            });
+                            return;
+                          }
+                          setActiveField((prev) => (prev === 'amount' ? null : prev));
+                        }}
                         onChange={handleAmountNativeChange}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && canSave) {
@@ -451,19 +498,19 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                         }}
                         placeholder="0.00"
                         aria-label="金额"
-                        className="w-full min-w-0 bg-transparent font-num text-[30px] leading-none font-bold tracking-tight text-slate-900 placeholder:text-slate-300 caret-emerald-500 focus:outline-none selection:bg-emerald-100"
+                        className="w-full min-w-0 bg-transparent font-num text-[32px] leading-none font-bold tracking-tight text-[#fbfbfa] placeholder:text-slate-500 caret-emerald-400 focus:outline-none selection:bg-emerald-500/30"
                       />
                     </div>
 
                     {currency === 'AUD' && (
-                      <span className="font-num text-xs font-medium text-emerald-600 shrink-0 select-none">
+                      <span className="font-num text-xs font-medium text-emerald-400 shrink-0 select-none">
                         ≈ ¥{cnyEquivalent.toFixed(2)}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="h-px bg-slate-100" />
+                <div className="h-px bg-white/10" />
 
                 {/* Name / Message Row (Uses Native System Keyboard Only) */}
                 <div className="flex items-center gap-2 min-h-[40px]">
@@ -481,24 +528,27 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     enterKeyHint="done"
                     value={title}
                     onFocus={() => setActiveField('title')}
-                    onBlur={() => setActiveField('amount')}
+                    onBlur={() =>
+                      setActiveField((prev) => (prev === 'title' ? null : prev))
+                    }
                     onChange={(e) => setTitle(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        switchToAmountKeypad();
+                        e.currentTarget.blur();
                       }
                     }}
                     placeholder="输入消费名称..."
-                    className="flex-1 min-w-0 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 caret-emerald-500 focus:outline-none"
+                    className="flex-1 min-w-0 bg-transparent text-[16px] text-[#fbfbfa] placeholder:text-slate-500 caret-emerald-400 focus:outline-none"
                   />
                   {title.length > 0 && (
                     <button
                       type="button"
                       onPointerDown={(e) => e.preventDefault()}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => setTitle('')}
                       aria-label="清空名称"
-                      className="w-6 h-6 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center shrink-0 active:bg-slate-200"
+                      className="w-6 h-6 rounded-full bg-white/12 text-slate-300 flex items-center justify-center shrink-0 active:bg-white/20"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -509,18 +559,52 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
               <button
                 type="button"
                 disabled={!canSave}
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={handleSave}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  if (!canSave) return;
+                  didSaveOnPointerUpRef.current = false;
+                  savePressRef.current = {
+                    pointerId: e.pointerId,
+                    x: e.clientX,
+                    y: e.clientY,
+                  };
+                }}
+                onPointerUp={(e) => {
+                  const press = savePressRef.current;
+                  savePressRef.current = null;
+                  if (!press || press.pointerId !== e.pointerId || !canSave) return;
+                  if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 16) {
+                    e.preventDefault();
+                    didSaveOnPointerUpRef.current = true;
+                    handleSave();
+                  }
+                }}
+                onPointerCancel={() => {
+                  savePressRef.current = null;
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  if (didSaveOnPointerUpRef.current) {
+                    didSaveOnPointerUpRef.current = false;
+                    return;
+                  }
+                  handleSave();
+                }}
                 className="w-full min-h-[46px] rounded-2xl bg-emerald-500 text-white text-[15px] font-semibold shadow-sm active:opacity-85 disabled:opacity-40 transition-opacity"
               >
                 {mode === 'edit' ? '保存' : '记一笔'}
               </button>
             </div>
 
-            {/* Custom Front-End Numeric Keypad (Shown ONLY when Amount is active; hidden for native Name keyboard) */}
+            {/* Custom Front-End Numeric Keypad (Shown ONLY when Amount is focused; hidden otherwise) */}
             {activeField === 'amount' && (
               <div
-                className="bg-[#1a1a22] px-2.5 pt-0.5 pb-[var(--safe-bottom-compact)] sm:pb-3.5 shrink-0 touch-none select-none"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  interactingWithKeypadRef.current = true;
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                className="bg-[#20202a] border-t border-white/10 rounded-t-2xl px-2.5 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3.5 shrink-0 touch-none select-none"
                 role="group"
                 aria-label="数字键盘"
               >
@@ -529,9 +613,13 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     <button
                       key={item.digit}
                       type="button"
-                      onPointerDown={(e) => e.preventDefault()}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        interactingWithKeypadRef.current = true;
+                      }}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleKeypadPress(item.digit)}
-                      className="h-[50px] sm:h-[52px] rounded-xl bg-[#fbfbfa] text-slate-900 shadow-sm flex flex-col items-center justify-center active:bg-emerald-50 active:scale-[0.97] transition-all"
+                      className="h-[50px] sm:h-[52px] rounded-xl bg-[#2f2f3b] border border-white/[0.06] text-[#fbfbfa] shadow-xs flex flex-col items-center justify-center active:bg-[#3d3d4b] active:scale-[0.97] transition-all"
                     >
                       <span className="text-[22px] font-normal leading-none">
                         {item.digit}
@@ -545,7 +633,11 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                   {/* Bottom Row: Dot, 0, Backspace */}
                   <button
                     type="button"
-                    onPointerDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      interactingWithKeypadRef.current = true;
+                    }}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('.')}
                     aria-label="小数点"
                     className="h-[50px] sm:h-[52px] rounded-xl flex items-center justify-center text-[24px] font-semibold text-[#fbfbfa]/90 active:bg-white/10 active:scale-95 transition-all"
@@ -555,16 +647,24 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
 
                   <button
                     type="button"
-                    onPointerDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      interactingWithKeypadRef.current = true;
+                    }}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('0')}
-                    className="h-[50px] sm:h-[52px] rounded-xl bg-[#fbfbfa] text-slate-900 shadow-sm flex items-center justify-center text-[22px] font-normal active:bg-emerald-50 active:scale-[0.97] transition-all"
+                    className="h-[50px] sm:h-[52px] rounded-xl bg-[#2f2f3b] border border-white/[0.06] text-[#fbfbfa] shadow-xs flex items-center justify-center text-[22px] font-normal active:bg-[#3d3d4b] active:scale-[0.97] transition-all"
                   >
                     0
                   </button>
 
                   <button
                     type="button"
-                    onPointerDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      interactingWithKeypadRef.current = true;
+                    }}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('backspace')}
                     aria-label="退格"
                     className="h-[50px] sm:h-[52px] rounded-xl flex items-center justify-center text-[#fbfbfa]/90 active:bg-white/10 active:scale-95 transition-all"
