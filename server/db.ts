@@ -168,8 +168,20 @@ export interface LedgerDatabase {
       }
     | { ok: false; status: number; error: string }
   >;
-  feedPet(user: { id: string; username: string }): Promise<
-    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  feedPet(
+    user: { id: string; username: string },
+    params?: { mode?: unknown },
+  ): Promise<
+    | {
+        ok: true;
+        pet: SharedPetState;
+        partner: PartnerInfo;
+        feedCount: number;
+        spentCoins: number;
+        gainedExp: number;
+        leveledUp: boolean;
+      }
+    | { ok: false; status: number; error: string }
   >;
   setPartnerPetBudget(
     user: { id: string; username: string },
@@ -699,8 +711,20 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     };
   }
 
-  async feedPet(user: { id: string; username: string }): Promise<
-    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  async feedPet(
+    user: { id: string; username: string },
+    params?: { mode?: unknown },
+  ): Promise<
+    | {
+        ok: true;
+        pet: SharedPetState;
+        partner: PartnerInfo;
+        feedCount: number;
+        spentCoins: number;
+        gainedExp: number;
+        leveledUp: boolean;
+      }
+    | { ok: false; status: number; error: string }
   > {
     const partner = await this.getPartnerInfo(user.id);
     if (!partner) {
@@ -708,10 +732,18 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     }
     const key = this.petPairKey(user.id, partner.id);
     const existing = this.petRooms.get(key) ?? null;
-    const result = applyFeedPet(existing, user);
+    const result = applyFeedPet(existing, user, params);
     if (!result.ok) return result;
     this.petRooms.set(key, result.pet);
-    return { ok: true, pet: result.pet, partner };
+    return {
+      ok: true,
+      pet: result.pet,
+      partner,
+      feedCount: result.feedCount,
+      spentCoins: result.spentCoins,
+      gainedExp: result.gainedExp,
+      leveledUp: result.leveledUp,
+    };
   }
 
   async setPartnerPetBudget(

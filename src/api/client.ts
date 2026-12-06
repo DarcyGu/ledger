@@ -6,7 +6,11 @@ import type {
   ExpenseCurrency,
   PartnerInfo,
 } from '../types/expense';
-import type { PetClaimResponse, PetStateResponse } from '../types/pet';
+import type {
+  PetClaimResponse,
+  PetFeedResponse,
+  PetStateResponse,
+} from '../types/pet';
 
 export interface AuthUser {
   id: string;
@@ -317,12 +321,15 @@ export function claimYesterdayCoinsApi(
   );
 }
 
-export function feedPetApi(token?: string | null): Promise<PetStateResponse> {
-  return requestJson<PetStateResponse>(
+export function feedPetApi(
+  payload: { mode?: 'once' | 'all' } = {},
+  token?: string | null,
+): Promise<PetFeedResponse> {
+  return requestJson<PetFeedResponse>(
     '/api/pet/feed',
     {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify(payload),
     },
     token,
   );

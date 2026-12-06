@@ -1,4 +1,5 @@
 export {
+  EXP_INCREMENT_PER_LEVEL,
   EXP_PER_LEVEL,
   FEED_COST_COINS,
   FEED_GAIN_EXP,
@@ -10,6 +11,7 @@ export {
   PET_CATALOG_MAP,
   PET_SPECIES,
   computePetLevel,
+  getExpRequiredForLevel,
   normalizePetName,
   parsePetBudget,
   type PetCatalogCategory,
@@ -34,4 +36,11 @@ export interface PetClaimResponse extends PetStateResponse {
   budgetCny: number;
   spentCny: number;
   yesterdayKey: string;
+}
+
+export interface PetFeedResponse extends PetStateResponse {
+  feedCount: number;
+  spentCoins: number;
+  gainedExp: number;
+  leveledUp: boolean;
 }
