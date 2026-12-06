@@ -215,7 +215,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       className="w-full flex-1 flex flex-col"
     >
       {/* Compact Fixed Top Navigation Bar */}
-      <header className="fixed top-0 inset-x-0 z-30 bg-[#1a1a22] pt-[env(safe-area-inset-top)]">
+      <header className="fixed top-0 inset-x-0 z-40 bg-[#1a1a22] pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 px-3.5 sm:px-6 h-12 sm:h-13">
           <div className="flex items-center gap-1 min-w-0">
             {/* Icon-Only View Switcher (No Background, Active Highlight) */}

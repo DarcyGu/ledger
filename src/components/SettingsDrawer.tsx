@@ -275,7 +275,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             className="relative z-10 w-[76vw] max-w-[300px] h-full bg-[#1a1a22] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)] border-l border-white/10"
           >
             {/* Navigation Bar */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#1a1a22]/95 backdrop-blur-md shrink-0 touch-none">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#1a1a22] shrink-0 touch-none">
               <h2 className="text-[17px] font-bold text-[#fbfbfa] tracking-tight pl-1">
                 设置
               </h2>
