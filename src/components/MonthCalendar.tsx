@@ -214,8 +214,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       aria-label="月度记账视图"
       className="w-full flex-1 flex flex-col"
     >
-      {/* Compact Sticky Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-[#1a1a22]/92 backdrop-blur-xl pt-[env(safe-area-inset-top)]">
+      {/* Compact Fixed Top Navigation Bar */}
+      <header className="fixed top-0 inset-x-0 z-30 bg-[#1a1a22] pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 px-3.5 sm:px-6 h-12 sm:h-13">
           <div className="flex items-center gap-1 min-w-0">
             {/* Icon-Only View Switcher (No Background, Active Highlight) */}
@@ -287,6 +287,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           </div>
         </div>
       </header>
+      <div aria-hidden="true" className="pt-[env(safe-area-inset-top)] shrink-0">
+        <div className="h-12 sm:h-13" />
+      </div>
 
       {/* Main Content Canvas */}
       <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-0.5 pb-6 space-y-2.5 sm:space-y-3.5">

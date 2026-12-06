@@ -25,8 +25,8 @@ export default defineConfig(() => {
           name: '达西记账',
           short_name: '达西记账',
           description: '以月历与列表为核心的极简个人记账应用，支持左右滑动切换月份、每日表格直接编辑与本地自动保存。',
-          theme_color: '#ffffff',
-          background_color: '#ffffff',
+          theme_color: '#1a1a22',
+          background_color: '#1a1a22',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -53,6 +53,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['splash/**'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {

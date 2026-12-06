@@ -1,8 +1,81 @@
-import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
+import React, { useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-registerSW({immediate: true});
+registerSW({ immediate: true });
 
-createRoot(document.getElementById('root')!).render(<App />);
+function dismissAppSplash(): void {
+  const splash = document.getElementById('app-splash');
+  if (!splash || splash.dataset.dismissed === 'true') return;
+  splash.dataset.dismissed = 'true';
+  splash.classList.add('is-hiding');
+  window.setTimeout(() => {
+    splash.remove();
+  }, 280);
+}
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    dismissAppSplash();
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#1a1a22] text-[#fbfbfa] flex items-center justify-center p-6">
+          <div className="w-full max-w-xs rounded-3xl bg-[#24242f] border border-white/10 p-6 text-center space-y-4 shadow-2xl">
+            <div className="text-base font-semibold">页面加载出现异常</div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              可能是离线缓存或版本更新引起的临时状态，刷新即可恢复。
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:opacity-85"
+            >
+              重新加载
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const BootstrapApp: React.FC = () => {
+  useEffect(() => {
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        dismissAppSplash();
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, []);
+
+  return (
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
+  );
+};
+
+createRoot(document.getElementById('root')!).render(<BootstrapApp />);
