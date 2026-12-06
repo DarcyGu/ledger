@@ -1,0 +1,430 @@
+export type PetDecorSlot = 'rug' | 'plant' | 'lamp' | 'window' | 'bed';
+export type PetCatalogCategory = 'accessory' | 'decor';
+export type PetCatalogSlot = 'accessory' | PetDecorSlot;
+
+export interface PetCatalogItem {
+  id: string;
+  name: string;
+  category: PetCatalogCategory;
+  slot: PetCatalogSlot;
+  price: number;
+}
+
+export interface PetLastAction {
+  actorId: string;
+  actorName: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface PetClaimReceipt {
+  date: string;
+  coins: number;
+  budget: number;
+  spent: number;
+  claimedAt: string;
+}
+
+export interface SharedPetState {
+  name: string;
+  species: 'siamese';
+  exp: number;
+  level: number;
+  coins: number;
+  totalFeeds: number;
+  createdAt: string;
+  budgetsByUser: Record<string, number>;
+  claimedDaysByUser: Record<string, string[]>;
+  lastClaimByUser: Record<string, PetClaimReceipt>;
+  unlockedItems: string[];
+  equippedAccessories: string[];
+  equippedDecorations: string[];
+  lastAction: PetLastAction | null;
+  actionHistory: PetLastAction[];
+}
+
+export const PET_SPECIES = 'siamese' as const;
+export const MIN_DAILY_BUDGET_CNY = 1;
+export const MAX_DAILY_BUDGET_CNY = 99999;
+export const FEED_COST_COINS = 10;
+export const FEED_GAIN_EXP = 20;
+export const EXP_PER_LEVEL = 100;
+export const MAX_PET_NAME_LENGTH = 16;
+export const MAX_ACTION_HISTORY = 10;
+
+export const PET_CATALOG: PetCatalogItem[] = [
+  // Siamese Cat Accessories
+  {
+    id: 'acc_bow',
+    name: '蝴蝶结',
+    category: 'accessory',
+    slot: 'accessory',
+    price: 30,
+  },
+  {
+    id: 'acc_scarf',
+    name: '小围巾',
+    category: 'accessory',
+    slot: 'accessory',
+    price: 45,
+  },
+  {
+    id: 'acc_glasses',
+    name: '圆眼镜',
+    category: 'accessory',
+    slot: 'accessory',
+    price: 60,
+  },
+  {
+    id: 'acc_beret',
+    name: '贝雷帽',
+    category: 'accessory',
+    slot: 'accessory',
+    price: 80,
+  },
+  {
+    id: 'acc_crown',
+    name: '小皇冠',
+    category: 'accessory',
+    slot: 'accessory',
+    price: 150,
+  },
+
+  // Cozy Room Decorations
+  {
+    id: 'decor_rug_cream',
+    name: '软地毯',
+    category: 'decor',
+    slot: 'rug',
+    price: 40,
+  },
+  {
+    id: 'decor_plant_monstera',
+    name: '龟背竹',
+    category: 'decor',
+    slot: 'plant',
+    price: 55,
+  },
+  {
+    id: 'decor_lamp_warm',
+    name: '落地灯',
+    category: 'decor',
+    slot: 'lamp',
+    price: 75,
+  },
+  {
+    id: 'decor_window_moon',
+    name: '月夜窗',
+    category: 'decor',
+    slot: 'window',
+    price: 95,
+  },
+  {
+    id: 'decor_bed_cozy',
+    name: '猫爬架',
+    category: 'decor',
+    slot: 'bed',
+    price: 130,
+  },
+];
+
+export const PET_CATALOG_MAP = new Map<string, PetCatalogItem>(
+  PET_CATALOG.map((item) => [item.id, item]),
+);
+
+export function computePetLevel(exp: number): {
+  level: number;
+  expInLevel: number;
+  expForNextLevel: number;
+  stageLabel: string;
+} {
+  const safeExp = Number.isFinite(exp) && exp > 0 ? Math.floor(exp) : 0;
+  const level = Math.floor(safeExp / EXP_PER_LEVEL) + 1;
+  const expInLevel = safeExp % EXP_PER_LEVEL;
+  let stageLabel = '奶猫阶段';
+  if (level >= 6) {
+    stageLabel = '优雅暹罗';
+  } else if (level >= 3) {
+    stageLabel = '成长阶段';
+  }
+  return {
+    level,
+    expInLevel,
+    expForNextLevel: EXP_PER_LEVEL,
+    stageLabel,
+  };
+}
+
+export function parsePetBudget(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === '') {
+    return null;
+  }
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (
+    !Number.isFinite(num) ||
+    num < MIN_DAILY_BUDGET_CNY ||
+    num > MAX_DAILY_BUDGET_CNY
+  ) {
+    return null;
+  }
+  return Math.round(num);
+}
+
+export function normalizePetName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (!trimmed || trimmed.length > MAX_PET_NAME_LENGTH) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function isValidDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function shiftUtcDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function isAllowedYesterdayKey(
+  yesterdayKey: string,
+  todayKey?: string,
+  nowMs: number = Date.now(),
+): { ok: true } | { ok: false; error: string } {
+  if (!isValidDateKey(yesterdayKey)) {
+    return { ok: false, error: '昨日日期格式无效' };
+  }
+  if (todayKey !== undefined) {
+    if (!isValidDateKey(todayKey)) {
+      return { ok: false, error: '当前日期格式无效' };
+    }
+    if (shiftUtcDateKey(todayKey, -1) !== yesterdayKey) {
+      return { ok: false, error: '仅支持领取昨日结算金币' };
+    }
+  }
+
+  // Allow worldwide timezones (UTC-12 to UTC+14): local yesterday lies within [-2, 0] days of UTC date
+  const nowUtc = new Date(nowMs);
+  const utcTodayKey = `${nowUtc.getUTCFullYear()}-${String(nowUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(nowUtc.getUTCDate()).padStart(2, '0')}`;
+  const minAllowed = shiftUtcDateKey(utcTodayKey, -2);
+  const maxAllowed = utcTodayKey;
+  if (yesterdayKey < minAllowed || yesterdayKey > maxAllowed) {
+    return { ok: false, error: '仅可领取昨日（前一天）的结算金币' };
+  }
+  return { ok: true };
+}
+
+export function createInitialSharedPetState(params: {
+  name: string;
+  actorId: string;
+  actorName: string;
+  partnerId: string;
+  partnerDailyBudget: number;
+}): SharedPetState {
+  const nowIso = new Date().toISOString();
+  const initialAction: PetLastAction = {
+    actorId: params.actorId,
+    actorName: params.actorName,
+    summary: `领养了暹罗猫「${params.name}」并设定了每日预算 ¥${params.partnerDailyBudget}`,
+    createdAt: nowIso,
+  };
+  return {
+    name: params.name,
+    species: PET_SPECIES,
+    exp: 0,
+    level: 1,
+    coins: 0,
+    totalFeeds: 0,
+    createdAt: nowIso,
+    budgetsByUser: {
+      [params.partnerId]: params.partnerDailyBudget,
+    },
+    claimedDaysByUser: {},
+    lastClaimByUser: {},
+    unlockedItems: [],
+    equippedAccessories: [],
+    equippedDecorations: [],
+    lastAction: initialAction,
+    actionHistory: [initialAction],
+  };
+}
+
+export function sanitizeSharedPetState(
+  raw: unknown,
+  _userIdA?: string,
+  _userIdB?: string,
+): SharedPetState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const name = normalizePetName(obj.name);
+  if (!name) return null;
+
+  const exp =
+    typeof obj.exp === 'number' && Number.isFinite(obj.exp) && obj.exp >= 0
+      ? Math.floor(obj.exp)
+      : 0;
+  const levelInfo = computePetLevel(exp);
+  const coins =
+    typeof obj.coins === 'number' && Number.isFinite(obj.coins) && obj.coins >= 0
+      ? Math.floor(obj.coins)
+      : 0;
+  const totalFeeds =
+    typeof obj.totalFeeds === 'number' && Number.isFinite(obj.totalFeeds) && obj.totalFeeds >= 0
+      ? Math.floor(obj.totalFeeds)
+      : 0;
+
+  const budgetsByUser: Record<string, number> = {};
+  if (obj.budgetsByUser && typeof obj.budgetsByUser === 'object') {
+    for (const [uid, val] of Object.entries(obj.budgetsByUser as Record<string, unknown>)) {
+      if (!uid) continue;
+      const parsedBudget = parsePetBudget(val);
+      if (parsedBudget !== null) {
+        budgetsByUser[uid] = parsedBudget;
+      }
+    }
+  }
+
+  const claimedDaysByUser: Record<string, string[]> = {};
+  if (obj.claimedDaysByUser && typeof obj.claimedDaysByUser === 'object') {
+    for (const [uid, list] of Object.entries(obj.claimedDaysByUser as Record<string, unknown>)) {
+      if (!uid || !Array.isArray(list)) continue;
+      const valid = list.filter((d): d is string => typeof d === 'string' && isValidDateKey(d));
+      claimedDaysByUser[uid] = Array.from(new Set(valid)).sort().slice(-90);
+    }
+  }
+
+  const lastClaimByUser: Record<string, PetClaimReceipt> = {};
+  if (obj.lastClaimByUser && typeof obj.lastClaimByUser === 'object') {
+    for (const [uid, receipt] of Object.entries(obj.lastClaimByUser as Record<string, unknown>)) {
+      if (!uid || !receipt || typeof receipt !== 'object') continue;
+      const r = receipt as Record<string, unknown>;
+      const receiptBudget = parsePetBudget(r.budget);
+      if (typeof r.date === 'string' && isValidDateKey(r.date) && receiptBudget !== null) {
+        lastClaimByUser[uid] = {
+          date: r.date,
+          coins: typeof r.coins === 'number' && Number.isFinite(r.coins) ? Math.max(0, Math.floor(r.coins)) : 0,
+          budget: receiptBudget,
+          spent: typeof r.spent === 'number' && Number.isFinite(r.spent) ? Math.max(0, Math.round(r.spent * 100) / 100) : 0,
+          claimedAt: typeof r.claimedAt === 'string' ? r.claimedAt : new Date().toISOString(),
+        };
+      }
+    }
+  }
+
+  const unlockedSet = new Set<string>();
+  if (Array.isArray(obj.unlockedItems)) {
+    for (const id of obj.unlockedItems) {
+      if (typeof id === 'string' && PET_CATALOG_MAP.has(id)) {
+        unlockedSet.add(id);
+      }
+    }
+  }
+
+  const equippedAccessorySet = new Set<string>();
+  if (Array.isArray(obj.equippedAccessories)) {
+    for (const itemId of obj.equippedAccessories) {
+      if (
+        typeof itemId === 'string' &&
+        unlockedSet.has(itemId) &&
+        PET_CATALOG_MAP.get(itemId)?.category === 'accessory'
+      ) {
+        equippedAccessorySet.add(itemId);
+      }
+    }
+  } else if (
+    typeof obj.equippedAccessory === 'string' &&
+    unlockedSet.has(obj.equippedAccessory) &&
+    PET_CATALOG_MAP.get(obj.equippedAccessory)?.category === 'accessory'
+  ) {
+    equippedAccessorySet.add(obj.equippedAccessory);
+  }
+
+  const equippedDecorSet = new Set<string>();
+  if (Array.isArray(obj.equippedDecorations)) {
+    for (const itemId of obj.equippedDecorations) {
+      if (
+        typeof itemId === 'string' &&
+        unlockedSet.has(itemId) &&
+        PET_CATALOG_MAP.get(itemId)?.category === 'decor'
+      ) {
+        equippedDecorSet.add(itemId);
+      }
+    }
+  } else if (obj.equippedDecorations && typeof obj.equippedDecorations === 'object') {
+    for (const itemId of Object.values(obj.equippedDecorations as Record<string, unknown>)) {
+      if (
+        typeof itemId === 'string' &&
+        unlockedSet.has(itemId) &&
+        PET_CATALOG_MAP.get(itemId)?.category === 'decor'
+      ) {
+        equippedDecorSet.add(itemId);
+      }
+    }
+  }
+
+  const parseActionItem = (rawAction: unknown): PetLastAction | null => {
+    if (!rawAction || typeof rawAction !== 'object') return null;
+    const la = rawAction as Record<string, unknown>;
+    if (
+      typeof la.actorId === 'string' &&
+      typeof la.actorName === 'string' &&
+      typeof la.summary === 'string'
+    ) {
+      return {
+        actorId: la.actorId,
+        actorName: la.actorName,
+        summary: la.summary,
+        createdAt: typeof la.createdAt === 'string' ? la.createdAt : new Date().toISOString(),
+      };
+    }
+    return null;
+  };
+
+  let lastAction = parseActionItem(obj.lastAction);
+  let actionHistory: PetLastAction[] = [];
+  if (Array.isArray(obj.actionHistory)) {
+    for (const rawEntry of obj.actionHistory) {
+      const parsed = parseActionItem(rawEntry);
+      if (parsed) {
+        actionHistory.push(parsed);
+        if (actionHistory.length >= MAX_ACTION_HISTORY) break;
+      }
+    }
+  }
+  if (actionHistory.length === 0 && lastAction) {
+    actionHistory = [lastAction];
+  } else if (!lastAction && actionHistory.length > 0) {
+    lastAction = actionHistory[0];
+  }
+
+  return {
+    name,
+    species: PET_SPECIES,
+    exp,
+    level: levelInfo.level,
+    coins,
+    totalFeeds,
+    createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+    budgetsByUser,
+    claimedDaysByUser,
+    lastClaimByUser,
+    unlockedItems: Array.from(unlockedSet),
+    equippedAccessories: Array.from(equippedAccessorySet),
+    equippedDecorations: Array.from(equippedDecorSet),
+    lastAction,
+    actionHistory,
+  };
+}

@@ -1,16 +1,10 @@
 import React, { useMemo, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
-import {
-  BarChart3,
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  List,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Expense, OwnerFilter } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
 import { isNoSpendExpense, type PartnerStreak } from '../utils/streak';
-import { IosUserIcon, MiniSparkIcon } from './IosIcons';
+import { MiniSparkIcon } from './IosIcons';
 import {
   formatCalendarNumber,
   formatChineseMonth,
@@ -33,18 +27,13 @@ interface MonthCalendarProps {
   selectedDateKey: string | null;
   expenses: Expense[];
   audToCnyRate: number;
-  avatarUrl?: string | null;
   partnerName?: string;
   ownerFilter?: OwnerFilter;
   partnerStreak?: PartnerStreak;
-  isSummaryOpen?: boolean;
   onChangeOwnerFilter?: (filter: OwnerFilter) => void;
-  onOpenSettings?: () => void;
   onOpenStreak?: () => void;
-  onChangeDisplayMode: (mode: CalendarDisplayMode) => void;
   onChangeMonth: (delta: number) => void;
   onSelectDate: (dateKey: string) => void;
-  onOpenMonthSummary: () => void;
   detailPanel?: React.ReactNode;
 }
 
@@ -80,18 +69,13 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   selectedDateKey,
   expenses,
   audToCnyRate,
-  avatarUrl,
   partnerName,
   ownerFilter = 'mine',
   partnerStreak,
-  isSummaryOpen = false,
   onChangeOwnerFilter,
-  onOpenSettings,
   onOpenStreak,
-  onChangeDisplayMode,
   onChangeMonth,
   onSelectDate,
-  onOpenMonthSummary,
   detailPanel,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -214,83 +198,6 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       aria-label="月度记账视图"
       className="w-full flex-1 flex flex-col"
     >
-      {/* Compact Fixed Top Navigation Bar */}
-      <header className="fixed top-0 inset-x-0 z-40 bg-[#1a1a22] pt-[env(safe-area-inset-top)]">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 px-3.5 sm:px-6 h-12 sm:h-13">
-          <div className="flex items-center gap-1 min-w-0">
-            {/* Icon-Only View Switcher (No Background, Active Highlight) */}
-            <div
-              role="tablist"
-              aria-label="视图切换"
-              className="flex items-center gap-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={displayMode === 'calendar'}
-                aria-label="日历"
-                title="日历"
-                onClick={() => onChangeDisplayMode('calendar')}
-                className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                  displayMode === 'calendar' ? 'text-emerald-400' : 'text-slate-400'
-                }`}
-              >
-                <CalendarDays className="w-[19px] h-[19px]" />
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={displayMode === 'list'}
-                aria-label="列表"
-                title="列表"
-                onClick={() => onChangeDisplayMode('list')}
-                className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                  displayMode === 'list' ? 'text-emerald-400' : 'text-slate-400'
-                }`}
-              >
-                <List className="w-[19px] h-[19px]" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenMonthSummary}
-              aria-label="月报"
-              title="月报"
-              className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                isSummaryOpen ? 'text-emerald-400' : 'text-slate-400'
-              }`}
-            >
-              <BarChart3 className="w-[19px] h-[19px]" />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                aria-label="账号与设置"
-                className="relative min-h-[42px] min-w-[42px] flex items-center justify-center rounded-full active:scale-95 transition-transform shrink-0"
-              >
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt="用户头像"
-                    className="w-8 h-8 rounded-full object-cover ring-2 ring-[#fbfbfa] shadow-xs"
-                  />
-                ) : (
-                  <IosUserIcon className="w-8 h-8 text-slate-400" />
-                )}
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-      <div aria-hidden="true" className="pt-[env(safe-area-inset-top)] shrink-0">
-        <div className="h-12 sm:h-13" />
-      </div>
-
       {/* Main Content Canvas */}
       <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-0.5 pb-6 space-y-2.5 sm:space-y-3.5">
         {/* Monthly Overview + Two-Person Switcher + Streak Spark */}

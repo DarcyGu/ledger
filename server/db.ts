@@ -1,5 +1,13 @@
 import crypto from 'node:crypto';
 import { Pool } from 'pg';
+import { sanitizeSharedPetState, type SharedPetState } from '../edge-functions/_lib/petConfig.ts';
+import {
+  applyAdoptPet,
+  applyClaimYesterdayCoins,
+  applyFeedPet,
+  applySetPartnerBudget,
+  applyUpdatePet,
+} from '../edge-functions/_lib/petLogic.ts';
 
 export type DbBackendMode = 'cloudbase-pg-api' | 'cloudbase-postgresql' | 'memory';
 
@@ -134,6 +142,47 @@ export interface LedgerDatabase {
     createdAt: string;
   }>;
   markChatRead(userId: string, partnerId: string, readAt?: number): Promise<number>;
+  getPetState(user: {
+    id: string;
+    username: string;
+  }): Promise<{ pet: SharedPetState | null; partner: PartnerInfo | null }>;
+  adoptPet(
+    user: { id: string; username: string },
+    rawName: unknown,
+    rawPartnerDailyBudget: unknown,
+  ): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  >;
+  claimYesterdayPetCoins(
+    user: { id: string; username: string },
+    params: { yesterdayKey: string; todayKey?: string; audToCnyRate?: number },
+  ): Promise<
+    | {
+        ok: true;
+        pet: SharedPetState;
+        partner: PartnerInfo;
+        earnedCoins: number;
+        budgetCny: number;
+        spentCny: number;
+        yesterdayKey: string;
+      }
+    | { ok: false; status: number; error: string }
+  >;
+  feedPet(user: { id: string; username: string }): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  >;
+  setPartnerPetBudget(
+    user: { id: string; username: string },
+    params: { targetUserId: unknown; dailyBudget: unknown },
+  ): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  >;
+  updatePet(
+    user: { id: string; username: string },
+    params: { name?: unknown; itemId?: unknown; equip?: unknown },
+  ): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  >;
 }
 
 const ENV_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
@@ -185,6 +234,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     }>
   >();
   private readonly chatReadMap = new Map<string, number>();
+  private readonly petRooms = new Map<string, SharedPetState>();
 
   async init(): Promise<void> {
     // No initialization needed for in-memory preview fallback
@@ -574,6 +624,130 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const nextReadAt = Math.max(existing, serverNow, safeLatestMsgTs, safeRequested);
     this.chatReadMap.set(readKey, nextReadAt);
     return nextReadAt;
+  }
+
+  private petPairKey(userIdA: string, userIdB: string): string {
+    const [a, b] = [userIdA, userIdB].sort();
+    return `${a}:${b}`;
+  }
+
+  async getPetState(user: {
+    id: string;
+    username: string;
+  }): Promise<{ pet: SharedPetState | null; partner: PartnerInfo | null }> {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) return { pet: null, partner: null };
+    const stored = this.petRooms.get(this.petPairKey(user.id, partner.id));
+    return {
+      pet: stored ? sanitizeSharedPetState(stored, user.id, partner.id) : null,
+      partner,
+    };
+  }
+
+  async adoptPet(
+    user: { id: string; username: string },
+    rawName: unknown,
+    rawPartnerDailyBudget: unknown,
+  ): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) {
+      return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+    }
+    const key = this.petPairKey(user.id, partner.id);
+    const existing = this.petRooms.get(key) ?? null;
+    const result = applyAdoptPet(existing, user, partner, rawName, rawPartnerDailyBudget);
+    if (!result.ok) return result;
+    this.petRooms.set(key, result.pet);
+    return { ok: true, pet: result.pet, partner };
+  }
+
+  async claimYesterdayPetCoins(
+    user: { id: string; username: string },
+    params: { yesterdayKey: string; todayKey?: string; audToCnyRate?: number },
+  ): Promise<
+    | {
+        ok: true;
+        pet: SharedPetState;
+        partner: PartnerInfo;
+        earnedCoins: number;
+        budgetCny: number;
+        spentCny: number;
+        yesterdayKey: string;
+      }
+    | { ok: false; status: number; error: string }
+  > {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) {
+      return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+    }
+    const key = this.petPairKey(user.id, partner.id);
+    const existing = this.petRooms.get(key) ?? null;
+    const myExpenses = await this.listExpensesByUser(user.id);
+    const result = applyClaimYesterdayCoins(existing, user, myExpenses, params);
+    if (!result.ok) return result;
+    this.petRooms.set(key, result.pet);
+    return {
+      ok: true,
+      pet: result.pet,
+      partner,
+      earnedCoins: result.earnedCoins,
+      budgetCny: result.budgetCny,
+      spentCny: result.spentCny,
+      yesterdayKey: result.yesterdayKey,
+    };
+  }
+
+  async feedPet(user: { id: string; username: string }): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) {
+      return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+    }
+    const key = this.petPairKey(user.id, partner.id);
+    const existing = this.petRooms.get(key) ?? null;
+    const result = applyFeedPet(existing, user);
+    if (!result.ok) return result;
+    this.petRooms.set(key, result.pet);
+    return { ok: true, pet: result.pet, partner };
+  }
+
+  async setPartnerPetBudget(
+    user: { id: string; username: string },
+    params: { targetUserId: unknown; dailyBudget: unknown },
+  ): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) {
+      return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+    }
+    const key = this.petPairKey(user.id, partner.id);
+    const existing = this.petRooms.get(key) ?? null;
+    const result = applySetPartnerBudget(existing, user, partner, params);
+    if (!result.ok) return result;
+    this.petRooms.set(key, result.pet);
+    return { ok: true, pet: result.pet, partner };
+  }
+
+  async updatePet(
+    user: { id: string; username: string },
+    params: { name?: unknown; itemId?: unknown; equip?: unknown },
+  ): Promise<
+    { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
+  > {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) {
+      return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+    }
+    const key = this.petPairKey(user.id, partner.id);
+    const existing = this.petRooms.get(key) ?? null;
+    const result = applyUpdatePet(existing, user, params);
+    if (!result.ok) return result;
+    this.petRooms.set(key, result.pet);
+    return { ok: true, pet: result.pet, partner };
   }
 }
 
@@ -1032,6 +1206,30 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
   async markChatRead(): Promise<number> {
     return 0;
   }
+
+  async getPetState() {
+    return { pet: null, partner: null };
+  }
+
+  async adoptPet() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async claimYesterdayPetCoins() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async feedPet() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async setPartnerPetBudget() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async updatePet() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
 }
 
 class CloudBasePostgresDatabase implements LedgerDatabase {
@@ -1402,6 +1600,30 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
 
   async markChatRead(): Promise<number> {
     return 0;
+  }
+
+  async getPetState() {
+    return { pet: null, partner: null };
+  }
+
+  async adoptPet() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async claimYesterdayPetCoins() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async feedPet() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async setPartnerPetBudget() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
+  }
+
+  async updatePet() {
+    return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
   }
 }
 

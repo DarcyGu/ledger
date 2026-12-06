@@ -52,6 +52,12 @@ import {
   onRequestPost as edgeChatPost,
 } from './edge-functions/api/chat.ts';
 import { onRequestPost as edgeChatReadPost } from './edge-functions/api/chat/read.ts';
+import { onRequestGet as edgePetGet } from './edge-functions/api/pet.ts';
+import { onRequestPost as edgePetAdopt } from './edge-functions/api/pet/adopt.ts';
+import { onRequestPost as edgePetClaim } from './edge-functions/api/pet/claim.ts';
+import { onRequestPost as edgePetFeed } from './edge-functions/api/pet/feed.ts';
+import { onRequestPost as edgePetBudget } from './edge-functions/api/pet/budget.ts';
+import { onRequestPost as edgePetUpdate } from './edge-functions/api/pet/update.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -422,6 +428,30 @@ async function startServer() {
     }
     if (p === '/chat/read' && m === 'POST') {
       void runEdgeHandler(req, res, edgeChatReadPost);
+      return;
+    }
+    if (p === '/pet' && m === 'GET') {
+      void runEdgeHandler(req, res, edgePetGet);
+      return;
+    }
+    if (p === '/pet/adopt' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePetAdopt);
+      return;
+    }
+    if (p === '/pet/claim' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePetClaim);
+      return;
+    }
+    if (p === '/pet/feed' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePetFeed);
+      return;
+    }
+    if (p === '/pet/budget' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePetBudget);
+      return;
+    }
+    if (p === '/pet/update' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePetUpdate);
       return;
     }
     if (p.startsWith('/expenses/')) {
@@ -829,6 +859,184 @@ async function startServer() {
     } catch (err) {
       console.error('[Chat POST] Error:', err);
       res.status(500).json({ error: '发送消息失败' });
+    }
+  });
+
+  // Two-person Siamese pet routes (local fallback mode)
+  app.get('/api/pet', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const { pet, partner } = await db.getPetState({
+        id: req.authUser!.id,
+        username: req.authUser!.username,
+      });
+      if (!partner) {
+        res.status(400).json({ error: '请先绑定双人共享账号' });
+        return;
+      }
+      res.json({ pet, partner });
+    } catch (err) {
+      console.error('[Pet GET] Error:', err);
+      res.status(500).json({ error: '读取宠物档案失败' });
+    }
+  });
+
+  app.post('/api/pet/adopt', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const result = await db.adoptPet(
+        { id: req.authUser!.id, username: req.authUser!.username },
+        body?.name,
+        body?.partnerDailyBudget,
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pet:changed',
+        'pet:adopt',
+        result.partner.id,
+      );
+      res.status(201).json({ pet: result.pet, partner: result.partner });
+    } catch (err) {
+      console.error('[Pet Adopt] Error:', err);
+      res.status(500).json({ error: '领养失败，请稍后重试' });
+    }
+  });
+
+  app.post('/api/pet/claim', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const yesterdayKey = typeof body?.yesterdayKey === 'string' ? body.yesterdayKey.trim() : '';
+      const todayKey = typeof body?.todayKey === 'string' ? body.todayKey.trim() : undefined;
+      const audToCnyRate =
+        typeof body?.audToCnyRate === 'number'
+          ? body.audToCnyRate
+          : body?.audToCnyRate !== undefined
+            ? Number(body.audToCnyRate)
+            : undefined;
+      const result = await db.claimYesterdayPetCoins(
+        { id: req.authUser!.id, username: req.authUser!.username },
+        { yesterdayKey, todayKey, audToCnyRate },
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pet:changed',
+        'pet:claim',
+        result.partner.id,
+      );
+      res.json({
+        pet: result.pet,
+        partner: result.partner,
+        earnedCoins: result.earnedCoins,
+        budgetCny: result.budgetCny,
+        spentCny: result.spentCny,
+        yesterdayKey: result.yesterdayKey,
+      });
+    } catch (err) {
+      console.error('[Pet Claim] Error:', err);
+      res.status(500).json({ error: '领取昨日金币失败' });
+    }
+  });
+
+  app.post('/api/pet/feed', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const result = await db.feedPet({
+        id: req.authUser!.id,
+        username: req.authUser!.username,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pet:changed',
+        'pet:feed',
+        result.partner.id,
+      );
+      res.json({ pet: result.pet, partner: result.partner });
+    } catch (err) {
+      console.error('[Pet Feed] Error:', err);
+      res.status(500).json({ error: '投喂失败，请稍后重试' });
+    }
+  });
+
+  app.post('/api/pet/budget', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const result = await db.setPartnerPetBudget(
+        { id: req.authUser!.id, username: req.authUser!.username },
+        { targetUserId: body?.targetUserId, dailyBudget: body?.dailyBudget },
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pet:changed',
+        'pet:budget',
+        result.partner.id,
+      );
+      res.json({ pet: result.pet, partner: result.partner });
+    } catch (err) {
+      console.error('[Pet Budget] Error:', err);
+      res.status(500).json({ error: '设置预算失败，请稍后重试' });
+    }
+  });
+
+  app.post('/api/pet/update', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const body = req.body as Record<string, unknown> | undefined;
+      const result = await db.updatePet(
+        { id: req.authUser!.id, username: req.authUser!.username },
+        { name: body?.name, itemId: body?.itemId, equip: body?.equip },
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      await notifyLocalRealtime(
+        req,
+        req.authUser!.id,
+        'pet:changed',
+        'pet:update',
+        result.partner.id,
+      );
+      res.json({ pet: result.pet, partner: result.partner });
+    } catch (err) {
+      console.error('[Pet Update] Error:', err);
+      res.status(500).json({ error: '更新宠物失败，请稍后重试' });
     }
   });
 

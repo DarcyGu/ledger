@@ -1,3 +1,12 @@
+import { sanitizeSharedPetState, type SharedPetState } from './petConfig.ts';
+import {
+  applyAdoptPet,
+  applyClaimYesterdayCoins,
+  applyFeedPet,
+  applySetPartnerBudget,
+  applyUpdatePet,
+} from './petLogic.ts';
+
 export interface UpstashEnv {
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
@@ -1180,3 +1189,188 @@ export async function createUpstashChatMessage(
     createdAt,
   };
 }
+
+function petRoomKey(userIdA: string, userIdB: string): string {
+  const [a, b] = [userIdA, userIdB].sort();
+  return `ledger:pet:${a}:${b}`;
+}
+
+async function readUpstashPet(
+  cfg: UpstashConfig,
+  userId: string,
+  partnerId: string,
+): Promise<SharedPetState | null> {
+  const raw = await redisCmd<string | null>(cfg, 'GET', petRoomKey(userId, partnerId));
+  if (!raw) return null;
+  try {
+    return sanitizeSharedPetState(JSON.parse(raw), userId, partnerId);
+  } catch {
+    return null;
+  }
+}
+
+async function writeUpstashPet(
+  cfg: UpstashConfig,
+  userId: string,
+  partnerId: string,
+  pet: SharedPetState,
+): Promise<void> {
+  await redisCmd(cfg, 'SET', petRoomKey(userId, partnerId), JSON.stringify(pet));
+}
+
+export async function getUpstashPetState(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<{ pet: SharedPetState | null; partner: PublicPartnerInfo | null }> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { pet: null, partner: null };
+  }
+  const pet = await readUpstashPet(cfg, user.id, partner.id);
+  return { pet, partner };
+}
+
+export async function adoptUpstashPet(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  rawName: unknown,
+  rawPartnerDailyBudget: unknown,
+): Promise<
+  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
+  | { ok: false; status: number; error: string }
+> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+  }
+  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const result = applyAdoptPet(
+    existing,
+    { id: user.id, username: user.username },
+    { id: partner.id, username: partner.username },
+    rawName,
+    rawPartnerDailyBudget,
+  );
+  if (!result.ok) return result;
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  return { ok: true, pet: result.pet, partner };
+}
+
+export async function claimUpstashYesterdayCoins(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  params: { yesterdayKey: string; todayKey?: string; audToCnyRate?: number },
+): Promise<
+  | {
+      ok: true;
+      pet: SharedPetState;
+      partner: PublicPartnerInfo;
+      earnedCoins: number;
+      budgetCny: number;
+      spentCny: number;
+      yesterdayKey: string;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+  }
+  const results = await redisPipeline(cfg, [
+    ['GET', petRoomKey(user.id, partner.id)],
+    ['HGETALL', expensesHashKey(user.id)],
+  ]);
+  const rawPet = results[0]?.result;
+  let existing: SharedPetState | null = null;
+  if (typeof rawPet === 'string' && rawPet) {
+    try {
+      existing = sanitizeSharedPetState(JSON.parse(rawPet), user.id, partner.id);
+    } catch {
+      existing = null;
+    }
+  }
+  const myExpenses = parseHashListResult(results[1]?.result, user, true);
+  const result = applyClaimYesterdayCoins(
+    existing,
+    { id: user.id, username: user.username },
+    myExpenses,
+    params,
+  );
+  if (!result.ok) return result;
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  return {
+    ok: true,
+    pet: result.pet,
+    partner,
+    earnedCoins: result.earnedCoins,
+    budgetCny: result.budgetCny,
+    spentCny: result.spentCny,
+    yesterdayKey: result.yesterdayKey,
+  };
+}
+
+export async function feedUpstashPet(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+): Promise<
+  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
+  | { ok: false; status: number; error: string }
+> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+  }
+  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const result = applyFeedPet(existing, { id: user.id, username: user.username });
+  if (!result.ok) return result;
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  return { ok: true, pet: result.pet, partner };
+}
+
+export async function setUpstashPartnerBudget(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  params: { targetUserId: unknown; dailyBudget: unknown },
+): Promise<
+  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
+  | { ok: false; status: number; error: string }
+> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+  }
+  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const result = applySetPartnerBudget(
+    existing,
+    { id: user.id, username: user.username },
+    { id: partner.id, username: partner.username },
+    params,
+  );
+  if (!result.ok) return result;
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  return { ok: true, pet: result.pet, partner };
+}
+
+export async function updateUpstashPet(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  params: { name?: unknown; itemId?: unknown; equip?: unknown },
+): Promise<
+  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
+  | { ok: false; status: number; error: string }
+> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
+  }
+  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const result = applyUpdatePet(
+    existing,
+    { id: user.id, username: user.username },
+    params,
+  );
+  if (!result.ok) return result;
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  return { ok: true, pet: result.pet, partner };
+}
+

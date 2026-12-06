@@ -8,13 +8,17 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from '@supaba
 import { CheckCircle2, MessageCircle, RotateCcw } from 'lucide-react';
 import {
   TAB_CLIENT_ID,
+  adoptPetApi,
+  claimYesterdayCoinsApi,
   createExpenseApi,
   createPairCodeApi,
   deleteExpenseApi,
+  feedPetApi,
   fetchAudCnyRateApi,
   fetchChatMessagesApi,
   fetchCurrentUser,
   fetchExpenses,
+  fetchPetStateApi,
   fetchRealtimeConfigApi,
   joinPairCodeApi,
   loginAccount,
@@ -22,19 +26,23 @@ import {
   markChatReadApi,
   registerAccount,
   sendChatMessageApi,
+  setPartnerBudgetApi,
   syncLocalExpensesApi,
   unpairPartnerApi,
   updateAvatarApi,
   updateExpenseApi,
+  updatePetApi,
   type AuthResponse,
   type AuthUser,
 } from './api/client';
+import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { ChatModal } from './components/ChatModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
-import { MonthCalendar, type CalendarDisplayMode } from './components/MonthCalendar';
+import { MonthCalendar } from './components/MonthCalendar';
 import { MonthSummaryModal } from './components/MonthSummaryModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PetPage } from './components/PetPage';
 import { StreakModal } from './components/StreakModal';
 import { SEED_EXPENSES } from './data/seedExpenses';
 import type {
@@ -46,6 +54,7 @@ import type {
   OwnerFilter,
   PartnerInfo,
 } from './types/expense';
+import type { SharedPetState } from './types/pet';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
 import { NO_SPEND_TITLE, computePartnerStreak, isNoSpendExpense } from './utils/streak';
@@ -162,8 +171,22 @@ function loadInitialExpenses(): Expense[] {
 }
 
 export default function App() {
-  const [todayKey] = useState(() => formatDateKey(new Date()));
+  const [todayKey, setTodayKey] = useState(() => formatDateKey(new Date()));
   const todayDate = parseDateKey(todayKey);
+
+  useEffect(() => {
+    const syncTodayKey = () => {
+      if (document.visibilityState === 'hidden') return;
+      const currentKey = formatDateKey(new Date());
+      setTodayKey((prev) => (prev === currentKey ? prev : currentKey));
+    };
+    document.addEventListener('visibilitychange', syncTodayKey);
+    window.addEventListener('focus', syncTodayKey);
+    return () => {
+      document.removeEventListener('visibilitychange', syncTodayKey);
+      window.removeEventListener('focus', syncTodayKey);
+    };
+  }, []);
 
   // Guest local storage state (default, non-blocking)
   const [localExpenses, setLocalExpenses] = useState<Expense[]>(loadInitialExpenses);
@@ -177,8 +200,7 @@ export default function App() {
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
 
-  const [calendarDisplayMode, setCalendarDisplayMode] =
-    useState<CalendarDisplayMode>('calendar');
+  const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -192,6 +214,8 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
+  const [petState, setPetState] = useState<SharedPetState | null>(null);
+  const [isLoadingPet, setIsLoadingPet] = useState(false);
 
   // Undo Delete Toast + Saved Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
@@ -469,6 +493,9 @@ export default function App() {
       setIsChatOpen(false);
       setIsLoadingChat(false);
       setLastReadChatAt(0);
+      setPetState(null);
+      setIsLoadingPet(false);
+      setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
       return;
     }
 
@@ -477,6 +504,7 @@ export default function App() {
 
     let cancelled = false;
     setIsLoadingChat(true);
+    setIsLoadingPet(true);
     fetchChatMessagesApi(authToken)
       .then((res) => {
         if (cancelled) return;
@@ -491,6 +519,20 @@ export default function App() {
       .finally(() => {
         if (!cancelled) {
           setIsLoadingChat(false);
+        }
+      });
+
+    fetchPetStateApi(authToken)
+      .then((res) => {
+        if (cancelled) return;
+        setPetState(res.pet);
+      })
+      .catch(() => {
+        // Silent load error; PetPage or background sync will retry
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingPet(false);
         }
       });
 
@@ -546,13 +588,22 @@ export default function App() {
         }
 
         if (activePartnerId) {
-          const chatRes = await fetchChatMessagesApi(authToken).catch(() => null);
+          const [chatRes, petRes] = await Promise.all([
+            fetchChatMessagesApi(authToken).catch(() => null),
+            fetchPetStateApi(authToken).catch(() => null),
+          ]);
           if (chatRes) {
             setChatMessages((prev) => mergeChatMessages(prev, chatRes.messages));
             if (typeof chatRes.lastReadAt === 'number' && chatRes.lastReadAt > 0) {
               applyServerReadAt(chatRes.lastReadAt);
             }
           }
+          if (petRes) {
+            setPetState(petRes.pet);
+          }
+        } else {
+          setPetState(null);
+          setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
         }
       } catch {
         // Silent background sync; keep current state on transient failure
@@ -709,6 +760,16 @@ export default function App() {
             }
             applyServerReadAt(payload.lastReadAt);
           })
+          .on('broadcast', { event: 'pet:changed' }, (msg) => {
+            const payload = msg?.payload as { clientId?: string | null } | undefined;
+            if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
+            if (!partnerRef.current?.id) return;
+            void fetchPetStateApi(authTokenRef.current)
+              .then((res) => {
+                setPetState(res.pet);
+              })
+              .catch(() => null);
+          })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
               if (hasSubscribedOnce || Date.now() - lastCloudSyncAtRef.current > 2000) {
@@ -810,6 +871,8 @@ export default function App() {
     setOwnerFilter('mine');
     setChatMessages([]);
     setIsChatOpen(false);
+    setPetState(null);
+    setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
     await refreshCloudExpenses(authToken);
   }, [authToken, refreshCloudExpenses]);
 
@@ -822,6 +885,62 @@ export default function App() {
     },
     [authToken, isCloudMode, markChatRead, partner?.id],
   );
+
+  const handleAdoptPet = useCallback(
+    async (name: string, partnerDailyBudget: number) => {
+      const res = await adoptPetApi(name, partnerDailyBudget, authToken);
+      setPetState(res.pet);
+    },
+    [authToken],
+  );
+
+  const handleClaimYesterdayCoins = useCallback(
+    async (yesterdayKey: string): Promise<number> => {
+      const res = await claimYesterdayCoinsApi(
+        { yesterdayKey, todayKey, audToCnyRate: audRateInfo.rate },
+        authToken,
+      );
+      setPetState(res.pet);
+      return res.earnedCoins;
+    },
+    [audRateInfo.rate, authToken, todayKey],
+  );
+
+  const handleFeedPet = useCallback(async () => {
+    const res = await feedPetApi(authToken);
+    setPetState(res.pet);
+  }, [authToken]);
+
+  const handleSetPartnerBudget = useCallback(
+    async (dailyBudget: number) => {
+      if (!partner?.id) return;
+      const res = await setPartnerBudgetApi(
+        { targetUserId: partner.id, dailyBudget },
+        authToken,
+      );
+      setPetState(res.pet);
+    },
+    [authToken, partner?.id],
+  );
+
+  const handleUpdatePet = useCallback(
+    async (payload: { name?: string; itemId?: string; equip?: boolean }) => {
+      const res = await updatePetApi(payload, authToken);
+      setPetState(res.pet);
+    },
+    [authToken],
+  );
+
+  const handleGoToDateFromPet = useCallback((dateKey: string) => {
+    const targetDate = parseDateKey(dateKey);
+    setActiveYm({
+      year: targetDate.getFullYear(),
+      monthIndex: targetDate.getMonth(),
+    });
+    setSelectedDateKey(dateKey);
+    setOwnerFilter('mine');
+    setActivePage('calendar');
+  }, []);
 
   const handleLogout = useCallback(async () => {
     for (const entry of pendingPatchRef.current.values()) {
@@ -842,6 +961,8 @@ export default function App() {
     setCloudExpenses([]);
     setChatMessages([]);
     setIsChatOpen(false);
+    setPetState(null);
+    setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
     setOwnerFilter('mine');
     setDeletedUndo(null);
   }, [authToken]);
@@ -1256,53 +1377,77 @@ export default function App() {
         isCloudMode && partner ? 'pb-24 sm:pb-24' : 'pb-[var(--safe-bottom)]'
       }`}
     >
+      <AppHeader
+        activePage={activePage}
+        showPetEntry={Boolean(isCloudMode && partner)}
+        isSummaryOpen={isSummaryOpen}
+        avatarUrl={authUser?.avatar ?? null}
+        onSelectPage={setActivePage}
+        onOpenMonthSummary={() => setIsSummaryOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
+
       <main className="flex-1 flex flex-col w-full">
-        <MonthCalendar
-          year={activeYm.year}
-          monthIndex={activeYm.monthIndex}
-          direction={monthDirection}
-          displayMode={calendarDisplayMode}
-          todayKey={todayKey}
-          selectedDateKey={selectedDateKey}
-          expenses={filteredExpenses}
-          audToCnyRate={audRateInfo.rate}
-          avatarUrl={authUser?.avatar ?? null}
-          partnerName={partner?.username}
-          ownerFilter={ownerFilter}
-          partnerStreak={partnerStreak}
-          onChangeOwnerFilter={setOwnerFilter}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenStreak={() => setIsStreakOpen(true)}
-          onChangeDisplayMode={setCalendarDisplayMode}
-          onChangeMonth={handleChangeMonth}
-          onSelectDate={handleSelectDate}
-          isSummaryOpen={isSummaryOpen}
-          onOpenMonthSummary={() => setIsSummaryOpen(true)}
-          detailPanel={
-            selectedDateKey ? (
-              <DayDetailPanel
-                dateKey={selectedDateKey}
-                todayKey={todayKey}
-                expenses={filteredExpenses}
-                audMode={audMode}
-                audToCnyRate={audRateInfo.rate}
-                ownerFilter={ownerFilter}
-                myUserId={authUser?.id}
-                myName={authUser?.username}
-                partnerId={partner?.id}
-                partnerName={partner?.username}
-                partnerAvatar={partner?.avatar ?? null}
-                onAddRow={handleAddRow}
-                onUpdateRow={handleUpdateRow}
-                onDeleteRow={handleDeleteRow}
-                onSetNoSpendDay={handleSetNoSpendDay}
-                onClearNoSpendDay={handleClearNoSpendDay}
-                onShareToChat={partner ? handleSendChatMessage : undefined}
-                onOpenChat={partner ? () => setIsChatOpen(true) : undefined}
-              />
-            ) : undefined
-          }
-        />
+        {activePage === 'pet' && isCloudMode && authUser && partner ? (
+          <PetPage
+            myUserId={authUser.id}
+            myName={authUser.username}
+            partner={partner}
+            pet={petState}
+            isLoading={isLoadingPet}
+            expenses={cloudExpenses}
+            todayKey={todayKey}
+            audToCnyRate={audRateInfo.rate}
+            onAdopt={handleAdoptPet}
+            onClaimYesterday={handleClaimYesterdayCoins}
+            onFeed={handleFeedPet}
+            onSetPartnerBudget={handleSetPartnerBudget}
+            onUpdatePet={handleUpdatePet}
+            onGoToDate={handleGoToDateFromPet}
+          />
+        ) : (
+          <MonthCalendar
+            year={activeYm.year}
+            monthIndex={activeYm.monthIndex}
+            direction={monthDirection}
+            displayMode={activePage === 'list' ? 'list' : 'calendar'}
+            todayKey={todayKey}
+            selectedDateKey={selectedDateKey}
+            expenses={filteredExpenses}
+            audToCnyRate={audRateInfo.rate}
+            partnerName={partner?.username}
+            ownerFilter={ownerFilter}
+            partnerStreak={partnerStreak}
+            onChangeOwnerFilter={setOwnerFilter}
+            onOpenStreak={() => setIsStreakOpen(true)}
+            onChangeMonth={handleChangeMonth}
+            onSelectDate={handleSelectDate}
+            detailPanel={
+              selectedDateKey ? (
+                <DayDetailPanel
+                  dateKey={selectedDateKey}
+                  todayKey={todayKey}
+                  expenses={filteredExpenses}
+                  audMode={audMode}
+                  audToCnyRate={audRateInfo.rate}
+                  ownerFilter={ownerFilter}
+                  myUserId={authUser?.id}
+                  myName={authUser?.username}
+                  partnerId={partner?.id}
+                  partnerName={partner?.username}
+                  partnerAvatar={partner?.avatar ?? null}
+                  onAddRow={handleAddRow}
+                  onUpdateRow={handleUpdateRow}
+                  onDeleteRow={handleDeleteRow}
+                  onSetNoSpendDay={handleSetNoSpendDay}
+                  onClearNoSpendDay={handleClearNoSpendDay}
+                  onShareToChat={partner ? handleSendChatMessage : undefined}
+                  onOpenChat={partner ? () => setIsChatOpen(true) : undefined}
+                />
+              ) : undefined
+            }
+          />
+        )}
       </main>
 
       <MonthSummaryModal
