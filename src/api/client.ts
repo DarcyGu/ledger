@@ -6,6 +6,7 @@ import type {
   ExpenseCurrency,
   PartnerInfo,
 } from '../types/expense';
+import type { PetClaimResponse, PetStateResponse } from '../types/pet';
 
 export interface AuthUser {
   id: string;
@@ -278,6 +279,78 @@ export function markChatReadApi(
       body: JSON.stringify(
         typeof readAt === 'number' && Number.isFinite(readAt) ? { readAt } : {},
       ),
+    },
+    token,
+  );
+}
+
+export function fetchPetStateApi(token?: string | null): Promise<PetStateResponse> {
+  return requestJson<PetStateResponse>('/api/pet', {}, token);
+}
+
+export function adoptPetApi(
+  name: string,
+  partnerDailyBudget: number,
+  token?: string | null,
+): Promise<PetStateResponse> {
+  return requestJson<PetStateResponse>(
+    '/api/pet/adopt',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name, partnerDailyBudget }),
+    },
+    token,
+  );
+}
+
+export function claimYesterdayCoinsApi(
+  payload: { yesterdayKey: string; todayKey: string; audToCnyRate: number },
+  token?: string | null,
+): Promise<PetClaimResponse> {
+  return requestJson<PetClaimResponse>(
+    '/api/pet/claim',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function feedPetApi(token?: string | null): Promise<PetStateResponse> {
+  return requestJson<PetStateResponse>(
+    '/api/pet/feed',
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+    token,
+  );
+}
+
+export function setPartnerBudgetApi(
+  payload: { targetUserId: string; dailyBudget: number },
+  token?: string | null,
+): Promise<PetStateResponse> {
+  return requestJson<PetStateResponse>(
+    '/api/pet/budget',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function updatePetApi(
+  payload: { name?: string; itemId?: string; equip?: boolean },
+  token?: string | null,
+): Promise<PetStateResponse> {
+  return requestJson<PetStateResponse>(
+    '/api/pet/update',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
     },
     token,
   );
