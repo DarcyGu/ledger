@@ -12,20 +12,182 @@
     <meta name="theme-color" content="#1a1a22" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="达西记账" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Unified Static iOS Standalone Splash Screens -->
+    <link rel="apple-touch-startup-image" href="/splash/splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-1242x2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+    <link rel="apple-touch-startup-image" href="/splash/splash-750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
+
+    <!-- Non-render-blocking Google Fonts (prevents blank screen on slow/restricted networks) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+
+    <!-- Instant Static Pre-Mount Splash Screen (Pixel-matched to iOS Launch Image) -->
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        background-color: #1a1a22;
+        color: #fbfbfa;
+      }
+
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        background-color: #1a1a22;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Noto Sans SC", sans-serif;
+        opacity: 1;
+        transition: opacity 220ms ease-out;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      #app-splash.is-hiding {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .daxi-splash-lockup {
+        position: relative;
+        width: 220px;
+        height: 240px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        background: radial-gradient(circle at 50% 80px, rgba(16, 185, 129, 0.14), transparent 56%);
+      }
+
+      .daxi-splash-badge {
+        position: relative;
+        margin-top: 41px;
+        width: 78px;
+        height: 78px;
+        border-radius: 22px;
+        background-color: #24242f;
+        border: 1px solid #38384a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .daxi-splash-dot {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        width: 7px;
+        height: 7px;
+        border-radius: 9999px;
+        background-color: #10b981;
+      }
+
+      .daxi-splash-title {
+        margin-top: 22px;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: #fbfbfa;
+        line-height: 1.25;
+      }
+
+      .daxi-splash-sub {
+        margin-top: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.14em;
+        color: #94a3b8;
+        line-height: 1.25;
+      }
+
+      #app-splash-retry {
+        position: absolute;
+        bottom: max(env(safe-area-inset-bottom, 0px) + 48px, 64px);
+        display: none;
+        padding: 9px 18px;
+        border-radius: 9999px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background-color: #2a2a36;
+        color: #fbfbfa;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      #app-splash-retry.is-visible {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #app-splash {
+          transition: none !important;
+        }
+      }
+    </style>
   </head>
   <body class="bg-[#1a1a22] text-[#fbfbfa] antialiased selection:bg-emerald-600 selection:text-white">
+    <div id="app-splash" aria-label="达西记账">
+      <div class="daxi-splash-lockup">
+        <div class="daxi-splash-badge">
+          <span class="daxi-splash-dot" aria-hidden="true"></span>
+          <svg viewBox="0 0 64 64" width="42" height="42" aria-hidden="true">
+            <path
+              d="M21 17L32 32L43 17M32 32V49M21 35.5H43M21 42.5H43"
+              fill="none"
+              stroke="#fbfbfa"
+              stroke-width="4.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <div class="daxi-splash-title">达西记账</div>
+        <div class="daxi-splash-sub">月历 · 极简记账</div>
+      </div>
+      <button id="app-splash-retry" type="button" onclick="window.location.reload()">
+        加载较慢，点击刷新
+      </button>
+    </div>
+
     <div id="root"></div>
+    <script>
+      window.setTimeout(function () {
+        var btn = document.getElementById('app-splash-retry');
+        var splash = document.getElementById('app-splash');
+        if (btn && splash && splash.dataset.dismissed !== 'true') {
+          btn.classList.add('is-visible');
+        }
+      }, 7000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-
