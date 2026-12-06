@@ -28,7 +28,15 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       return jsonResponse({ error: '请先登录' }, 401);
     }
 
-    const result = await feedUpstashPet(cfg, auth.user);
+    let mode: unknown;
+    try {
+      const body = (await context.request.json()) as Record<string, unknown>;
+      mode = body?.mode;
+    } catch {
+      mode = undefined;
+    }
+
+    const result = await feedUpstashPet(cfg, auth.user, { mode });
     if (!result.ok) {
       return jsonResponse({ error: result.error }, result.status);
     }
@@ -46,7 +54,17 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       reason: 'pet:feed',
     });
 
-    return jsonResponse({ pet: result.pet, partner: result.partner }, 200);
+    return jsonResponse(
+      {
+        pet: result.pet,
+        partner: result.partner,
+        feedCount: result.feedCount,
+        spentCoins: result.spentCoins,
+        gainedExp: result.gainedExp,
+        leveledUp: result.leveledUp,
+      },
+      200,
+    );
   } catch (err) {
     console.error('[Edge Pet Feed] Error:', err);
     return jsonResponse({ error: '投喂失败，请稍后重试' }, 500);

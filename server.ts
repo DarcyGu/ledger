@@ -960,10 +960,13 @@ async function startServer() {
       return;
     }
     try {
-      const result = await db.feedPet({
-        id: req.authUser!.id,
-        username: req.authUser!.username,
-      });
+      const result = await db.feedPet(
+        {
+          id: req.authUser!.id,
+          username: req.authUser!.username,
+        },
+        { mode: req.body?.mode },
+      );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
         return;
@@ -975,7 +978,14 @@ async function startServer() {
         'pet:feed',
         result.partner.id,
       );
-      res.json({ pet: result.pet, partner: result.partner });
+      res.json({
+        pet: result.pet,
+        partner: result.partner,
+        feedCount: result.feedCount,
+        spentCoins: result.spentCoins,
+        gainedExp: result.gainedExp,
+        leveledUp: result.leveledUp,
+      });
     } catch (err) {
       console.error('[Pet Feed] Error:', err);
       res.status(500).json({ error: '投喂失败，请稍后重试' });

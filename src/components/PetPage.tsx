@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   CalendarPlus,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
+  EXP_INCREMENT_PER_LEVEL,
   FEED_COST_COINS,
   FEED_GAIN_EXP,
   MAX_ACTION_HISTORY,
@@ -22,6 +23,7 @@ import {
   computePetLevel,
   parsePetBudget,
   type PetCatalogCategory,
+  type PetFeedResponse,
   type SharedPetState,
 } from '../types/pet';
 import { getExpenseCnyAmount } from '../utils/currency';
@@ -40,7 +42,7 @@ interface PetPageProps {
   audToCnyRate: number;
   onAdopt: (name: string, partnerDailyBudget: number) => Promise<void>;
   onClaimYesterday: (yesterdayKey: string) => Promise<number>;
-  onFeed: () => Promise<void>;
+  onFeed: (mode?: 'once' | 'all') => Promise<PetFeedResponse>;
   onSetPartnerBudget: (dailyBudget: number) => Promise<void>;
   onUpdatePet: (payload: { name?: string; itemId?: string; equip?: boolean }) => Promise<void>;
   onGoToDate: (dateKey: string) => void;
@@ -79,6 +81,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   const yesterdayKey = useMemo(() => addDaysToKey(todayKey, -1), [todayKey]);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const historyListRef = useRef<HTMLUListElement | null>(null);
+  const firstHistoryItemRef = useRef<HTMLLIElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
 
   const [adoptName, setAdoptName] = useState('');
@@ -92,7 +95,12 @@ export const PetPage: React.FC<PetPageProps> = ({
   const [partnerBudgetInput, setPartnerBudgetInput] = useState<string>('');
   const [isEditingPartnerBudget, setIsEditingPartnerBudget] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [isHistoryOverflow, setIsHistoryOverflow] = useState(false);
+  const [historyBounds, setHistoryBounds] = useState<{ first: number; full: number }>({
+    first: 0,
+    full: 0,
+  });
+  const [canAnimateHistory, setCanAnimateHistory] = useState(false);
+  const [, setTimeTick] = useState(0);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [inlineFeedback, setInlineFeedback] = useState<string | null>(null);
@@ -200,23 +208,63 @@ export const PetPage: React.FC<PetPageProps> = ({
     return pet.lastAction ? [pet.lastAction] : [];
   }, [pet]);
 
-  useEffect(() => {
-    const el = historyListRef.current;
-    if (!el) {
-      setIsHistoryOverflow(false);
+  useLayoutEffect(() => {
+    const listEl = historyListRef.current;
+    const firstEl = firstHistoryItemRef.current;
+    if (!listEl || !firstEl) {
+      setHistoryBounds({ first: 0, full: 0 });
       return;
     }
-    const updateOverflow = () => {
-      setIsHistoryOverflow(el.scrollHeight > 22);
+
+    const measure = () => {
+      const nextFirst = Math.ceil(firstEl.getBoundingClientRect().height);
+      const nextFull = Math.ceil(listEl.scrollHeight);
+      setHistoryBounds((prev) =>
+        prev.first === nextFirst && prev.full === nextFull
+          ? prev
+          : { first: nextFirst, full: nextFull },
+      );
     };
-    updateOverflow();
+
+    measure();
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(updateOverflow);
-    observer.observe(el);
+    const observer = new ResizeObserver(measure);
+    observer.observe(listEl);
+    observer.observe(firstEl);
     return () => observer.disconnect();
   }, [actionHistory]);
 
-  const canExpandHistory = actionHistory.length > 1 || isHistoryOverflow;
+  useEffect(() => {
+    if (actionHistory.length <= 1) {
+      setCanAnimateHistory(false);
+      setIsHistoryOpen(false);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      setCanAnimateHistory(true);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [actionHistory.length]);
+
+  useEffect(() => {
+    if (actionHistory.length === 0) return;
+    const timer = window.setInterval(() => {
+      setTimeTick((t) => t + 1);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [actionHistory.length]);
+
+  const canExpandHistory = actionHistory.length > 1;
+  const hasMeasuredHistory = historyBounds.first > 0 && historyBounds.full > 0;
+  const targetHistoryHeight: number | 'auto' = !canExpandHistory
+    ? 'auto'
+    : isHistoryOpen
+      ? hasMeasuredHistory
+        ? historyBounds.full
+        : 'auto'
+      : hasMeasuredHistory
+        ? historyBounds.first
+        : 20;
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     if (busyAction) return;
@@ -289,11 +337,23 @@ export const PetPage: React.FC<PetPageProps> = ({
     });
   };
 
-  const handleFeed = () => {
-    void runAction('feed', async () => {
-      await onFeed();
+  const handleFeed = (mode: 'once' | 'all') => {
+    void runAction(`feed-${mode}`, async () => {
+      const res = await onFeed(mode);
       setHappyPulseKey((k) => k + 1);
-      setInlineFeedback(`投喂成功，成长值 +${FEED_GAIN_EXP}`);
+      if (res.feedCount > 1) {
+        setInlineFeedback(
+          res.leveledUp && res.pet
+            ? `一键投喂 ${res.feedCount} 次，成长值 +${res.gainedExp}，升至 Lv.${res.pet.level}`
+            : `一键投喂 ${res.feedCount} 次，成长值 +${res.gainedExp}`,
+        );
+      } else {
+        setInlineFeedback(
+          res.leveledUp && res.pet
+            ? `投喂成功，成长值 +${res.gainedExp}，升至 Lv.${res.pet.level}`
+            : `投喂成功，成长值 +${res.gainedExp}`,
+        );
+      }
     });
   };
 
@@ -536,7 +596,9 @@ export const PetPage: React.FC<PetPageProps> = ({
     100,
     Math.round((levelInfo.expInLevel / levelInfo.expForNextLevel) * 100),
   );
-  const canFeed = pet.coins >= FEED_COST_COINS;
+  const maxFeedCount = Math.floor(pet.coins / FEED_COST_COINS);
+  const canFeed = maxFeedCount >= 1;
+  const feedAllCost = maxFeedCount * FEED_COST_COINS;
 
   return (
     <section
@@ -680,28 +742,45 @@ export const PetPage: React.FC<PetPageProps> = ({
 
           {/* Feed & Co-Play Card */}
           <div className="bg-[#fbfbfa] text-slate-900 rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-3">
+            <div className="space-y-3">
               <div>
                 <div className="text-sm font-bold text-slate-900">喂食互动</div>
                 <div className="text-xs text-slate-500 font-num mt-0.5">
-                  每次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}
+                  每次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP} · 每级所需 +{EXP_INCREMENT_PER_LEVEL}
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={!canFeed || busyAction !== null}
-                onClick={handleFeed}
-                className="min-h-[44px] px-4 rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors shrink-0"
-              >
-                <Fish className="w-4 h-4 shrink-0" />
-                <span>
-                  {busyAction === 'feed'
-                    ? '投喂中...'
-                    : canFeed
-                      ? `投喂 (-${FEED_COST_COINS})`
-                      : '金币不足'}
-                </span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!canFeed || busyAction !== null}
+                  onClick={() => handleFeed('once')}
+                  className="min-h-[44px] px-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
+                >
+                  <Fish className="w-4 h-4 shrink-0" />
+                  <span>
+                    {busyAction === 'feed-once'
+                      ? '投喂中...'
+                      : canFeed
+                        ? `投喂 (-${FEED_COST_COINS})`
+                        : '金币不足'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canFeed || busyAction !== null}
+                  onClick={() => handleFeed('all')}
+                  className="min-h-[44px] px-3 rounded-2xl bg-slate-900 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>
+                    {busyAction === 'feed-all'
+                      ? '投喂中...'
+                      : canFeed
+                        ? `一键投喂 (-${feedAllCost})`
+                        : '一键投喂'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             {actionHistory.length > 0 && (
@@ -709,10 +788,10 @@ export const PetPage: React.FC<PetPageProps> = ({
                 <motion.div
                   initial={false}
                   animate={{
-                    height: !canExpandHistory || isHistoryOpen ? 'auto' : 20,
+                    height: targetHistoryHeight,
                   }}
                   transition={
-                    prefersReducedMotion
+                    !canAnimateHistory || prefersReducedMotion
                       ? { duration: 0 }
                       : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
                   }
@@ -722,6 +801,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                     {actionHistory.map((entry, idx) => (
                       <li
                         key={`${entry.createdAt}-${entry.actorId}-${idx}`}
+                        ref={idx === 0 ? firstHistoryItemRef : undefined}
                         className="flex items-start justify-between gap-3 text-xs text-slate-600 leading-5"
                       >
                         <span className="min-w-0 break-words">
@@ -740,7 +820,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                     type="button"
                     onClick={() => setIsHistoryOpen((open) => !open)}
                     aria-expanded={isHistoryOpen}
-                    className="mt-1.5 inline-flex items-center text-xs font-medium text-emerald-600 active:opacity-70 transition-opacity"
+                    className="mt-2 inline-flex items-center text-xs font-medium text-emerald-600 active:opacity-70 transition-opacity"
                   >
                     {isHistoryOpen ? '收起' : '显示更多'}
                   </button>

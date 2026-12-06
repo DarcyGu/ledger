@@ -54,7 +54,7 @@ import type {
   OwnerFilter,
   PartnerInfo,
 } from './types/expense';
-import type { SharedPetState } from './types/pet';
+import type { PetFeedResponse, SharedPetState } from './types/pet';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
 import { NO_SPEND_TITLE, computePartnerStreak, isNoSpendExpense } from './utils/streak';
@@ -906,10 +906,14 @@ export default function App() {
     [audRateInfo.rate, authToken, todayKey],
   );
 
-  const handleFeedPet = useCallback(async () => {
-    const res = await feedPetApi(authToken);
-    setPetState(res.pet);
-  }, [authToken]);
+  const handleFeedPet = useCallback(
+    async (mode: 'once' | 'all' = 'once'): Promise<PetFeedResponse> => {
+      const res = await feedPetApi({ mode }, authToken);
+      setPetState(res.pet);
+      return res;
+    },
+    [authToken],
+  );
 
   const handleSetPartnerBudget = useCallback(
     async (dailyBudget: number) => {

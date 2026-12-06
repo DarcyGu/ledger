@@ -1312,8 +1312,17 @@ export async function claimUpstashYesterdayCoins(
 export async function feedUpstashPet(
   cfg: UpstashConfig,
   user: StoredUserRecord,
+  params?: { mode?: unknown },
 ): Promise<
-  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
+  | {
+      ok: true;
+      pet: SharedPetState;
+      partner: PublicPartnerInfo;
+      feedCount: number;
+      spentCoins: number;
+      gainedExp: number;
+      leveledUp: boolean;
+    }
   | { ok: false; status: number; error: string }
 > {
   const partner = await getPartnerInfo(cfg, user);
@@ -1321,10 +1330,18 @@ export async function feedUpstashPet(
     return { ok: false, status: 400, error: '请先绑定双人共享账号' };
   }
   const existing = await readUpstashPet(cfg, user.id, partner.id);
-  const result = applyFeedPet(existing, { id: user.id, username: user.username });
+  const result = applyFeedPet(existing, { id: user.id, username: user.username }, params);
   if (!result.ok) return result;
   await writeUpstashPet(cfg, user.id, partner.id, result.pet);
-  return { ok: true, pet: result.pet, partner };
+  return {
+    ok: true,
+    pet: result.pet,
+    partner,
+    feedCount: result.feedCount,
+    spentCoins: result.spentCoins,
+    gainedExp: result.gainedExp,
+    leveledUp: result.leveledUp,
+  };
 }
 
 export async function setUpstashPartnerBudget(

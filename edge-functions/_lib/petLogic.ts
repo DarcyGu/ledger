@@ -199,11 +199,18 @@ export function applyClaimYesterdayCoins(
 export function applyFeedPet(
   existingPet: SharedPetState | null,
   actor: PetActorInfo,
-): PetMutationResult {
+  params?: { mode?: unknown },
+): PetMutationResult<{
+  feedCount: number;
+  spentCoins: number;
+  gainedExp: number;
+  leveledUp: boolean;
+}> {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
   }
-  if (existingPet.coins < FEED_COST_COINS) {
+  const maxAffordableFeeds = Math.floor(existingPet.coins / FEED_COST_COINS);
+  if (maxAffordableFeeds < 1) {
     return {
       ok: false,
       status: 400,
@@ -211,28 +218,47 @@ export function applyFeedPet(
     };
   }
 
-  const nextExp = existingPet.exp + FEED_GAIN_EXP;
+  const isFeedAll = params?.mode === 'all';
+  const feedCount = isFeedAll ? maxAffordableFeeds : 1;
+  const spentCoins = feedCount * FEED_COST_COINS;
+  const gainedExp = feedCount * FEED_GAIN_EXP;
+
+  const nextExp = existingPet.exp + gainedExp;
   const levelInfo = computePetLevel(nextExp);
   const leveledUp = levelInfo.level > existingPet.level;
   const nowIso = new Date().toISOString();
 
+  const summary =
+    feedCount > 1
+      ? leveledUp
+        ? `一键投喂了 ${feedCount} 次小鱼干，「${existingPet.name}」升到了 Lv.${levelInfo.level}`
+        : `一键投喂了 ${feedCount} 次小鱼干 (+${gainedExp} 成长值)`
+      : leveledUp
+        ? `投喂了小鱼干，「${existingPet.name}」升到了 Lv.${levelInfo.level}`
+        : `投喂了小鱼干 (+${gainedExp} 成长值)`;
+
   const nextPet: SharedPetState = {
     ...existingPet,
-    coins: existingPet.coins - FEED_COST_COINS,
+    coins: existingPet.coins - spentCoins,
     exp: nextExp,
     level: levelInfo.level,
-    totalFeeds: existingPet.totalFeeds + 1,
+    totalFeeds: existingPet.totalFeeds + feedCount,
     ...buildActionHistory(existingPet, {
       actorId: actor.id,
       actorName: actor.username,
-      summary: leveledUp
-        ? `投喂了小鱼干，「${existingPet.name}」升到了 Lv.${levelInfo.level}`
-        : `投喂了小鱼干 (+${FEED_GAIN_EXP} 成长值)`,
+      summary,
       createdAt: nowIso,
     }),
   };
 
-  return { ok: true, pet: nextPet };
+  return {
+    ok: true,
+    pet: nextPet,
+    feedCount,
+    spentCoins,
+    gainedExp,
+    leveledUp,
+  };
 }
 
 export function applySetPartnerBudget(

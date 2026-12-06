@@ -47,8 +47,9 @@ export const PET_SPECIES = 'siamese' as const;
 export const MIN_DAILY_BUDGET_CNY = 1;
 export const MAX_DAILY_BUDGET_CNY = 99999;
 export const FEED_COST_COINS = 10;
-export const FEED_GAIN_EXP = 20;
+export const FEED_GAIN_EXP = 10;
 export const EXP_PER_LEVEL = 100;
+export const EXP_INCREMENT_PER_LEVEL = 50;
 export const MAX_PET_NAME_LENGTH = 16;
 export const MAX_ACTION_HISTORY = 10;
 
@@ -132,6 +133,11 @@ export const PET_CATALOG_MAP = new Map<string, PetCatalogItem>(
   PET_CATALOG.map((item) => [item.id, item]),
 );
 
+export function getExpRequiredForLevel(level: number): number {
+  const safeLevel = Number.isFinite(level) && level >= 1 ? Math.floor(level) : 1;
+  return EXP_PER_LEVEL + (safeLevel - 1) * EXP_INCREMENT_PER_LEVEL;
+}
+
 export function computePetLevel(exp: number): {
   level: number;
   expInLevel: number;
@@ -139,8 +145,14 @@ export function computePetLevel(exp: number): {
   stageLabel: string;
 } {
   const safeExp = Number.isFinite(exp) && exp > 0 ? Math.floor(exp) : 0;
-  const level = Math.floor(safeExp / EXP_PER_LEVEL) + 1;
-  const expInLevel = safeExp % EXP_PER_LEVEL;
+  let level = 1;
+  let remaining = safeExp;
+  let required = getExpRequiredForLevel(level);
+  while (remaining >= required && level < 999) {
+    remaining -= required;
+    level += 1;
+    required = getExpRequiredForLevel(level);
+  }
   let stageLabel = '奶猫阶段';
   if (level >= 6) {
     stageLabel = '优雅暹罗';
@@ -149,8 +161,8 @@ export function computePetLevel(exp: number): {
   }
   return {
     level,
-    expInLevel,
-    expForNextLevel: EXP_PER_LEVEL,
+    expInLevel: remaining,
+    expForNextLevel: required,
     stageLabel,
   };
 }
