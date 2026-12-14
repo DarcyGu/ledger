@@ -158,6 +158,11 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      let didClientTimeout = false;
+      const timeoutTimer = window.setTimeout(() => {
+        didClientTimeout = true;
+        controller.abort();
+      }, 28_000);
 
       setLoading(true);
       setError(null);
@@ -182,22 +187,26 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
           const contentType = response.headers.get('content-type') || '';
           const isJson = contentType.toLowerCase().includes('application/json');
-          const payload = isJson
-            ? ((await response.json().catch(() => null)) as {
+          const rawText = isJson ? await response.text().catch(() => '') : '';
+          let payload: { summary?: MonthlyAiSummary; error?: string } | null = null;
+          if (rawText.trim()) {
+            try {
+              payload = JSON.parse(rawText.trim()) as {
                 summary?: MonthlyAiSummary;
                 error?: string;
-              } | null)
-            : null;
-          return { response, isJson, payload };
+              };
+            } catch {
+              payload = null;
+            }
+          }
+          return { response, isJson: Boolean(isJson && payload), payload };
         };
 
         let result = await postSummary('/api/ai/edge-summary');
         const missingKeyError = result.payload?.error?.includes('未检测到 ARK_API_KEY');
         const shouldTryMonthlyFallback =
           !missingKeyError &&
-          (result.response.status === 404 ||
-            result.response.status === 405 ||
-            !result.isJson);
+          (result.response.status === 404 || result.response.status === 405);
 
         if (shouldTryMonthlyFallback) {
           const monthlyResult = await postSummary('/api/ai/monthly-summary').catch(() => null);
@@ -237,10 +246,15 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
         });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
+          if (didClientTimeout) {
+            setError('AI 分析响应超时，请点击重试');
+            setLoading(false);
+          }
           return;
         }
         setError(err instanceof Error ? err.message : 'AI 分析失败，请稍后重试');
       } finally {
+        window.clearTimeout(timeoutTimer);
         if (!controller.signal.aborted) {
           setLoading(false);
         }

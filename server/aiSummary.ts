@@ -158,15 +158,20 @@ export async function generateMonthlyConsumptionSummary(
     }
   }
 
+  const groupedItems = new Map<string, string[]>();
+  for (const item of sortedExpenses) {
+    const list = groupedItems.get(item.date);
+    const label = `${item.title}¥${item.amount}`;
+    if (list) {
+      list.push(label);
+    } else {
+      groupedItems.set(item.date, [label]);
+    }
+  }
+
   const dailyGroupedLines = Array.from(dayTotals.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, daySum]) => {
-      const itemsText = sortedExpenses
-        .filter((e) => e.date === date)
-        .map((e) => `${e.title} ¥${e.amount}`)
-        .join('、');
-      return `${date}（日合计 ¥${daySum}）：${itemsText}`;
-    })
+    .map(([date, daySum]) => `${date}(¥${daySum}): ${(groupedItems.get(date) ?? []).join('、')}`)
     .join('\n');
 
   const prevCompareText =
@@ -177,115 +182,85 @@ export async function generateMonthlyConsumptionSummary(
       : '上月无对比数据';
 
   const systemPrompt = [
-    '你是一位理性、克制、擅长洞察日常消费习惯的中文个人财务分析助手。',
-    '请严格基于提供的记账明细进行客观归类与总结，不要编造不存在的金额或消费项目。',
-    '分类原则：合并为 3 到 6 个清晰的消费类别（例如：餐饮饮食、零食饮品、日用个护、服饰穿搭、休闲娱乐、交通出行、其他支出），各类别金额之和应尽量等于本月总支出，percentage 为占总支出的百分比（0-100 保留一位小数）。',
-    '语言风格：简洁、自然、实用、无废话；highlights 写 3 到 4 条具体观察（引用真实日期、品名与金额）；suggestions 写 2 到 3 条贴合本账单习惯的可执行建议。',
-    '【极度重要】你必须只输出标准的 JSON 格式对象，不要包含任何 markdown 代码块符号（如 ```json 或 ```），直接输出纯 JSON 字符串，结构如下：',
-    '{',
-    '  "headline": "...",',
-    '  "overview": "...",',
-    '  "categories": [{"name": "...", "total": 0, "percentage": 0.0, "items": ["..."]}],',
-    '  "highlights": ["..."],',
-    '  "suggestions": ["..."]',
-    '}',
+    '你是极简中文个人财务分析助手，严格基于提供的数据输出纯 JSON，不要输出 markdown 代码块。',
+    '要求：3-5个清晰类别（金额之和尽量等于本月总支出，percentage 保留一位小数，items 每类最多3个）；headline 15字以内；overview 1-2句；highlights 3条具体观察（含真实日期、品名、金额）；suggestions 2条简短可执行建议。',
+    'JSON结构：{"headline":"","overview":"","categories":[{"name":"","total":0,"percentage":0.0,"items":[""]}],"highlights":[""],"suggestions":[""]}',
   ].join('\n');
 
   const userPrompt = [
-    `请分析「${input.monthLabel}」的个人记账消费数据并输出结构化月度消费总结：`,
-    `本月总支出：¥${total}`,
-    `记账天数：${dayTotals.size} 天，共 ${sortedExpenses.length} 笔`,
-    `最高消费日：${peakDay.date}（¥${peakDay.total}）`,
-    `单笔最高：${topSingle.title}（${topSingle.date}，¥${topSingle.amount}）`,
-    prevCompareText,
-    '',
-    '每日明细：',
+    `分析「${input.monthLabel}」个人消费并输出JSON：`,
+    `总支出¥${total}，${dayTotals.size}天${sortedExpenses.length}笔；最高日${peakDay.date}(¥${peakDay.total})；单笔最高${topSingle.title}(${topSingle.date},¥${topSingle.amount})；${prevCompareText}`,
+    '明细：',
     dailyGroupedLines,
   ].join('\n');
 
   const thinkingOffConfigs: Array<Record<string, unknown>> = [
+    { thinking: { type: 'disabled' }, reasoning_effort: 'none' },
+    { thinking: { type: 'disabled' }, reasoning_effort: 'minimal' },
     { thinking: { type: 'disabled' } },
-    { reasoning_effort: 'minimal' },
     { reasoning_effort: 'none' },
+    { reasoning_effort: 'minimal' },
   ];
 
   let rawText = '';
-  const maxAttempts = 2;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const callArk = (thinkingConfig: Record<string, unknown>) =>
-        fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(22_000) : undefined,
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-            temperature: 0.3,
-            max_tokens: 1200,
-            response_format: { type: 'json_object' },
-            ...thinkingConfig,
-          }),
-        });
+  const callArk = (thinkingConfig: Record<string, unknown>) =>
+    fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(20_000) : undefined,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0.3,
+        max_tokens: 750,
+        response_format: { type: 'json_object' },
+        ...thinkingConfig,
+      }),
+    });
 
-      let resp = await callArk(thinkingOffConfigs[0]);
-      for (let i = 1; i < thinkingOffConfigs.length && resp.status === 400; i++) {
-        const errBody = await resp.text().catch(() => '');
-        const lower = errBody.toLowerCase();
-        if (
-          lower.includes('thinking') ||
-          lower.includes('reasoning_effort') ||
-          lower.includes('minimal') ||
-          lower.includes('invalid combination')
-        ) {
-          resp = await callArk(thinkingOffConfigs[i]);
-        } else {
-          const err = new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
-          (err as Error & { statusCode?: number }).statusCode = resp.status;
-          throw err;
-        }
-      }
-
-      if (!resp.ok) {
-        const errBody = await resp.text().catch(() => '');
-        const trimmed = errBody.trim();
-        const message =
-          trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')
-            ? resp.status === 504
-              ? 'AI 分析请求超时（504），请点击重试。'
-              : `AI 服务网关异常（${resp.status}），请稍后重试。`
-            : `火山方舟 API 请求失败 (${resp.status}): ${trimmed || resp.statusText}`;
-        const err = new Error(message);
-        (err as Error & { statusCode?: number }).statusCode = resp.status;
-        throw err;
-      }
-
-      const data = (await resp.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      rawText = data.choices?.[0]?.message?.content?.trim() ?? '';
-      if (rawText) break;
-    } catch (err) {
-      const errObj = err as { statusCode?: number; cause?: { code?: string }; message?: string };
-      const status = errObj?.statusCode;
-      if ((status && status >= 400 && status < 500 && status !== 429) || attempt === maxAttempts) {
-        const causeCode = errObj?.cause?.code;
-        if (causeCode && errObj?.message && !errObj.message.includes(causeCode)) {
-          const wrapped = new Error(`${errObj.message} (${causeCode})`) as Error & { statusCode?: number };
-          wrapped.statusCode = status ?? (causeCode === 'ETIMEDOUT' ? 504 : 500);
-          throw wrapped;
-        }
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 800));
+  let resp = await callArk(thinkingOffConfigs[0]);
+  for (let i = 1; i < thinkingOffConfigs.length && resp.status === 400; i++) {
+    const errBody = await resp.text().catch(() => '');
+    const lower = errBody.toLowerCase();
+    if (
+      lower.includes('thinking') ||
+      lower.includes('reasoning_effort') ||
+      lower.includes('minimal') ||
+      lower.includes('none') ||
+      lower.includes('invalid combination')
+    ) {
+      resp = await callArk(thinkingOffConfigs[i]);
+    } else {
+      const err = new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
+      (err as Error & { statusCode?: number }).statusCode = resp.status;
+      throw err;
     }
   }
+
+  if (!resp.ok) {
+    const errBody = await resp.text().catch(() => '');
+    const trimmed = errBody.trim();
+    const message =
+      trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')
+        ? resp.status === 504
+          ? 'AI 分析请求超时（504），请点击重试。'
+          : `AI 服务网关异常（${resp.status}），请稍后重试。`
+        : `火山方舟 API 请求失败 (${resp.status}): ${trimmed || resp.statusText}`;
+    const err = new Error(message);
+    (err as Error & { statusCode?: number }).statusCode = resp.status;
+    throw err;
+  }
+
+  const data = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  rawText = data.choices?.[0]?.message?.content?.trim() ?? '';
 
   if (!rawText) {
     throw new Error('火山方舟 AI 未返回有效响应，请稍后重试。');
