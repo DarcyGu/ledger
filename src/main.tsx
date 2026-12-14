@@ -5,7 +5,14 @@ import App from './App.tsx';
 import { ToastProvider } from './components/BottomToast';
 import './index.css';
 
-registerSW({ immediate: true });
+if (import.meta.env.PROD) {
+  registerSW({ immediate: true });
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+    .catch(() => {});
+}
 
 function dismissAppSplash(): void {
   const splash = document.getElementById('app-splash');

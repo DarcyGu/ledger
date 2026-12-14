@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { Pool } from 'pg';
-import { sanitizeSharedPetState, type SharedPetState } from '../edge-functions/_lib/petConfig.ts';
+import {
+  DEFAULT_COIN_LEDGER_PAGE_SIZE,
+  MAX_COIN_LEDGER_PAGE_SIZE,
+  sanitizeSharedPetState,
+  type PetCoinLedgerEntry,
+  type SharedPetState,
+} from '../edge-functions/_lib/petConfig.ts';
 import {
   applyAdoptPet,
   applyClaimYesterdayCoins,
@@ -195,6 +201,15 @@ export interface LedgerDatabase {
   ): Promise<
     { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
   >;
+  listPetCoinLedger(
+    user: { id: string; username: string },
+    options?: { limit?: number; offset?: number },
+  ): Promise<{
+    entries: PetCoinLedgerEntry[];
+    total: number;
+    hasMore: boolean;
+    partner: PartnerInfo | null;
+  }>;
 }
 
 const ENV_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
@@ -247,6 +262,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
   >();
   private readonly chatReadMap = new Map<string, number>();
   private readonly petRooms = new Map<string, SharedPetState>();
+  private readonly petCoinLedgers = new Map<string, PetCoinLedgerEntry[]>();
 
   async init(): Promise<void> {
     // No initialization needed for in-memory preview fallback
@@ -643,6 +659,43 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     return `${a}:${b}`;
   }
 
+  private appendPetCoinEntry(key: string, entry?: PetCoinLedgerEntry): void {
+    if (!entry) return;
+    const prev = this.petCoinLedgers.get(key) ?? [];
+    this.petCoinLedgers.set(key, [entry, ...prev]);
+  }
+
+  async listPetCoinLedger(
+    user: { id: string; username: string },
+    options: { limit?: number; offset?: number } = {},
+  ): Promise<{
+    entries: PetCoinLedgerEntry[];
+    total: number;
+    hasMore: boolean;
+    partner: PartnerInfo | null;
+  }> {
+    const partner = await this.getPartnerInfo(user.id);
+    if (!partner) return { entries: [], total: 0, hasMore: false, partner: null };
+    const rawLimit =
+      typeof options.limit === 'number' && Number.isFinite(options.limit)
+        ? options.limit
+        : DEFAULT_COIN_LEDGER_PAGE_SIZE;
+    const rawOffset =
+      typeof options.offset === 'number' && Number.isFinite(options.offset)
+        ? options.offset
+        : 0;
+    const safeLimit = Math.max(1, Math.min(MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
+    const safeOffset = Math.max(0, Math.floor(rawOffset));
+    const list = this.petCoinLedgers.get(this.petPairKey(user.id, partner.id)) ?? [];
+    const entries = list.slice(safeOffset, safeOffset + safeLimit);
+    return {
+      entries,
+      total: list.length,
+      hasMore: safeOffset + entries.length < list.length,
+      partner,
+    };
+  }
+
   async getPetState(user: {
     id: string;
     username: string;
@@ -700,6 +753,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const result = applyClaimYesterdayCoins(existing, user, myExpenses, params);
     if (!result.ok) return result;
     this.petRooms.set(key, result.pet);
+    this.appendPetCoinEntry(key, result.coinEntry);
     return {
       ok: true,
       pet: result.pet,
@@ -735,6 +789,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const result = applyFeedPet(existing, user, params);
     if (!result.ok) return result;
     this.petRooms.set(key, result.pet);
+    this.appendPetCoinEntry(key, result.coinEntry);
     return {
       ok: true,
       pet: result.pet,
@@ -779,6 +834,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const result = applyUpdatePet(existing, user, params);
     if (!result.ok) return result;
     this.petRooms.set(key, result.pet);
+    this.appendPetCoinEntry(key, result.coinEntry);
     return { ok: true, pet: result.pet, partner };
   }
 }
@@ -1243,6 +1299,10 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
     return { pet: null, partner: null };
   }
 
+  async listPetCoinLedger() {
+    return { entries: [], total: 0, hasMore: false, partner: null };
+  }
+
   async adoptPet() {
     return { ok: false as const, status: 501, error: '当前数据库模式暂不支持双人宠物，请配置 Upstash Redis' };
   }
@@ -1636,6 +1696,10 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
 
   async getPetState() {
     return { pet: null, partner: null };
+  }
+
+  async listPetCoinLedger() {
+    return { entries: [], total: 0, hasMore: false, partner: null };
   }
 
   async adoptPet() {

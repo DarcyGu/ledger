@@ -399,7 +399,12 @@ async function generateSummary(
   ].join('\n');
 
   const endpoint = `${baseURL.replace(/\/+$/, '')}/chat/completions`;
-  const buildBody = (withThinkingDisabled: boolean) =>
+  const thinkingOffConfigs: Array<Record<string, unknown>> = [
+    { thinking: { type: 'disabled' } },
+    { reasoning_effort: 'minimal' },
+    { reasoning_effort: 'none' },
+  ];
+  const buildBody = (thinkingConfig: Record<string, unknown>) =>
     JSON.stringify({
       model,
       messages: [
@@ -410,7 +415,7 @@ async function generateSummary(
       max_tokens: 1200,
       stream: true,
       response_format: { type: 'json_object' },
-      ...(withThinkingDisabled ? { thinking: { type: 'disabled' } } : {}),
+      ...thinkingConfig,
     });
 
   let resp = await postJsonIpv4(
@@ -419,22 +424,32 @@ async function generateSummary(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`,
     },
-    buildBody(true),
+    buildBody(thinkingOffConfigs[0]),
     2_500,
     22_000,
   );
 
-  if (resp.status === 400 && resp.text.includes('thinking')) {
-    resp = await postJsonIpv4(
-      endpoint,
-      {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      buildBody(false),
-      2_500,
-      22_000,
-    );
+  for (let i = 1; i < thinkingOffConfigs.length && resp.status === 400; i++) {
+    const lower = resp.text.toLowerCase();
+    if (
+      lower.includes('thinking') ||
+      lower.includes('reasoning_effort') ||
+      lower.includes('minimal') ||
+      lower.includes('invalid combination')
+    ) {
+      resp = await postJsonIpv4(
+        endpoint,
+        {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        buildBody(thinkingOffConfigs[i]),
+        2_500,
+        22_000,
+      );
+    } else {
+      break;
+    }
   }
 
   if (resp.status < 200 || resp.status >= 300) {

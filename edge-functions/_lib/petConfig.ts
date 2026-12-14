@@ -25,6 +25,20 @@ export interface PetClaimReceipt {
   claimedAt: string;
 }
 
+export type PetCoinLedgerType = 'claim' | 'feed' | 'shop';
+
+export interface PetCoinLedgerEntry {
+  id: string;
+  type: PetCoinLedgerType;
+  actorId: string;
+  actorName: string;
+  delta: number;
+  balanceAfter: number;
+  summary: string;
+  dateKey?: string;
+  createdAt: string;
+}
+
 export interface SharedPetState {
   name: string;
   species: 'siamese';
@@ -52,6 +66,8 @@ export const EXP_PER_LEVEL = 100;
 export const EXP_INCREMENT_PER_LEVEL = 50;
 export const MAX_PET_NAME_LENGTH = 16;
 export const MAX_ACTION_HISTORY = 10;
+export const DEFAULT_COIN_LEDGER_PAGE_SIZE = 200;
+export const MAX_COIN_LEDGER_PAGE_SIZE = 500;
 
 export const PET_CATALOG: PetCatalogItem[] = [
   // Siamese Cat Accessories
@@ -438,5 +454,41 @@ export function sanitizeSharedPetState(
     equippedDecorations: Array.from(equippedDecorSet),
     lastAction,
     actionHistory,
+  };
+}
+
+export function sanitizePetCoinLedgerEntry(raw: unknown): PetCoinLedgerEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const type = obj.type;
+  if (type !== 'claim' && type !== 'feed' && type !== 'shop') return null;
+  if (
+    typeof obj.id !== 'string' ||
+    !obj.id ||
+    typeof obj.actorId !== 'string' ||
+    !obj.actorId ||
+    typeof obj.actorName !== 'string' ||
+    typeof obj.summary !== 'string' ||
+    typeof obj.createdAt !== 'string'
+  ) {
+    return null;
+  }
+  const delta = typeof obj.delta === 'number' && Number.isFinite(obj.delta) ? Math.trunc(obj.delta) : null;
+  const balanceAfter =
+    typeof obj.balanceAfter === 'number' && Number.isFinite(obj.balanceAfter) && obj.balanceAfter >= 0
+      ? Math.floor(obj.balanceAfter)
+      : null;
+  if (delta === null || balanceAfter === null) return null;
+
+  return {
+    id: obj.id,
+    type,
+    actorId: obj.actorId,
+    actorName: obj.actorName,
+    delta,
+    balanceAfter,
+    summary: obj.summary,
+    ...(typeof obj.dateKey === 'string' && isValidDateKey(obj.dateKey) ? { dateKey: obj.dateKey } : {}),
+    createdAt: obj.createdAt,
   };
 }

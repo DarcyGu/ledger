@@ -203,11 +203,17 @@ export async function generateMonthlyConsumptionSummary(
     dailyGroupedLines,
   ].join('\n');
 
+  const thinkingOffConfigs: Array<Record<string, unknown>> = [
+    { thinking: { type: 'disabled' } },
+    { reasoning_effort: 'minimal' },
+    { reasoning_effort: 'none' },
+  ];
+
   let rawText = '';
   const maxAttempts = 2;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const callArk = (withThinkingDisabled: boolean) =>
+      const callArk = (thinkingConfig: Record<string, unknown>) =>
         fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -224,15 +230,21 @@ export async function generateMonthlyConsumptionSummary(
             temperature: 0.3,
             max_tokens: 1200,
             response_format: { type: 'json_object' },
-            ...(withThinkingDisabled ? { thinking: { type: 'disabled' } } : {}),
+            ...thinkingConfig,
           }),
         });
 
-      let resp = await callArk(true);
-      if (resp.status === 400) {
+      let resp = await callArk(thinkingOffConfigs[0]);
+      for (let i = 1; i < thinkingOffConfigs.length && resp.status === 400; i++) {
         const errBody = await resp.text().catch(() => '');
-        if (errBody.includes('thinking')) {
-          resp = await callArk(false);
+        const lower = errBody.toLowerCase();
+        if (
+          lower.includes('thinking') ||
+          lower.includes('reasoning_effort') ||
+          lower.includes('minimal') ||
+          lower.includes('invalid combination')
+        ) {
+          resp = await callArk(thinkingOffConfigs[i]);
         } else {
           const err = new Error(`火山方舟 API 请求失败 (${resp.status}): ${errBody || resp.statusText}`);
           (err as Error & { statusCode?: number }).statusCode = resp.status;

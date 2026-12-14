@@ -46,6 +46,7 @@ import {
   onRequestPatch as edgeExpensesPatch,
 } from './edge-functions/api/expenses/[id].ts';
 import { onRequestGet as edgeFxAudCny } from './edge-functions/api/fx/aud-cny.ts';
+import { onRequestPost as edgeAiSummary } from './edge-functions/api/ai/edge-summary.ts';
 import { onRequestGet as edgeRealtimeConfig } from './edge-functions/api/realtime/config.ts';
 import {
   onRequestGet as edgeChatGet,
@@ -58,6 +59,7 @@ import { onRequestPost as edgePetClaim } from './edge-functions/api/pet/claim.ts
 import { onRequestPost as edgePetFeed } from './edge-functions/api/pet/feed.ts';
 import { onRequestPost as edgePetBudget } from './edge-functions/api/pet/budget.ts';
 import { onRequestPost as edgePetUpdate } from './edge-functions/api/pet/update.ts';
+import { onRequestGet as edgePetCoinsGet } from './edge-functions/api/pet/coins.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -316,6 +318,59 @@ async function startServer() {
     void runEdgeHandler(req, res, () => edgeFxAudCny());
   });
 
+  // Streaming edge-compatible AI monthly summary endpoint
+  app.post('/api/ai/edge-summary', async (req, res) => {
+    try {
+      const protocol = req.headers['x-forwarded-proto']?.toString().split(',')[0] || req.protocol || 'http';
+      const host = req.headers.host || 'localhost:3000';
+      const webRequest = new globalThis.Request(`${protocol}://${host}${req.originalUrl}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(req.body ?? {}),
+      });
+      const webResponse = await edgeAiSummary({
+        request: webRequest,
+        env: {
+          ARK_API_KEY: process.env.ARK_API_KEY,
+          GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+          ARK_BASE_URL: process.env.ARK_BASE_URL,
+          ARK_MODEL: process.env.ARK_MODEL,
+          MODEL: process.env.MODEL,
+        },
+      });
+      res.status(webResponse.status);
+      webResponse.headers.forEach((value, key) => {
+        res.setHeader(key, value);
+      });
+      if (!webResponse.body) {
+        res.end(await webResponse.text());
+        return;
+      }
+      const reader = webResponse.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            res.write(Buffer.from(value));
+          }
+        }
+      } finally {
+        reader.releaseLock();
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
+    } catch (err) {
+      console.error('[Express Edge AI Summary] Error:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'AI 分析失败，请稍后重试' });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
   // AI monthly consumption analysis endpoint
   app.post('/api/ai/monthly-summary', async (req, res) => {
     const parsed = validateMonthlySummaryRequest(req.body);
@@ -452,6 +507,10 @@ async function startServer() {
     }
     if (p === '/pet/update' && m === 'POST') {
       void runEdgeHandler(req, res, edgePetUpdate);
+      return;
+    }
+    if (p === '/pet/coins' && m === 'GET') {
+      void runEdgeHandler(req, res, edgePetCoinsGet);
       return;
     }
     if (p.startsWith('/expenses/')) {
@@ -1050,6 +1109,30 @@ async function startServer() {
     }
   });
 
+  app.get('/api/pet/coins', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const rawLimit = Number(req.query.limit || '200');
+      const rawOffset = Number(req.query.offset || '0');
+      const limit = Number.isFinite(rawLimit) ? rawLimit : 200;
+      const offset = Number.isFinite(rawOffset) ? rawOffset : 0;
+      const { entries, total, hasMore, partner } = await db.listPetCoinLedger(
+        {
+          id: req.authUser!.id,
+          username: req.authUser!.username,
+        },
+        { limit, offset },
+      );
+      if (!partner) {
+        res.status(400).json({ error: '请先绑定双人共享账号' });
+        return;
+      }
+      res.json({ entries, total, hasMore, partner });
+    } catch (err) {
+      console.error('[Pet Coins GET] Error:', err);
+      res.status(500).json({ error: '读取金币流水失败' });
+    }
+  });
+
   // Get all expenses for signed-in user (+ paired partner)
   app.get('/api/expenses', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
@@ -1313,6 +1396,38 @@ async function startServer() {
         }
       });
     }
+    app.get('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript; charset=utf-8').send(
+        `export default function registerDevSW() {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      for (const reg of regs) {
+        const scriptUrl = reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || '';
+        if (scriptUrl.includes('dev-sw.js')) {
+          reg.unregister().catch(() => {});
+        }
+      }
+    }).catch(() => {});
+  }
+}
+`,
+      );
+    });
+    app.get('/dev-sw.js', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('application/javascript; charset=utf-8').send(
+        `self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((k) => caches.delete(k)));
+    await self.registration.unregister();
+  })());
+});
+`,
+      );
+    });
     app.use(vite.middlewares);
   }
 

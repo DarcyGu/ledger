@@ -191,17 +191,18 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           return { response, isJson, payload };
         };
 
-        let result = await postSummary('/api/ai/monthly-summary');
+        let result = await postSummary('/api/ai/edge-summary');
         const missingKeyError = result.payload?.error?.includes('未检测到 ARK_API_KEY');
-        const shouldTryEdgeFallback =
+        const shouldTryMonthlyFallback =
           !missingKeyError &&
-          ((result.response.ok && (!result.isJson || !result.payload?.summary)) ||
-            result.response.status >= 500);
+          (result.response.status === 404 ||
+            result.response.status === 405 ||
+            !result.isJson);
 
-        if (shouldTryEdgeFallback) {
-          const edgeResult = await postSummary('/api/ai/edge-summary').catch(() => null);
-          if (edgeResult && edgeResult.isJson && edgeResult.response.status !== 404) {
-            result = edgeResult;
+        if (shouldTryMonthlyFallback) {
+          const monthlyResult = await postSummary('/api/ai/monthly-summary').catch(() => null);
+          if (monthlyResult && monthlyResult.isJson && monthlyResult.response.status !== 404) {
+            result = monthlyResult;
           }
         }
 

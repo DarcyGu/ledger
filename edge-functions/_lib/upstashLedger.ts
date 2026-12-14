@@ -1,4 +1,11 @@
-import { sanitizeSharedPetState, type SharedPetState } from './petConfig.ts';
+import {
+  DEFAULT_COIN_LEDGER_PAGE_SIZE,
+  MAX_COIN_LEDGER_PAGE_SIZE,
+  sanitizePetCoinLedgerEntry,
+  sanitizeSharedPetState,
+  type PetCoinLedgerEntry,
+  type SharedPetState,
+} from './petConfig.ts';
 import {
   applyAdoptPet,
   applyClaimYesterdayCoins,
@@ -1195,6 +1202,11 @@ function petRoomKey(userIdA: string, userIdB: string): string {
   return `ledger:pet:${a}:${b}`;
 }
 
+function petCoinLedgerKey(userIdA: string, userIdB: string): string {
+  const [a, b] = [userIdA, userIdB].sort();
+  return `ledger:pet:coins:${a}:${b}`;
+}
+
 async function readUpstashPet(
   cfg: UpstashConfig,
   userId: string,
@@ -1214,8 +1226,17 @@ async function writeUpstashPet(
   userId: string,
   partnerId: string,
   pet: SharedPetState,
+  coinEntry?: PetCoinLedgerEntry,
 ): Promise<void> {
-  await redisCmd(cfg, 'SET', petRoomKey(userId, partnerId), JSON.stringify(pet));
+  if (!coinEntry) {
+    await redisCmd(cfg, 'SET', petRoomKey(userId, partnerId), JSON.stringify(pet));
+    return;
+  }
+  const ledgerKey = petCoinLedgerKey(userId, partnerId);
+  await redisPipeline(cfg, [
+    ['SET', petRoomKey(userId, partnerId), JSON.stringify(pet)],
+    ['LPUSH', ledgerKey, JSON.stringify(coinEntry)],
+  ]);
 }
 
 export async function getUpstashPetState(
@@ -1228,6 +1249,62 @@ export async function getUpstashPetState(
   }
   const pet = await readUpstashPet(cfg, user.id, partner.id);
   return { pet, partner };
+}
+
+export async function listUpstashPetCoinLedger(
+  cfg: UpstashConfig,
+  user: StoredUserRecord,
+  options: { limit?: number; offset?: number } = {},
+): Promise<{
+  entries: PetCoinLedgerEntry[];
+  total: number;
+  hasMore: boolean;
+  partner: PublicPartnerInfo | null;
+}> {
+  const partner = await getPartnerInfo(cfg, user);
+  if (!partner) {
+    return { entries: [], total: 0, hasMore: false, partner: null };
+  }
+  const rawLimit = typeof options.limit === 'number' && Number.isFinite(options.limit)
+    ? options.limit
+    : DEFAULT_COIN_LEDGER_PAGE_SIZE;
+  const rawOffset = typeof options.offset === 'number' && Number.isFinite(options.offset)
+    ? options.offset
+    : 0;
+  const safeLimit = Math.max(1, Math.min(MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
+  const safeOffset = Math.max(0, Math.floor(rawOffset));
+  const stop = safeOffset + safeLimit - 1;
+  const ledgerKey = petCoinLedgerKey(user.id, partner.id);
+
+  const results = await redisPipeline(cfg, [
+    ['LRANGE', ledgerKey, safeOffset, stop],
+    ['LLEN', ledgerKey],
+  ]);
+  const rawList = results[0]?.result;
+  const rawTotal = results[1]?.result;
+  const total = typeof rawTotal === 'number' && Number.isFinite(rawTotal) ? rawTotal : 0;
+
+  if (!Array.isArray(rawList)) {
+    return { entries: [], total, hasMore: false, partner };
+  }
+  const entries: PetCoinLedgerEntry[] = [];
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    try {
+      const parsed = sanitizePetCoinLedgerEntry(JSON.parse(item));
+      if (parsed) {
+        entries.push(parsed);
+      }
+    } catch {
+      // Ignore malformed entry
+    }
+  }
+  return {
+    entries,
+    total,
+    hasMore: safeOffset + rawList.length < total,
+    partner,
+  };
 }
 
 export async function adoptUpstashPet(
@@ -1297,7 +1374,7 @@ export async function claimUpstashYesterdayCoins(
     params,
   );
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet, result.coinEntry);
   return {
     ok: true,
     pet: result.pet,
@@ -1332,7 +1409,7 @@ export async function feedUpstashPet(
   const existing = await readUpstashPet(cfg, user.id, partner.id);
   const result = applyFeedPet(existing, { id: user.id, username: user.username }, params);
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet, result.coinEntry);
   return {
     ok: true,
     pet: result.pet,
@@ -1387,7 +1464,7 @@ export async function updateUpstashPet(
     params,
   );
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  await writeUpstashPet(cfg, user.id, partner.id, result.pet, result.coinEntry);
   return { ok: true, pet: result.pet, partner };
 }
 
