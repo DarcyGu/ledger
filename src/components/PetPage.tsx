@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
-  EXP_INCREMENT_PER_LEVEL,
   FEED_COST_COINS,
   FEED_GAIN_EXP,
   MAX_ACTION_HISTORY,
@@ -621,6 +620,7 @@ export const PetPage: React.FC<PetPageProps> = ({
       {(inlineError || inlineFeedback) && (
         <div
           role={inlineError ? 'alert' : 'status'}
+          aria-live={inlineError ? 'assertive' : 'polite'}
           className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium ${
             inlineError
               ? 'bg-rose-500/15 text-rose-200 border border-rose-500/30'
@@ -712,7 +712,6 @@ export const PetPage: React.FC<PetPageProps> = ({
               </div>
             )}
 
-            {/* Vector Siamese Cat & Room Canvas */}
             <SiameseCatScene
               level={levelInfo.level}
               equippedAccessories={ENABLE_PET_SHOP ? effectiveAccessories : []}
@@ -731,7 +730,15 @@ export const PetPage: React.FC<PetPageProps> = ({
                   累计投喂 {pet.totalFeeds} 次
                 </span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[#14141b] overflow-hidden">
+              <div
+                role="progressbar"
+                aria-label="升级进度"
+                aria-valuemin={0}
+                aria-valuemax={levelInfo.expForNextLevel}
+                aria-valuenow={levelInfo.expInLevel}
+                aria-valuetext={`${levelInfo.expInLevel} / ${levelInfo.expForNextLevel}`}
+                className="h-1.5 w-full rounded-full bg-[#14141b] overflow-hidden"
+              >
                 <div
                   className="h-full rounded-full bg-emerald-400 transition-all duration-300"
                   style={{ width: `${expPct}%` }}
@@ -745,42 +752,56 @@ export const PetPage: React.FC<PetPageProps> = ({
             <div className="space-y-3">
               <div>
                 <div className="text-sm font-bold text-slate-900">喂食互动</div>
-                <div className="text-xs text-slate-500 font-num mt-0.5">
-                  每次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP} · 每级所需 +{EXP_INCREMENT_PER_LEVEL}
+                <div id="feed-help" className="text-xs text-slate-500 font-num mt-0.5">
+                  单次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}；全部投喂会用完当前金币
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
+              <div className={maxFeedCount > 1 ? 'grid grid-cols-2 gap-2' : ''}>
+                <motion.button
                   type="button"
                   disabled={!canFeed || busyAction !== null}
                   onClick={() => handleFeed('once')}
-                  className="min-h-[44px] px-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
+                  aria-describedby="feed-help"
+                  whileTap={canFeed && !prefersReducedMotion ? { scale: 0.98 } : undefined}
+                  transition={{ duration: 0.12 }}
+                  className="min-h-[48px] w-full px-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex flex-col items-center justify-center gap-0.5 active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
                 >
-                  <Fish className="w-4 h-4 shrink-0" />
-                  <span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Fish className="w-4 h-4 shrink-0" />
                     {busyAction === 'feed-once'
                       ? '投喂中...'
                       : canFeed
-                        ? `投喂 (-${FEED_COST_COINS})`
+                        ? '投喂一次'
                         : '金币不足'}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!canFeed || busyAction !== null}
-                  onClick={() => handleFeed('all')}
-                  className="min-h-[44px] px-3 rounded-2xl bg-slate-900 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
-                >
-                  <Sparkles className="w-4 h-4 shrink-0" />
                   <span>
-                    {busyAction === 'feed-all'
-                      ? '投喂中...'
-                      : canFeed
-                        ? `一键投喂 (-${feedAllCost})`
-                        : '一键投喂'}
+                    {canFeed ? `−${FEED_COST_COINS} 金币 · +${FEED_GAIN_EXP} 成长` : '领取金币后就能继续喂它'}
                   </span>
-                </button>
+                </motion.button>
+                {maxFeedCount > 1 && (
+                  <motion.button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => handleFeed('all')}
+                    aria-describedby="feed-help"
+                    aria-label={`全部投喂 ${maxFeedCount} 次，消耗全部 ${feedAllCost} 金币`}
+                    whileTap={!prefersReducedMotion ? { scale: 0.98 } : undefined}
+                    transition={{ duration: 0.12 }}
+                    className="min-h-[48px] w-full px-3 rounded-2xl bg-slate-900 text-white text-sm font-semibold inline-flex flex-col items-center justify-center gap-0.5 active:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      {busyAction === 'feed-all' ? '投喂中...' : `全部投喂 · ${maxFeedCount} 次`}
+                    </span>
+                    <span>消耗全部 {feedAllCost} 金币</span>
+                  </motion.button>
+                )}
               </div>
+              {!canFeed && (
+                <p className="text-xs leading-relaxed text-slate-500">
+                  金币用完啦。领取昨日结算金币后，就可以继续陪 {pet.name} 玩了。
+                </p>
+              )}
             </div>
 
             {actionHistory.length > 0 && (

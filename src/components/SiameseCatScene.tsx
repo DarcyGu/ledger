@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 
 interface SiameseCatSceneProps {
@@ -19,6 +19,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   petName = '暹罗猫',
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const sceneId = useId();
   const [tapCount, setTapCount] = useState(0);
   const [isHappy, setIsHappy] = useState(false);
 
@@ -41,9 +42,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   const hasBeret = equippedAccessories.includes('acc_beret');
   const hasCrown = equippedAccessories.includes('acc_crown');
 
-  const isKitten = level < 3;
-  const isGracefulAdult = level >= 6;
-  const bodyScale = isKitten ? 0.92 : isGracefulAdult ? 1.03 : 1;
+  const bodyScale = level < 3 ? 0.92 : level >= 6 ? 1.03 : 1;
 
   const handleTapCat = () => {
     if (!interactive) return;
@@ -51,68 +50,50 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   };
 
   return (
-    <div className="relative w-full select-none">
+    <motion.button
+      type="button"
+      onClick={handleTapCat}
+      disabled={!interactive}
+      aria-label={`摸摸${petName}`}
+      whileTap={interactive && !prefersReducedMotion ? { scale: 0.985 } : undefined}
+      transition={{ duration: 0.16 }}
+      className={`relative block w-full overflow-hidden rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400 ${
+        interactive ? 'cursor-pointer' : 'cursor-default'
+      }`}
+    >
       <svg
         viewBox="0 0 360 220"
-        role="img"
-        aria-label={`${petName}的极简暹罗猫小窝`}
-        onClick={handleTapCat}
-        className={`w-full h-auto block ${interactive ? 'cursor-pointer' : ''}`}
+        aria-hidden="true"
+        focusable="false"
+        className="block h-auto w-full"
       >
         <defs>
-          <radialGradient id="roomAmbient" cx="50%" cy="42%" r="65%">
-            <stop offset="0%" stopColor="#2e2e3d" />
-            <stop offset="100%" stopColor="#20202a" />
+          <radialGradient id={`${sceneId}-shadow`}>
+            <stop stopColor="#361d30" stopOpacity="0.68" />
+            <stop offset="1" stopColor="#4e283e" stopOpacity="0" />
           </radialGradient>
+          <radialGradient id={`${sceneId}-feather`}>
+            <stop offset="0.62" stopColor="white" />
+            <stop offset="1" stopColor="white" stopOpacity="0" />
+          </radialGradient>
+          <mask id={`${sceneId}-eyes`} maskUnits="userSpaceOnUse" x="148" y="44" width="64" height="32">
+            <ellipse cx="166" cy="62" rx="14" ry="11" fill={`url(#${sceneId}-feather)`} />
+            <ellipse cx="194.5" cy="59.5" rx="14" ry="11" fill={`url(#${sceneId}-feather)`} />
+          </mask>
 
-          <radialGradient id="lampGlowGrad" cx="50%" cy="22%" r="68%">
+          <radialGradient id={`${sceneId}-lamp`} cx="50%" cy="22%" r="68%">
             <stop offset="0%" stopColor="#fbbf24" stopOpacity="0.28" />
             <stop offset="55%" stopColor="#f59e0b" stopOpacity="0.08" />
             <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
           </radialGradient>
-
-          <radialGradient id="siameseMaskGrad" cx="50%" cy="54%" r="54%">
-            <stop offset="0%" stopColor="#2a1e19" />
-            <stop offset="58%" stopColor="#3d2d26" />
-            <stop offset="86%" stopColor="#5c453a" stopOpacity="0.72" />
-            <stop offset="100%" stopColor="#f5ece0" stopOpacity="0" />
-          </radialGradient>
-
-          <linearGradient id="siameseBodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#f7efe3" />
-            <stop offset="70%" stopColor="#efe2d0" />
-            <stop offset="100%" stopColor="#e2d0b9" />
-          </linearGradient>
-
-          <linearGradient id="siamesePawGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#efe2d0" />
-            <stop offset="38%" stopColor="#5e473c" />
-            <stop offset="100%" stopColor="#352720" />
-          </linearGradient>
         </defs>
 
-        {/* Room Background & Floor */}
-        <rect x="0" y="0" width="360" height="220" fill="url(#roomAmbient)" />
-        <rect x="0" y="158" width="360" height="62" fill="#2b2b38" />
-        <line x1="0" y1="158" x2="360" y2="158" stroke="#363646" strokeWidth="1.5" />
-
-        {/* Subtle wall accent when window not equipped */}
-        {!hasWindow && (
-          <g opacity="0.45">
-            <rect
-              x="38"
-              y="46"
-              width="52"
-              height="64"
-              rx="6"
-              fill="#1e1e28"
-              stroke="#3a3a4a"
-              strokeWidth="1.5"
-            />
-            <circle cx="64" cy="72" r="10" fill="#2f2f3f" />
-            <path d="M46 98 L60 82 L70 92 L78 84 L84 98 Z" fill="#2b2b3a" />
-          </g>
-        )}
+        <image
+          href="/assets/siamese/window-seat.webp"
+          width="360"
+          height="220"
+          preserveAspectRatio="xMidYMid slice"
+        />
 
         {/* Decor: Window with Moon & Stars */}
         {hasWindow && (
@@ -150,7 +131,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
         {/* Decor: Floor Lamp & Warm Ambient Light */}
         {hasLamp && (
           <g>
-            <ellipse cx="272" cy="118" rx="95" ry="86" fill="url(#lampGlowGrad)" />
+            <ellipse cx="272" cy="118" rx="95" ry="86" fill={`url(#${sceneId}-lamp)`} />
             <ellipse cx="308" cy="170" rx="15" ry="4" fill="#3a3a4a" />
             <path
               d="M308 170 L308 66 Q308 42 284 44 L274 46"
@@ -185,12 +166,12 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
         )}
 
         {/* Decor: Cream Oval Rug */}
-        {hasRug ? (
+        {hasRug && (
           <g>
-            <ellipse cx="180" cy="186" rx="76" ry="17" fill="#d9ceb8" />
+            <ellipse cx="180" cy="191" rx="76" ry="17" fill="#d9ceb8" />
             <ellipse
               cx="180"
-              cy="186"
+              cy="191"
               rx="66"
               ry="13"
               fill="none"
@@ -199,162 +180,61 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
               strokeDasharray="4 3"
             />
           </g>
-        ) : (
-          <ellipse cx="180" cy="182" rx="44" ry="8.5" fill="#181820" opacity="0.45" />
         )}
 
-        {/* Centerpiece: Minimalist Round-Faced Vector Siamese Cat */}
-        <motion.g
-          transform={`translate(180 176) scale(${bodyScale}) translate(-180 -176)`}
-          animate={
-            prefersReducedMotion
-              ? undefined
-              : isHappy
-                ? { y: [0, -10, 0, -4, 0] }
-                : { y: [0, -1.5, 0] }
-          }
-          transition={
-            isHappy
-              ? { duration: 0.6, ease: 'easeOut' }
-              : { duration: 3.4, repeat: Infinity, ease: 'easeInOut' }
-          }
-        >
-          {/* Tail (swaying gently) */}
-          <motion.path
-            d="M206 164 C228 164, 240 150, 236 134 C234 126, 227 125, 228 131"
-            fill="none"
-            stroke="#3a2b24"
-            strokeWidth="8.5"
-            strokeLinecap="round"
-            style={{ transformOrigin: '206px 164px' }}
+        {/* Keep the paws planted at every growth stage. */}
+        <g transform={`translate(180 196) scale(${bodyScale}) translate(-180 -196)`}>
+          <ellipse cx="188" cy="191" rx="73" ry="13" fill={`url(#${sceneId}-shadow)`} />
+          <ellipse cx="184" cy="194" rx="49" ry="5" fill={`url(#${sceneId}-shadow)`} />
+          <image href="/assets/siamese/seal-point.webp" x="116" y="6" width="128" height="192" />
+
+          {/* The expression is a feathered crop of the second painted frame. */}
+          <motion.image
+            href="/assets/siamese/slow-blink.webp"
+            x="148"
+            y="44"
+            width="64"
+            height="32"
+            mask={`url(#${sceneId}-eyes)`}
+            initial={false}
             animate={
-              prefersReducedMotion
-                ? undefined
-                : { rotate: isHappy ? [-6, 10, -4, 6, 0] : [0, 4, 0, -3, 0] }
+              isHappy || prefersReducedMotion
+                ? { opacity: isHappy ? 1 : 0 }
+                : { opacity: [0, 0, 1, 1, 0] }
             }
-            transition={{
-              duration: isHappy ? 0.8 : 4.2,
-              repeat: isHappy ? 0 : Infinity,
-              ease: 'easeInOut',
-            }}
+            transition={
+              isHappy || prefersReducedMotion
+                ? { duration: prefersReducedMotion ? 0 : 0.09 }
+                : { duration: 5.8, times: [0, 0.93, 0.95, 0.975, 1], repeat: Infinity }
+            }
           />
 
-          {/* Hind Haunch & Back */}
-          <ellipse cx="184" cy="154" rx="31" ry="26" fill="url(#siameseBodyGrad)" />
-
-          {/* Main Torso */}
-          <path
-            d="M153 158 C152 132, 164 118, 180 118 C196 118, 208 132, 207 158 C207 174, 195 178, 180 178 C165 178, 153 174, 153 158 Z"
-            fill="url(#siameseBodyGrad)"
-          />
-
-          {/* Soft Cream Chest Highlight */}
-          <ellipse cx="180" cy="147" rx="14" ry="18" fill="#fbf6ef" opacity="0.72" />
-
-          {/* Front Left & Right Legs with Seal-Brown Points */}
-          <path
-            d="M163 148 L161 175 C161 179, 169 179, 171 175 L173 148 Z"
-            fill="url(#siamesePawGrad)"
-          />
-          <ellipse cx="166" cy="176.5" rx="6.5" ry="4" fill="#33251f" />
-
-          <path
-            d="M187 148 L189 175 C191 179, 199 179, 199 175 L197 148 Z"
-            fill="url(#siamesePawGrad)"
-          />
-          <ellipse cx="194" cy="176.5" rx="6.5" ry="4" fill="#33251f" />
-
-          {/* Neck Accessory: Scarf (under bow tie if both equipped) */}
           {hasScarf && (
             <g>
-              <path
-                d="M158 130 C166 138, 194 138, 202 130 C204 137, 194 144, 180 144 C166 144, 156 137, 158 130 Z"
-                fill="#d97706"
-              />
-              <path
-                d="M186 138 L195 138 L198 158 C195 161, 188 160, 186 156 Z"
-                fill="#b45309"
-              />
-              <line x1="164" y1="136" x2="195" y2="136" stroke="#fbbf24" strokeWidth="1" opacity="0.55" />
+              <path d="M190 93 Q197 105 195 119 L207 116 Q205 98 199 90Z" fill="#ae481c" />
+              <path d="M149 77 Q179 95 211 77 L213 88 Q182 108 147 88Z" fill="#d76a28" />
+              <path d="M149 85 Q181 103 211 85" fill="none" stroke="#ffd38a" strokeWidth="1.4" />
             </g>
           )}
-
-          {/* Neck Accessory: Velvet Bow Tie */}
           {hasBow && (
-            <g transform="translate(180 137)">
-              <path d="M-2 0 L-13 -6 L-13 6 Z" fill="#e11d48" />
-              <path d="M2 0 L13 -6 L13 6 Z" fill="#e11d48" />
-              <circle cx="0" cy="0" r="3.2" fill="#be123c" />
+            <g transform="translate(181 94)">
+              <path d="M0 0 Q-17 -13 -15 -4 L-14 6 Q-14 10 0 2 Q15 10 15 5 L16 -5 Q16 -12 0 0" fill="#be2646" />
+              <circle r="3.8" fill="#e34a5f" />
             </g>
           )}
 
-          {/* Siamese Head Group */}
-          <g>
-            {/* Pointed Seal-Brown Ears */}
-            <path d="M150 94 L144 62 C144 59, 148 58, 151 60 L169 78 Z" fill="#3a2b24" />
-            <path d="M152 89 L148 67 L164 80 Z" fill="#7c5e52" opacity="0.85" />
-
-            <path d="M210 94 L216 62 C216 59, 212 58, 209 60 L191 78 Z" fill="#3a2b24" />
-            <path d="M208 89 L212 67 L196 80 Z" fill="#7c5e52" opacity="0.85" />
-
-            {/* Cream Base Round Head */}
-            <ellipse cx="180" cy="104" rx="33" ry="28" fill="#f5ece0" />
-
-            {/* Characteristic Seal-Brown Siamese Face Mask */}
-            <ellipse cx="180" cy="107" rx="22.5" ry="18.5" fill="url(#siameseMaskGrad)" />
-
-            {/* Sapphire-Blue Siamese Eyes */}
-            {isHappy ? (
-              <g fill="none" stroke="#93c5fd" strokeWidth="2.4" strokeLinecap="round">
-                <path d="M161 105 Q167 99 173 105" />
-                <path d="M187 105 Q193 99 199 105" />
-              </g>
-            ) : (
-              <g>
-                {/* Left Eye */}
-                <ellipse cx="167" cy="104" rx="5.2" ry="5.8" fill="#60a5fa" />
-                <ellipse cx="167" cy="104" rx="2.7" ry="4.2" fill="#172554" />
-                <circle cx="165.4" cy="101.8" r="1.4" fill="#ffffff" />
-
-                {/* Right Eye */}
-                <ellipse cx="193" cy="104" rx="5.2" ry="5.8" fill="#60a5fa" />
-                <ellipse cx="193" cy="104" rx="2.7" ry="4.2" fill="#172554" />
-                <circle cx="191.4" cy="101.8" r="1.4" fill="#ffffff" />
-              </g>
-            )}
-
-            {/* Nose & Minimal Mouth */}
-            <path d="M177.2 111.5 L182.8 111.5 L180 115 Z" fill="#211612" />
-            <path
-              d="M175 117.2 Q177.5 119.5 180 116.5 Q182.5 119.5 185 117.2"
-              fill="none"
-              stroke="#241914"
-              strokeWidth="1.35"
-              strokeLinecap="round"
-            />
-
-            {/* Delicate Whiskers */}
-            <g stroke="#d6c6b2" strokeWidth="1" strokeLinecap="round" opacity="0.8">
-              <line x1="154" y1="111" x2="138" y2="108" />
-              <line x1="154" y1="115" x2="137" y2="116" />
-              <line x1="206" y1="111" x2="222" y2="108" />
-              <line x1="206" y1="115" x2="223" y2="116" />
-            </g>
-
-            {/* Head Accessory: Round Gold-Wire Glasses */}
+          <g transform="translate(180 61) rotate(-5)">
             {hasGlasses && (
-              <g fill="none" stroke="#fbbf24" strokeWidth="1.6">
-                <circle cx="167" cy="104" r="8.2" />
-                <circle cx="193" cy="104" r="8.2" />
-                <path d="M175.2 103.5 Q180 101 184.8 103.5" />
-                <line x1="158.8" y1="103" x2="149" y2="100" />
-                <line x1="201.2" y1="103" x2="211" y2="100" />
+              <g fill="none" stroke="#f6ce84" strokeWidth="1.1">
+                <circle cx="-14" r="10.4" />
+                <circle cx="14" r="10.4" />
+                <path d="M-3.6 0 Q0 -3 3.6 0 M-24.4 0 L-35 -3 M24.4 0 L35 -3" />
               </g>
             )}
 
             {/* Head Accessory: Cream Artist Beret */}
             {hasBeret && (
-              <g transform="translate(175 74) rotate(-10)">
+              <g transform="translate(-4 -38) rotate(-8)">
                 <ellipse cx="0" cy="4" rx="18" ry="6.5" fill="#e2d9cb" />
                 <path d="M-19 3 C-20 -7, 18 -8, 19 3 Z" fill="#f3ede2" />
                 <line x1="0" y1="-5" x2="1" y2="-9" stroke="#7c6855" strokeWidth="2" strokeLinecap="round" />
@@ -363,7 +243,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
 
             {/* Head Accessory: Mini Gold Crown (shifts slightly up if beret is also worn) */}
             {hasCrown && (
-              <g transform={`translate(180 ${hasBeret ? 65 : 73})`}>
+              <g transform={`translate(0 ${hasBeret ? -45 : -39})`}>
                 <path
                   d="M-11 4 L-13 -7 L-5 -1 L0 -10 L5 -1 L13 -7 L11 4 Z"
                   fill="#fbbf24"
@@ -375,28 +255,39 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
               </g>
             )}
           </g>
-        </motion.g>
+        </g>
 
-        {/* Happy Tap Purr Bubble */}
         {isHappy && (
           <motion.g
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: [0, 1, 0], y: -12 }}
-            transition={{ duration: 1, ease: 'easeOut' }}
+            key={`${tapCount}-${externalHappyKey}`}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 5 }}
+            animate={prefersReducedMotion ? { opacity: 1 } : { opacity: [0, 1, 1, 0], y: -12 }}
+            transition={{ duration: 1.05, ease: 'easeOut' }}
           >
-            <text
-              x="218"
-              y="78"
-              fill="#fbbf24"
-              fontSize="12"
-              fontWeight="600"
-            >
-              呼噜~
-            </text>
+            <path
+              d="M234 51 C218 42 230 34 234 41 C239 33 250 42 234 51Z"
+              fill="#ff899a"
+              stroke="#fff1e6"
+              strokeWidth="1.2"
+            />
+            <path d="M248 29 Q248 35 253 35 Q248 35 248 41 Q248 35 243 35 Q248 35 248 29" fill="#fff2c8" />
           </motion.g>
         )}
       </svg>
-    </div>
+      {interactive && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-2 right-2 rounded-full border border-white/10 bg-[#32253d]/65 px-2.5 py-1 text-[10px] font-medium text-white shadow-sm backdrop-blur-sm"
+          >
+            {isHappy ? '呼噜～' : '摸摸我'}
+          </span>
+          <span aria-live="polite" className="sr-only">
+            {isHappy ? `${petName}正在开心地呼噜` : ''}
+          </span>
+        </>
+      )}
+    </motion.button>
   );
 };
 
