@@ -1,13 +1,6 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CalendarPlus,
-  Check,
-  Coins,
-  Fish,
-  Pencil,
-  Sparkles,
-  X,
+  ChevronDown, ChevronRight, Fish, Gift, Pencil,
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
@@ -16,6 +9,7 @@ import {
   MAX_ACTION_HISTORY,
   MAX_DAILY_BUDGET_CNY,
   MAX_PET_NAME_LENGTH,
+  normalizePetName,
   MIN_DAILY_BUDGET_CNY,
   PET_CATALOG,
   PET_CATALOG_MAP,
@@ -30,10 +24,11 @@ import { addDaysToKey, formatChineseShortDate, formatCurrency } from '../utils/d
 import { isNoSpendExpense } from '../utils/streak';
 import { useToast } from './BottomToast';
 import { PetItemPreviewIcon, SiameseCatScene } from './SiameseCatScene';
+import { PetSheet } from './PetSheet';
+import './PetPage.css';
 
 interface PetPageProps {
   myUserId: string;
-  myName: string;
   partner: PartnerInfo;
   pet: SharedPetState | null;
   isLoading: boolean;
@@ -63,6 +58,31 @@ function formatRelativeActionTime(iso: string): string {
 
 const ENABLE_PET_SHOP = false;
 
+// The full log also contains XP and level-up details. Keep the home line short.
+function shortAction(summary: string) {
+  const batch = summary.match(/^一键投喂了 (\d+) 次小鱼干/);
+  if (batch) return `喂了 ${batch[1]} 条小鱼干`;
+  if (summary.startsWith('投喂了小鱼干')) return '喂了小鱼干';
+  return summary.replace(/^将 .+ 的每日预算设为 /, '设置了每日预算 ').replace('把小猫名字改为了', '改名为');
+}
+
+const sheetTitles = {
+  adopt: '领养暹罗猫',
+  firstBudget: '一起养猫',
+  profile: '成长档案',
+  rename: '修改昵称',
+  feed: '一键投喂',
+  wallet: '金币与预算',
+  budget: '修改每日预算',
+  history: '最近动态',
+  shop: '小窝装扮',
+};
+type Sheet = keyof typeof sheetTitles;
+
+function Coin() {
+  return <span className="pet-coin" aria-hidden="true" />;
+}
+
 export const PetPage: React.FC<PetPageProps> = ({
   myUserId,
   partner,
@@ -79,31 +99,17 @@ export const PetPage: React.FC<PetPageProps> = ({
   onGoToDate,
 }) => {
   const yesterdayKey = useMemo(() => addDaysToKey(todayKey, -1), [todayKey]);
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const historyListRef = useRef<HTMLUListElement | null>(null);
-  const firstHistoryItemRef = useRef<HTMLLIElement | null>(null);
-  const prefersReducedMotion = useReducedMotion();
-
-  const [adoptName, setAdoptName] = useState('');
-  const [adoptPartnerBudgetInput, setAdoptPartnerBudgetInput] = useState('');
-  const [firstPartnerBudgetInput, setFirstPartnerBudgetInput] = useState('');
-
-  const [isRenaming, setIsRenaming] = useState(false);
-  const [renameInput, setRenameInput] = useState('');
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [name, setName] = useState('');
+  const [budget, setBudget] = useState('');
+  const [formError, setFormError] = useState('');
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [shopTab, setShopTab] = useState<PetCatalogCategory>('accessory');
   const [previewItemId, setPreviewItemId] = useState<string | null>(null);
-  const [partnerBudgetInput, setPartnerBudgetInput] = useState<string>('');
-  const [isEditingPartnerBudget, setIsEditingPartnerBudget] = useState(false);
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [historyBounds, setHistoryBounds] = useState<{ first: number; full: number }>({
-    first: 0,
-    full: 0,
-  });
-  const [canAnimateHistory, setCanAnimateHistory] = useState(false);
-  const [, setTimeTick] = useState(0);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const { toast, showSuccess, showError, clearToast } = useToast(2800);
   const [happyPulseKey, setHappyPulseKey] = useState(0);
+  const { toast, showSuccess, showError, clearToast } = useToast(2800);
+  const [, setTimeTick] = useState(0);
 
   const partnerBudget = useMemo(
     () => parsePetBudget(pet?.budgetsByUser?.[partner.id]),
@@ -114,10 +120,6 @@ export const PetPage: React.FC<PetPageProps> = ({
     () => parsePetBudget(pet?.budgetsByUser?.[myUserId]),
     [myUserId, pet?.budgetsByUser],
   );
-
-  useEffect(() => {
-    setPartnerBudgetInput(partnerBudget !== null ? String(partnerBudget) : '');
-  }, [partnerBudget]);
 
   const { hasYesterdayRecord, yesterdaySpentCny, todaySpentCny } = useMemo(() => {
     let yHasRecord = false;
@@ -195,44 +197,6 @@ export const PetPage: React.FC<PetPageProps> = ({
     return pet.lastAction ? [pet.lastAction] : [];
   }, [pet]);
 
-  useLayoutEffect(() => {
-    const listEl = historyListRef.current;
-    const firstEl = firstHistoryItemRef.current;
-    if (!listEl || !firstEl) {
-      setHistoryBounds({ first: 0, full: 0 });
-      return;
-    }
-
-    const measure = () => {
-      const nextFirst = Math.ceil(firstEl.getBoundingClientRect().height);
-      const nextFull = Math.ceil(listEl.scrollHeight);
-      setHistoryBounds((prev) =>
-        prev.first === nextFirst && prev.full === nextFull
-          ? prev
-          : { first: nextFirst, full: nextFull },
-      );
-    };
-
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(listEl);
-    observer.observe(firstEl);
-    return () => observer.disconnect();
-  }, [actionHistory]);
-
-  useEffect(() => {
-    if (actionHistory.length <= 1) {
-      setCanAnimateHistory(false);
-      setIsHistoryOpen(false);
-      return;
-    }
-    const raf = window.requestAnimationFrame(() => {
-      setCanAnimateHistory(true);
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [actionHistory.length]);
-
   useEffect(() => {
     if (actionHistory.length === 0) return;
     const timer = window.setInterval(() => {
@@ -241,17 +205,23 @@ export const PetPage: React.FC<PetPageProps> = ({
     return () => window.clearInterval(timer);
   }, [actionHistory.length]);
 
-  const canExpandHistory = actionHistory.length > 1;
-  const hasMeasuredHistory = historyBounds.first > 0 && historyBounds.full > 0;
-  const targetHistoryHeight: number | 'auto' = !canExpandHistory
-    ? 'auto'
-    : isHistoryOpen
-      ? hasMeasuredHistory
-        ? historyBounds.full
-        : 'auto'
-      : hasMeasuredHistory
-        ? historyBounds.first
-        : 20;
+  function openSheet(next: Sheet) {
+    if (!sheet) opener.current = document.activeElement as HTMLElement | null;
+    setFormError('');
+    clearToast();
+    if (next === 'adopt' || next === 'rename') setName(pet?.name ?? '');
+    if (next === 'budget' || next === 'firstBudget' || next === 'adopt') {
+      setBudget(partnerBudget?.toString() ?? '');
+    }
+    setSheet(next);
+  }
+
+  function closeSheet() {
+    setSheet(null);
+    setPreviewItemId(null);
+    const trigger = opener.current;
+    requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
+  }
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     if (busyAction) return;
@@ -260,105 +230,92 @@ export const PetPage: React.FC<PetPageProps> = ({
     try {
       await fn();
     } catch (err) {
-      showError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+      const message = err instanceof Error ? err.message : '操作失败，请稍后重试';
+      if (key === 'budget' || key === 'rename') setFormError(message);
+      else showError(message);
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleAdoptSubmit = (e: React.FormEvent) => {
+  function saveForm(e: React.FormEvent) {
     e.preventDefault();
-    const trimmedName = adoptName.trim();
-    if (!trimmedName) {
-      showError('请先给暹罗猫起一个昵称');
+    const nickname = normalizePetName(name);
+    if ((sheet === 'adopt' || sheet === 'rename') && !nickname) {
+      setFormError(`请输入 1 到 ${MAX_PET_NAME_LENGTH} 字的小猫昵称`);
       return;
     }
-    const parsedBudget = parsePetBudget(adoptPartnerBudgetInput);
-    if (parsedBudget === null) {
-      showError(
-        `请先为 ${partner.username} 设定 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元的每日预算`,
-      );
+    if (sheet === 'rename' && nickname) {
+      void runAction('rename', async () => {
+        await onUpdatePet({ name: nickname });
+        closeSheet();
+        showSuccess(`已改名为「${nickname}」`);
+      });
       return;
     }
-    void runAction('adopt', async () => {
-      await onAdopt(trimmedName, parsedBudget);
-      setHappyPulseKey((k) => k + 1);
-    });
-  };
-
-  const handleFirstPartnerBudgetSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = parsePetBudget(firstPartnerBudgetInput);
-    if (parsed === null) {
-      showError(
-        `请输入 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元的每日预算`,
-      );
-      return;
-    }
-    void runAction('first-budget', async () => {
-      await onSetPartnerBudget(parsed);
-      setHappyPulseKey((k) => k + 1);
-      showSuccess(`已为 ${partner.username} 设定每日预算 ¥${parsed}`);
-    });
-  };
-
-  const handleRenameSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = renameInput.trim();
-    if (!trimmed) {
-      showError('昵称不能为空');
-      return;
-    }
-    void runAction('rename', async () => {
-      await onUpdatePet({ name: trimmed });
-      setIsRenaming(false);
-      showSuccess(`已改名为「${trimmed}」`);
-    });
-  };
-
-  const handleClaim = () => {
-    void runAction('claim', async () => {
-      const earned = await onClaimYesterday(yesterdayKey);
-      setHappyPulseKey((k) => k + 1);
-      showSuccess(`已领取昨日结算 +${earned} 金币`);
-    });
-  };
-
-  const handleFeed = (mode: 'once' | 'all') => {
-    void runAction(`feed-${mode}`, async () => {
-      const res = await onFeed(mode);
-      setHappyPulseKey((k) => k + 1);
-      if (res.feedCount > 1) {
-        showSuccess(
-          res.leveledUp && res.pet
-            ? `一键投喂 ${res.feedCount} 次，成长值 +${res.gainedExp}，升至 Lv.${res.pet.level}`
-            : `一键投喂 ${res.feedCount} 次，成长值 +${res.gainedExp}`,
-        );
-      } else {
-        showSuccess(
-          res.leveledUp && res.pet
-            ? `投喂成功，成长值 +${res.gainedExp}，升至 Lv.${res.pet.level}`
-            : `投喂成功，成长值 +${res.gainedExp}`,
-        );
-      }
-    });
-  };
-
-  const handleSavePartnerBudget = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = parsePetBudget(partnerBudgetInput);
-    if (parsed === null) {
-      showError(
-        `每日预算需在 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元之间`,
-      );
+    const amount = /^\d+$/.test(budget.trim()) ? parsePetBudget(budget) : null;
+    if (amount === null) {
+      setFormError(`请输入 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 之间的整数金额`);
       return;
     }
     void runAction('budget', async () => {
-      await onSetPartnerBudget(parsed);
-      setIsEditingPartnerBudget(false);
-      showSuccess(`已将 ${partner.username} 的每日预算设为 ¥${parsed}`);
+      if (sheet === 'adopt' && nickname) {
+        await onAdopt(nickname, amount);
+        showSuccess(`欢迎「${nickname}」回家`);
+      } else {
+        await onSetPartnerBudget(amount);
+        showSuccess(`已为 ${partner.username} 设定每日预算 ¥${amount}`);
+      }
+      if (sheet !== 'budget') setHappyPulseKey(k => k + 1);
+      closeSheet();
     });
-  };
+  }
+
+  const ready = pet && partnerBudget !== null;
+  const loading = !pet && isLoading;
+  const canClaim = myBudget !== null && !claimedYesterday && hasYesterdayRecord && potentialClaimCoins > 0;
+  const needsRecord = myBudget !== null && !claimedYesterday && !hasYesterdayRecord;
+  const busy = busyAction !== null;
+  const { level, stageLabel, expInLevel, expForNextLevel } = levelInfo;
+  const remainingFeeds = Math.ceil((expForNextLevel - expInLevel) / FEED_GAIN_EXP);
+  const maxFeeds = Math.floor((pet?.coins ?? 0) / FEED_COST_COINS);
+  const feedCost = maxFeeds * FEED_COST_COINS;
+  const latest = actionHistory[0];
+  const progress = (
+    <span className="pet-progress" role="progressbar" aria-label="成长值" aria-valuenow={expInLevel}
+      aria-valuemin={0} aria-valuemax={expForNextLevel}>
+      <span style={{ width: `${Math.min(100, expInLevel / expForNextLevel * 100)}%` }} />
+    </span>
+  );
+
+  function handleSettlement() {
+    if (needsRecord) {
+      onGoToDate(yesterdayKey);
+    } else if (canClaim) {
+      void runAction('claim', async () => {
+        const earned = await onClaimYesterday(yesterdayKey);
+        if (sheet) closeSheet();
+        setHappyPulseKey(k => k + 1);
+        showSuccess(`已领取昨日结算 +${earned} 金币`);
+      });
+    } else {
+      openSheet('wallet');
+    }
+  }
+
+  function handleFeed(mode: 'once' | 'all') {
+    if (!maxFeeds) {
+      openSheet('wallet');
+      return;
+    }
+    void runAction('feed', async () => {
+      const res = await onFeed(mode);
+      if (sheet) closeSheet();
+      setHappyPulseKey(k => k + 1);
+      const levelUp = res.leveledUp && res.pet ? `，升至 Lv.${res.pet.level}` : '';
+      showSuccess(`投喂了 ${res.feedCount} 条小鱼干，成长值 +${res.gainedExp}${levelUp}`);
+    });
+  }
 
   const handleItemAction = (itemId: string) => {
     void runAction(`item:${itemId}`, async () => {
@@ -368,598 +325,192 @@ export const PetPage: React.FC<PetPageProps> = ({
     });
   };
 
-  const handleTogglePreview = (itemId: string) => {
-    setPreviewItemId((prev) => {
-      const next = prev === itemId ? null : itemId;
-      if (next && stageRef.current) {
-        stageRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-      return next;
-    });
-  };
-
-  if (isLoading && !pet) {
-    return (
-      <section
-        aria-label="双人暹罗猫小窝"
-        className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-2 pb-6 space-y-3"
-      >
-        <div className="h-64 rounded-3xl bg-[#24242f] animate-pulse" />
-        <div className="h-40 rounded-3xl bg-[#fbfbfa]/10 animate-pulse" />
-      </section>
-    );
-  }
-
-  // Case 1: Unadopted Onboarding State (must name cat AND set partner's daily budget)
-  if (!pet) {
-    return (
-      <section
-        aria-label="领养双人暹罗猫"
-        className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-1 pb-6 space-y-3 sm:space-y-4"
-      >
-        <div className="flex items-center justify-between px-0.5">
-          <div className="text-xs sm:text-sm text-slate-400">
-            双人暹罗猫小窝 · 与 {partner.username} 共同养育
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-          <div className="lg:col-span-7 bg-[#24242f] rounded-3xl border border-white/6 shadow-[0_8px_28px_rgba(0,0,0,0.24)] overflow-hidden p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-              <span>海豹重点色暹罗猫 · 待领养</span>
-              <span>Lv.1 奶猫阶段</span>
-            </div>
-            <SiameseCatScene
-              level={1}
-              interactive={true}
-              externalHappyKey={happyPulseKey}
-              petName={adoptName.trim() || '暹罗猫'}
-            />
-          </div>
-
-          <div className="lg:col-span-5 bg-[#fbfbfa] text-slate-900 rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] p-5 space-y-4">
-            <div className="space-y-1.5">
-              <h1 className="text-lg font-bold tracking-tight text-slate-900">
-                领养你们的专属暹罗猫
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                首次进入需为对方设定每日预算。每天仅可按「每日预算 − 昨日消费」的整数领取昨日结算金币，一起喂养它。
-              </p>
-            </div>
-
-            <form onSubmit={handleAdoptSubmit} className="space-y-3.5">
-              <div>
-                <label
-                  htmlFor="adopt-pet-name"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
-                >
-                  给暹罗猫起个共同昵称
-                </label>
-                <input
-                  id="adopt-pet-name"
-                  type="text"
-                  maxLength={MAX_PET_NAME_LENGTH}
-                  value={adoptName}
-                  onChange={(e) => setAdoptName(e.target.value)}
-                  placeholder="例如：米糕、麻薯、布丁"
-                  className="w-full min-h-[44px] px-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-900 text-sm focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="adopt-partner-budget"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
-                >
-                  为 {partner.username} 设定每日预算（必填，无默认）
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-num text-slate-500">
-                    ¥
-                  </span>
-                  <input
-                    id="adopt-partner-budget"
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_DAILY_BUDGET_CNY}
-                    max={MAX_DAILY_BUDGET_CNY}
-                    step={1}
-                    value={adoptPartnerBudgetInput}
-                    onChange={(e) => setAdoptPartnerBudgetInput(e.target.value)}
-                    placeholder="输入每日人民币上限"
-                    className="w-full min-h-[44px] pl-8 pr-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-900 font-num text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {toast}
-
-              <button
-                type="submit"
-                disabled={busyAction !== null}
-                className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:bg-emerald-600 disabled:opacity-60 transition-colors"
-              >
-                {busyAction === 'adopt' ? '正在接它回家...' : '领养并保存预算'}
-              </button>
-            </form>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  // Case 2: Partner already adopted, but current user has NOT set partner's budget yet -> mandatory setup
-  if (partnerBudget === null) {
-    return (
-      <section
-        aria-label="首次进入设定伴侣预算"
-        className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-1 pb-6 space-y-3 sm:space-y-4"
-      >
-        <div className="flex items-center justify-between px-0.5">
-          <div className="text-xs sm:text-sm text-slate-400">
-            与 {partner.username} 共同养育 · {pet.name}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-          <div className="lg:col-span-7 bg-[#24242f] rounded-3xl border border-white/6 shadow-[0_8px_28px_rgba(0,0,0,0.24)] overflow-hidden p-4 sm:p-5">
-            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-              <span>{pet.name} · 正在等你一起约定每日预算</span>
-              <span className="font-num text-emerald-400">Lv.{levelInfo.level}</span>
-            </div>
-            <SiameseCatScene
-              level={levelInfo.level}
-              equippedAccessories={ENABLE_PET_SHOP ? pet.equippedAccessories : []}
-              equippedDecorations={ENABLE_PET_SHOP ? pet.equippedDecorations : []}
-              interactive={true}
-              externalHappyKey={happyPulseKey}
-              petName={pet.name}
-            />
-          </div>
-
-          <div className="lg:col-span-5 bg-[#fbfbfa] text-slate-900 rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] p-5 space-y-4">
-            <div className="space-y-1.5">
-              <h1 className="text-lg font-bold tracking-tight text-slate-900">
-                请先为 {partner.username} 设定每日预算
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                {partner.username} 已经接回了暹罗猫「{pet.name}」。系统不设默认每日预算，第一次进入必须由你先为对方约定每日人民币消费上限。
-              </p>
-            </div>
-
-            <form onSubmit={handleFirstPartnerBudgetSubmit} className="space-y-3.5">
-              <div>
-                <label
-                  htmlFor="first-partner-budget"
-                  className="block text-xs font-medium text-slate-700 mb-1.5"
-                >
-                  {partner.username} 的每日预算（元）
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-num text-slate-500">
-                    ¥
-                  </span>
-                  <input
-                    id="first-partner-budget"
-                    type="number"
-                    inputMode="numeric"
-                    min={MIN_DAILY_BUDGET_CNY}
-                    max={MAX_DAILY_BUDGET_CNY}
-                    step={1}
-                    autoFocus
-                    value={firstPartnerBudgetInput}
-                    onChange={(e) => setFirstPartnerBudgetInput(e.target.value)}
-                    placeholder="输入每日预算金额"
-                    className="w-full min-h-[44px] pl-8 pr-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-900 font-num text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {toast}
-
-              <button
-                type="submit"
-                disabled={busyAction !== null}
-                className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:bg-emerald-600 disabled:opacity-60 transition-colors"
-              >
-                {busyAction === 'first-budget' ? '正在保存...' : '保存预算并进入小窝'}
-              </button>
-            </form>
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  const expPct = Math.min(
-    100,
-    Math.round((levelInfo.expInLevel / levelInfo.expForNextLevel) * 100),
-  );
-  const maxFeedCount = Math.floor(pet.coins / FEED_COST_COINS);
-  const canFeed = maxFeedCount >= 1;
-  const feedAllCost = maxFeedCount * FEED_COST_COINS;
+  const claimLabel = canClaim ? `领 ${potentialClaimCoins}`
+    : needsRecord ? '去补记' : claimedYesterday ? '已领取' : '结算';
+  const setupLabel = pet ? '设置每日预算' : '领养暹罗猫';
+  const sheetParent = sheet === 'rename' ? 'profile' : sheet === 'budget' ? 'wallet' : null;
 
   return (
-    <section
-      aria-label="双人暹罗猫小窝"
-      className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-0.5 pb-6 space-y-2.5 sm:space-y-3.5"
-    >
-      {/* Top Summary Strip */}
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <div className="text-xs sm:text-sm text-slate-400 truncate">
-          与 {partner.username} 共同养育 · {levelInfo.stageLabel}
-        </div>
-        <div className="flex items-center gap-1.5 font-num text-base sm:text-lg font-bold text-amber-400 shrink-0">
-          <span className="text-xs font-medium text-amber-400/80">双人金币池</span>
-          <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>{pet.coins}</span>
-        </div>
-      </div>
-
-      {toast}
-
-      {/* Main Responsive Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-        {/* Left Column: Siamese Cat Cozy Room Stage + Feed Card */}
-        <div className="lg:col-span-7 space-y-3 sm:space-y-4">
-          <div
-            ref={stageRef}
-            className="bg-[#24242f] rounded-3xl border border-white/6 shadow-[0_8px_28px_rgba(0,0,0,0.24)] overflow-hidden"
-          >
-            {/* Stage Top Info Bar */}
-            <div className="px-4 sm:px-5 h-14 flex items-center justify-between gap-2">
-              {isRenaming ? (
-                <form
-                  onSubmit={handleRenameSubmit}
-                  className="flex items-center gap-1.5 flex-1 min-w-0 h-9"
-                >
-                  <input
-                    type="text"
-                    maxLength={MAX_PET_NAME_LENGTH}
-                    value={renameInput}
-                    onChange={(e) => setRenameInput(e.target.value)}
-                    autoFocus
-                    aria-label="修改暹罗猫昵称"
-                    className="flex-1 min-w-0 h-9 py-0 px-2.5 rounded-xl bg-[#1a1a22] border border-white/15 text-sm text-[#fbfbfa] focus:outline-none focus:border-emerald-400"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busyAction !== null}
-                    aria-label="确认修改"
-                    className="h-9 w-9 flex items-center justify-center rounded-xl bg-emerald-500 text-white active:bg-emerald-600 shrink-0"
-                  >
-                    <Check className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsRenaming(false)}
-                    aria-label="取消修改"
-                    className="h-9 w-9 flex items-center justify-center rounded-xl bg-white/10 text-slate-300 active:bg-white/20 shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </form>
-              ) : (
-                <div className="flex items-center gap-1.5 min-w-0 h-9">
-                  <h1 className="text-base sm:text-lg font-bold text-[#fbfbfa] truncate">
-                    {pet.name}
-                  </h1>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRenameInput(pet.name);
-                      setIsRenaming(true);
-                    }}
-                    aria-label="修改宠物昵称"
-                    className="h-9 w-9 flex items-center justify-center text-slate-400 active:text-[#fbfbfa] shrink-0"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <div className="font-num text-xs sm:text-sm font-semibold text-emerald-400 shrink-0">
-                Lv.{levelInfo.level}
-              </div>
+    <section aria-label="双人暹罗猫小窝" className="pet-home mx-auto flex w-full max-w-5xl flex-1 flex-col px-3.5 sm:px-6">
+      <div className="pet-content" inert={!!sheet}>
+        <div className="pet-overview">
+          {ready ? (
+            <>
+              <button type="button" className="pet-title" onClick={() => openSheet('profile')}
+                aria-label={`${pet.name}，Lv.${level}，成长档案与改名`}>
+                <span className="pet-name"><span className="truncate">{pet.name}</span><ChevronDown size={16} /></span>
+                <span className="pet-level font-num">Lv.{level}{progress}</span>
+              </button>
+              <button type="button" className="pet-balance" onClick={() => openSheet('wallet')}
+                aria-label={`双人金币池 ${pet.coins} 金币，查看金币与预算`}>
+                <span className="text-[11px] text-slate-400">双人金币池</span>
+                <span className="pet-amount font-num"><Coin /><span className="truncate">{pet.coins}</span><ChevronDown size={15} /></span>
+              </button>
+            </>
+          ) : (
+            <div className="pet-title">
+              <h1 className="pet-name truncate">{loading ? '正在回家…' : pet?.name ?? '海豹重点色暹罗猫'}</h1>
+              {!loading && <span className="w-full truncate text-xs text-slate-400">与{partner.username}共同养育</span>}
             </div>
+          )}
+        </div>
 
-            {/* Live Preview Banner when previewing unequipped shop item */}
-            {ENABLE_PET_SHOP && previewItem && (
-              <div className="mx-4 sm:mx-5 mb-2 px-3 py-2 rounded-2xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-between gap-2 text-xs text-amber-200">
-                <span className="truncate">
-                  正在预览：{previewItem.name}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPreviewItemId(null)}
-                  className="text-amber-300 font-semibold shrink-0 active:opacity-70"
-                >
-                  退出预览
-                </button>
-              </div>
-            )}
-
-            {/* Vector Siamese Cat & Room Canvas */}
+        <div className="pet-stage rounded-3xl bg-[#fbfbfa] text-slate-900 shadow-[0_8px_28px_rgba(0,0,0,0.24)]">
+          <div className="pet-scene">
             <SiameseCatScene
-              level={levelInfo.level}
+              level={level}
+              petName={pet?.name}
+              interactive={!loading}
               equippedAccessories={ENABLE_PET_SHOP ? effectiveAccessories : []}
               equippedDecorations={ENABLE_PET_SHOP ? effectiveDecorations : []}
               externalHappyKey={happyPulseKey}
-              petName={pet.name}
             />
-
-            {/* Stage Bottom Progress Bar */}
-            <div className="px-4 sm:px-5 py-3 bg-[#1f1f29] border-t border-white/6 space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300 font-num">
-                  成长值 {levelInfo.expInLevel} / {levelInfo.expForNextLevel}
-                </span>
-                <span className="text-slate-400 font-num">
-                  累计投喂 {pet.totalFeeds} 次
-                </span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-[#14141b] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-emerald-400 transition-all duration-300"
-                  style={{ width: `${expPct}%` }}
-                />
-              </div>
-            </div>
           </div>
-
-          {/* Feed & Co-Play Card */}
-          <div className="bg-[#fbfbfa] text-slate-900 rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] p-4 sm:p-5 space-y-3">
-            <div className="space-y-3">
-              <div>
-                <div className="text-sm font-bold text-slate-900">喂食互动</div>
-                <div className="text-xs text-slate-500 font-num mt-0.5">
-                  每次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={!canFeed || busyAction !== null}
-                  onClick={() => handleFeed('once')}
-                  className="min-h-[44px] px-3 rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
-                >
-                  <Fish className="w-4 h-4 shrink-0" />
-                  <span>
-                    {busyAction === 'feed-once'
-                      ? '投喂中...'
-                      : canFeed
-                        ? `投喂 (-${FEED_COST_COINS})`
-                        : '金币不足'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!canFeed || busyAction !== null}
-                  onClick={() => handleFeed('all')}
-                  className="min-h-[44px] px-3 rounded-2xl bg-slate-900 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
-                >
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>
-                    {busyAction === 'feed-all'
-                      ? '投喂中...'
-                      : canFeed
-                        ? `一键投喂 (-${feedAllCost})`
-                        : '一键投喂'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {actionHistory.length > 0 && (
-              <div className="pt-2.5 border-t border-slate-200/80">
-                <motion.div
-                  initial={false}
-                  animate={{
-                    height: targetHistoryHeight,
-                  }}
-                  transition={
-                    !canAnimateHistory || prefersReducedMotion
-                      ? { duration: 0 }
-                      : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
-                  }
-                  className="overflow-hidden"
-                >
-                  <ul ref={historyListRef} className="space-y-2">
-                    {actionHistory.map((entry, idx) => (
-                      <li
-                        key={`${entry.createdAt}-${entry.actorId}-${idx}`}
-                        ref={idx === 0 ? firstHistoryItemRef : undefined}
-                        className="flex items-start justify-between gap-3 text-xs text-slate-600 leading-5"
-                      >
-                        <span className="min-w-0 break-words">
-                          {entry.actorName} {entry.summary}
-                        </span>
-                        <span className="shrink-0 font-num text-slate-400">
-                          {formatRelativeActionTime(entry.createdAt)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </motion.div>
-
-                {canExpandHistory && (
-                  <button
-                    type="button"
-                    onClick={() => setIsHistoryOpen((open) => !open)}
-                    aria-expanded={isHistoryOpen}
-                    className="mt-2 inline-flex items-center text-xs font-medium text-emerald-600 active:opacity-70 transition-opacity"
-                  >
-                    {isHistoryOpen ? '收起' : '显示更多'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Unified Coin Settlement + Mutual Budgets & Shop Grid */}
-        <div className="lg:col-span-5 space-y-3 sm:space-y-4">
-          {/* Unified Settlement & Mutual Daily Budget Card */}
-          <div className="bg-[#fbfbfa] text-slate-900 rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900">金币结算与每日预算</h2>
-              <span className="text-xs text-slate-500 font-num">
-                昨日 {formatChineseShortDate(yesterdayKey)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 py-2 px-3 rounded-2xl bg-slate-100/90 text-center">
-              <div>
-                <div className="text-[11px] text-slate-500">每日预算</div>
-                <div className="font-num text-sm font-bold text-slate-900 mt-0.5">
-                  {myBudget !== null ? `¥${myBudget}` : '未设定'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">昨日消费</div>
-                <div className="font-num text-sm font-bold text-slate-900 mt-0.5">
-                  {hasYesterdayRecord ? formatCurrency(yesterdaySpentCny) : '--'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">昨日金币</div>
-                <div className="font-num text-sm font-bold text-amber-600 mt-0.5">
-                  {myBudget === null
-                    ? '--'
-                    : claimedYesterday
-                      ? `+${lastClaimForYesterday?.coins ?? potentialClaimCoins}`
-                      : hasYesterdayRecord
-                        ? potentialClaimCoins
-                        : 0}
-                </div>
-              </div>
-            </div>
-
-            {myBudget === null ? (
-              <div className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-slate-100 text-slate-600 text-xs font-medium flex items-center">
-                等待 {partner.username} 进入宠物页为你设定每日预算后即可结算
-              </div>
-            ) : claimedYesterday ? (
-              <div className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 shrink-0" />
-                <span>
-                  今日已领昨日 +{lastClaimForYesterday?.coins ?? potentialClaimCoins} 金币
-                </span>
-              </div>
-            ) : !hasYesterdayRecord ? (
-              <button
-                type="button"
-                onClick={() => onGoToDate(yesterdayKey)}
-                className="w-full min-h-[42px] rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-slate-800 transition-colors"
-              >
-                <CalendarPlus className="w-4 h-4" />
-                <span>昨日无记录，去补记后领金币</span>
-              </button>
-            ) : potentialClaimCoins <= 0 ? (
-              <div className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-slate-100 text-slate-600 text-xs font-medium flex items-center">
-                昨日消费已达或超过每日预算，今日暂无结算金币
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={handleClaim}
-                className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 active:bg-emerald-600 disabled:opacity-60 transition-colors"
-              >
-                <Coins className="w-4 h-4" />
-                <span className="font-num">
-                  {busyAction === 'claim'
-                    ? '领取中...'
-                    : `领取昨日 ${potentialClaimCoins} 金币`}
-                </span>
-              </button>
-            )}
-
-            {/* Mutual Daily Budget Setting inside same concise card */}
-            <div className="pt-3 border-t border-slate-200/80 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+          {ready ? (
+            <div className="pet-controls">
+              <button type="button" className={toast ? 'pet-recent invisible' : 'pet-recent'}
+                onClick={() => openSheet('history')} aria-label={sheetTitles.history}>
                 <span className="truncate">
-                  {partner.username} 为我设每日预算：
-                  <span className="font-num font-semibold text-slate-900 ml-1">
-                    {myBudget !== null ? `¥${myBudget}` : '待设定'}
-                  </span>
+                  {latest
+                    ? `${latest.actorId === myUserId ? '我' : latest.actorName}${shortAction(latest.summary)}`
+                    : `与${partner.username}共同养育`}
                 </span>
-                <span className="font-num text-slate-500 shrink-0">
-                  今日已花 {formatCurrency(todaySpentCny)}
-                </span>
-              </div>
-
-              {!isEditingPartnerBudget ? (
-                <div className="flex items-center justify-between gap-2 min-h-[42px]">
-                  <span className="text-xs text-slate-600 truncate">
-                    为 {partner.username} 设每日预算：
-                    <span className="font-num font-semibold text-slate-900 ml-1">
-                      ¥{partnerBudget}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPartnerBudgetInput(partnerBudget !== null ? String(partnerBudget) : '');
-                      setIsEditingPartnerBudget(true);
-                    }}
-                    className="min-h-[38px] px-3.5 rounded-xl bg-slate-900 text-white text-xs font-semibold active:bg-slate-800 transition-colors shrink-0"
-                  >
-                    修改
+                {latest && <span className="pet-when">{formatRelativeActionTime(latest.createdAt)}</span>}
+                <ChevronRight size={15} />
+              </button>
+              <div className="pet-actions">
+                <button type="button" className={canClaim || needsRecord ? 'pet-reward bg-emerald-50 text-emerald-700' : 'pet-reward bg-slate-100 text-slate-600'} onClick={handleSettlement}
+                  disabled={busy} aria-label={canClaim ? `领取昨日 ${potentialClaimCoins} 金币` : `${claimLabel}，昨日结算`}>
+                  <Gift size={19} />{busyAction === 'claim' ? '领取中…' : claimLabel}
+                </button>
+                <div className="pet-feed bg-emerald-500">
+                  <button type="button" onClick={() => handleFeed('once')} disabled={busy}>
+                    <Fish size={20} />
+                    {busyAction === 'feed' ? '投喂中…' : maxFeeds > 0
+                      ? <>喂小鱼干<span className="pet-price"><Coin />{FEED_COST_COINS}</span></>
+                      : <>喂小鱼干<span className="pet-insufficient">金币不足</span></>}
                   </button>
+                  {maxFeeds > 0 && <button type="button" aria-label="一键投喂全部小鱼干" disabled={busy}
+                    onClick={() => openSheet('feed')}><ChevronDown size={18} /></button>}
                 </div>
-              ) : (
-                <form onSubmit={handleSavePartnerBudget} className="space-y-1.5">
-                  <label
-                    htmlFor="partner-budget-input"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    为 {partner.username} 设每日预算
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1 min-w-0">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-num text-slate-500">
-                        ¥
-                      </span>
-                      <input
-                        id="partner-budget-input"
-                        type="number"
-                        inputMode="numeric"
-                        min={MIN_DAILY_BUDGET_CNY}
-                        max={MAX_DAILY_BUDGET_CNY}
-                        step={1}
-                        autoFocus
-                        value={partnerBudgetInput}
-                        onChange={(e) => setPartnerBudgetInput(e.target.value)}
-                        className="w-full min-h-[42px] pl-7 pr-2.5 rounded-2xl bg-slate-100 border border-slate-200 text-slate-900 font-num text-sm focus:outline-none focus:border-emerald-500"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={busyAction !== null}
-                      className="min-h-[42px] px-3.5 rounded-2xl bg-emerald-500 text-white text-xs font-semibold active:bg-emerald-600 disabled:opacity-60 transition-colors shrink-0"
-                    >
-                      {busyAction === 'budget' ? '保存中' : '保存'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingPartnerBudget(false);
-                        setPartnerBudgetInput(partnerBudget !== null ? String(partnerBudget) : '');
-                      }}
-                      className="min-h-[42px] px-3 rounded-2xl bg-slate-200 text-slate-700 text-xs font-semibold active:bg-slate-300 transition-colors shrink-0"
-                    >
-                      取消
-                    </button>
-                  </div>
-                </form>
-              )}
+              </div>
             </div>
-          </div>
+          ) : !loading && (
+            <div className="pet-controls">
+              <p className="mb-3 text-center text-sm text-slate-600">{pet ? '设好对方的每日预算，就能一起照顾它了' : '给小猫取个名字，接它回家吧'}</p>
+              <button type="button" className="pet-primary" onClick={() => openSheet(pet ? 'firstBudget' : 'adopt')}>
+                {setupLabel}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
 
-          {/* Closet & Room Decor Shop Card (Temporarily hidden, code retained) */}
-          {ENABLE_PET_SHOP && (
-          <div className="bg-[#fbfbfa] text-slate-900 rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] p-4 sm:p-5 space-y-3">
+      {sheet && (
+        <PetSheet title={sheetTitles[sheet]} onClose={closeSheet} busy={busy}
+          onBack={sheetParent ? () => openSheet(sheetParent) : undefined}>
+          {(sheet === 'adopt' || sheet === 'firstBudget' || sheet === 'rename' || sheet === 'budget') && (
+            <form className="grid gap-4" onSubmit={saveForm} onChange={() => setFormError('')} noValidate>
+              {(sheet === 'adopt' || sheet === 'rename') && (
+                <label className="pet-field">
+                  小猫昵称
+                  <input type="text" value={name} readOnly={busy} onChange={e => setName(e.target.value)}
+                    placeholder="例如：麻薯" maxLength={MAX_PET_NAME_LENGTH} enterKeyHint={sheet === 'adopt' ? 'next' : 'done'} />
+                </label>
+              )}
+              {sheet !== 'rename' && (
+                <>
+                  <label className="pet-field">
+                    为 {partner.username} 设定每日预算（元）
+                    <input type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" readOnly={busy}
+                      placeholder={`输入 ${MIN_DAILY_BUDGET_CNY}–${MAX_DAILY_BUDGET_CNY} 之间的整数`}
+                      value={budget} onChange={e => setBudget(e.target.value)} />
+                  </label>
+                  <p className="pet-caption">你们互相设定预算。每天记账后，次日可把各自的预算结余按整数领到双人金币池。</p>
+                </>
+              )}
+              {formError && <p className="text-sm text-red-700" role="alert">{formError}</p>}
+              <button type="submit" className="pet-primary" disabled={busy}>
+                {busy ? '保存中…' : sheet === 'adopt' ? '领养并保存预算' : sheet === 'firstBudget' ? '保存并进入小窝' : '保存'}
+              </button>
+            </form>
+          )}
+          {pet && sheet === 'profile' && (
+            <>
+              <div className="pet-row">
+                <div className="min-w-0">
+                  <div className="truncate text-xl font-bold">{pet.name}</div>
+                  <p className="pet-caption">Lv.{level} · {stageLabel}</p>
+                </div>
+                <button className="pet-link" type="button" onClick={() => openSheet('rename')}><Pencil size={16} />改名</button>
+              </div>
+              <div>
+                <div className="pet-row mb-2 text-sm"><span>再喂 {remainingFeeds} 条小鱼干升级</span><span>{expInLevel} / {expForNextLevel}</span></div>
+                {progress}
+              </div>
+              <div className="pet-group">
+                <div className="pet-row"><span>累计投喂</span><strong>{pet.totalFeeds} 次</strong></div>
+                <div className="pet-row"><span>每条小鱼干</span><span>{FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}</span></div>
+              </div>
+              <button type="button" className="pet-primary" onClick={() => openSheet('history')}>{sheetTitles.history}</button>
+              {ENABLE_PET_SHOP && <button type="button" onClick={() => openSheet('shop')}>小窝装扮</button>}
+            </>
+          )}
+          {sheet === 'history' && (
+            <>
+              <p className="pet-caption">与{partner.username}共同养育 · 最近 {actionHistory.length} 条动态</p>
+              <ol className="pet-history">
+                {actionHistory.map((entry, index) => (
+                  <li key={entry.createdAt + index}>
+                    <p>{entry.actorId === myUserId ? '我' : entry.actorName}{entry.summary.replace(/^将 (.+) 的每日预算设为/, '将$1的每日预算设为')}</p>
+                    <time className="pet-caption" dateTime={entry.createdAt}>{formatRelativeActionTime(entry.createdAt)}</time>
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+          {pet && sheet === 'feed' && (
+            <>
+              <div className="pet-row"><strong className="text-xl">{maxFeeds} 条小鱼干</strong><span>成长值 +{maxFeeds * FEED_GAIN_EXP}</span></div>
+              <div className="pet-group">
+                <div className="pet-row"><span>双人金币池</span><span>{pet.coins} 金币</span></div>
+                <div className="pet-row"><span>投喂后剩余</span><strong>{pet.coins - feedCost} 金币</strong></div>
+              </div>
+              <button type="button" className="pet-primary" disabled={busy || !maxFeeds} onClick={() => handleFeed('all')}>
+                {busy ? '投喂中…' : maxFeeds ? `花 ${feedCost} 金币全部投喂` : '金币不足'}
+              </button>
+            </>
+          )}
+          {pet && sheet === 'wallet' && (
+            <>
+              <div className="pet-row"><strong>双人金币池</strong><span className="flex items-center gap-2 text-2xl font-bold"><Coin />{pet.coins}</span></div>
+              <div className="pet-group">
+                <div className="pet-row"><span>昨日预算 · {formatChineseShortDate(yesterdayKey)}</span>
+                  <span>{myBudget === null && !lastClaimForYesterday ? '待设定' : `¥${lastClaimForYesterday?.budget ?? myBudget}`}</span></div>
+                <div className="pet-row"><span>昨日消费</span><span>{lastClaimForYesterday || hasYesterdayRecord ? formatCurrency(lastClaimForYesterday?.spent ?? yesterdaySpentCny) : '暂无记录'}</span></div>
+                <div className="pet-row"><span>{claimedYesterday ? '昨日已结算' : '可领取'}</span>
+                  <strong>{lastClaimForYesterday?.coins ?? (canClaim ? potentialClaimCoins : 0)} 金币</strong></div>
+              </div>
+              <div className="pet-group">
+                <div className="pet-row"><span>{partner.username} 为我设的每日预算</span><span>{myBudget === null ? '待设定' : `¥${myBudget}`}</span></div>
+                <div className="pet-row"><span>我今日已花</span><span>{formatCurrency(todaySpentCny)}</span></div>
+                <button type="button" className="pet-row w-full" onClick={() => openSheet('budget')}>
+                  <span>我给 {partner.username} 的每日预算</span>
+                  <span className="pet-link">¥{partnerBudget} <Pencil size={15} /></span>
+                </button>
+              </div>
+              {canClaim || needsRecord ? (
+                <button type="button" className="pet-primary" disabled={busy} onClick={handleSettlement}>
+                  {busy ? '处理中…' : needsRecord ? '昨日无记录，去补记' : `领取昨日 ${potentialClaimCoins} 金币`}
+                </button>
+              ) : (
+                <p className="pet-caption text-center">{claimedYesterday ? '今天已领取昨日结余' : myBudget === null
+                  ? `等待 ${partner.username} 为你设定每日预算` : '昨日结余不足 1 元，暂无可领取的金币'}</p>
+              )}
+            </>
+          )}
+          {ENABLE_PET_SHOP && pet && sheet === 'shop' && (
+          <div className="space-y-3">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <div role="tablist" aria-label="装扮分类" className="flex items-center gap-4">
                 <button
@@ -1019,7 +570,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (!isEquipped) handleTogglePreview(item.id);
+                        if (!isEquipped) setPreviewItemId(isPreviewing ? null : item.id);
                       }}
                       aria-label={
                         isEquipped
@@ -1049,7 +600,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                         className={`w-full min-h-[38px] rounded-xl text-xs font-semibold transition-colors ${
                           isEquipped
                             ? 'bg-white border border-emerald-500 text-emerald-700 active:bg-emerald-50'
-                            : 'bg-slate-900 text-white active:bg-slate-800'
+                            : 'bg-emerald-500 text-white active:bg-emerald-600'
                         }`}
                       >
                         {isBusy
@@ -1065,7 +616,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                         type="button"
                         disabled={!canAfford || busyAction !== null}
                         onClick={() => handleItemAction(item.id)}
-                        className="w-full min-h-[38px] rounded-xl font-num text-xs font-semibold bg-amber-500 text-white active:bg-amber-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
+                        className="w-full min-h-[38px] rounded-xl font-num text-xs font-semibold bg-emerald-500 text-white active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
                       >
                         {isBusy ? '购买中' : `${item.price} 币`}
                       </button>
@@ -1076,9 +627,9 @@ export const PetPage: React.FC<PetPageProps> = ({
             </div>
           </div>
           )}
-        </div>
-      </div>
-
+        </PetSheet>
+      )}
+      {toast}
     </section>
   );
 };

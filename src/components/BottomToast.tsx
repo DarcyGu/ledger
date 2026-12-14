@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { CheckCircle2, CircleAlert, RotateCcw } from 'lucide-react';
 
 const ToastTarget = createContext<HTMLDivElement | null>(null);
-const stackClass = 'pointer-events-none fixed inset-x-4 bottom-[var(--safe-bottom)] z-[60] flex flex-col items-center gap-2';
+const stackClass = 'pointer-events-none fixed inset-x-4 bottom-[var(--toast-bottom,var(--safe-bottom))] z-[60] flex flex-col items-center gap-2';
 
 // Keep notices in one stack, outside scrolling pages and transformed drawers.
 export function ToastProvider({ children }: { children: ReactNode }) {
