@@ -149,6 +149,8 @@ function readEdgeEnv(contextEnv: EdgeEnv | undefined, key: keyof EdgeEnv): strin
   return '';
 }
 
+const preferredThinkingConfigByModel = new Map<string, number>();
+
 async function readSseContent(
   resp: Response,
   onProgress?: () => void,
@@ -165,26 +167,36 @@ async function readSseContent(
   let buffer = '';
   let content = '';
   let rawFallback = '';
+  let streamFinished = false;
 
   const processLine = (rawLine: string) => {
     const line = rawLine.trim();
     if (!line || !line.startsWith('data:')) return;
     const dataStr = line.slice(5).trim();
-    if (!dataStr || dataStr === '[DONE]') return;
+    if (!dataStr) return;
+    if (dataStr === '[DONE]') {
+      streamFinished = true;
+      return;
+    }
     try {
       const parsed = JSON.parse(dataStr) as {
         error?: { message?: string };
         choices?: Array<{
           delta?: { content?: string };
           message?: { content?: string };
+          finish_reason?: string | null;
         }>;
       };
       if (parsed.error?.message) {
         throw new Error(parsed.error.message);
       }
-      const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content;
+      const choice = parsed.choices?.[0];
+      const delta = choice?.delta?.content ?? choice?.message?.content;
       if (typeof delta === 'string' && delta.length > 0) {
         content += delta;
+      }
+      if (choice?.finish_reason === 'stop' || choice?.finish_reason === 'length') {
+        streamFinished = true;
       }
     } catch (err) {
       if (err instanceof Error && !err.message.includes('JSON')) {
@@ -193,27 +205,32 @@ async function readSseContent(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const text = decoder.decode(value, { stream: true });
-    rawFallback += text;
-    buffer += text;
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      processLine(line);
+  try {
+    while (!streamFinished) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const text = decoder.decode(value, { stream: true });
+      rawFallback += text;
+      buffer += text;
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        processLine(line);
+        if (streamFinished) break;
+      }
+      onProgress?.();
     }
-    onProgress?.();
-  }
 
-  const tail = decoder.decode();
-  if (tail) {
-    rawFallback += tail;
-    buffer += tail;
-  }
-  if (buffer.trim()) {
-    processLine(buffer);
+    const tail = decoder.decode();
+    if (tail && !streamFinished) {
+      rawFallback += tail;
+      buffer += tail;
+    }
+    if (buffer.trim() && !streamFinished) {
+      processLine(buffer);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
   }
 
   if (content.trim()) {
@@ -284,15 +301,20 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
     }
   }
 
+  const groupedItems = new Map<string, string[]>();
+  for (const item of sortedExpenses) {
+    const list = groupedItems.get(item.date);
+    const label = `${item.title}¥${item.amount}`;
+    if (list) {
+      list.push(label);
+    } else {
+      groupedItems.set(item.date, [label]);
+    }
+  }
+
   const dailyGroupedLines = Array.from(dayTotals.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, daySum]) => {
-      const itemsText = sortedExpenses
-        .filter((e) => e.date === date)
-        .map((e) => `${e.title} ¥${e.amount}`)
-        .join('、');
-      return `${date}（日合计 ¥${daySum}）：${itemsText}`;
-    })
+    .map(([date, daySum]) => `${date}(¥${daySum}): ${(groupedItems.get(date) ?? []).join('、')}`)
     .join('\n');
 
   const prevCompareText =
@@ -303,29 +325,15 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
       : '上月无对比数据';
 
   const systemPrompt = [
-    '你是一位理性、克制、擅长洞察日常消费习惯的中文个人财务分析助手。',
-    '请严格基于提供的记账明细进行客观归类与总结，不要编造不存在的金额或消费项目。',
-    '分类原则：合并为 3 到 6 个清晰的消费类别（例如：餐饮饮食、零食饮品、日用个护、服饰穿搭、休闲娱乐、交通出行、其他支出），各类别金额之和应尽量等于本月总支出，percentage 为占总支出的百分比（0-100 保留一位小数）。',
-    '语言风格：简洁、自然、实用、无废话；highlights 写 3 到 4 条具体观察（引用真实日期、品名与金额）；suggestions 写 2 到 3 条贴合本账单习惯的可执行建议。',
-    '【极度重要】你必须只输出标准的 JSON 格式对象，不要包含任何 markdown 代码块符号（如 ```json 或 ```），直接输出纯 JSON 字符串，结构如下：',
-    '{',
-    '  "headline": "...",',
-    '  "overview": "...",',
-    '  "categories": [{"name": "...", "total": 0, "percentage": 0.0, "items": ["..."]}],',
-    '  "highlights": ["..."],',
-    '  "suggestions": ["..."]',
-    '}',
+    '你是极简中文个人财务分析助手，严格基于提供的数据输出纯 JSON，不要输出 markdown 代码块。',
+    '要求：3-5个清晰类别（金额之和尽量等于本月总支出，percentage 保留一位小数，items 每类最多3个）；headline 15字以内；overview 1-2句；highlights 3条具体观察（含真实日期、品名、金额）；suggestions 2条简短可执行建议。',
+    'JSON结构：{"headline":"","overview":"","categories":[{"name":"","total":0,"percentage":0.0,"items":[""]}],"highlights":[""],"suggestions":[""]}',
   ].join('\n');
 
   const userPrompt = [
-    `请分析「${input.monthLabel}」的个人记账消费数据并输出结构化月度消费总结：`,
-    `本月总支出：¥${total}`,
-    `记账天数：${dayTotals.size} 天，共 ${sortedExpenses.length} 笔`,
-    `最高消费日：${peakDay.date}（¥${peakDay.total}）`,
-    `单笔最高：${topSingle.title}（${topSingle.date}，¥${topSingle.amount}）`,
-    prevCompareText,
-    '',
-    '每日明细：',
+    `分析「${input.monthLabel}」个人消费并输出JSON：`,
+    `总支出¥${total}，${dayTotals.size}天${sortedExpenses.length}笔；最高日${peakDay.date}(¥${peakDay.total})；单笔最高${topSingle.title}(${topSingle.date},¥${topSingle.amount})；${prevCompareText}`,
+    '明细：',
     dailyGroupedLines,
   ].join('\n');
 
@@ -356,43 +364,104 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
 
       try {
         const thinkingOffConfigs: Array<Record<string, unknown>> = [
+          { thinking: { type: 'disabled' }, reasoning_effort: 'none' },
+          { thinking: { type: 'disabled' }, reasoning_effort: 'minimal' },
           { thinking: { type: 'disabled' } },
-          { reasoning_effort: 'minimal' },
           { reasoning_effort: 'none' },
+          { reasoning_effort: 'minimal' },
         ];
 
-        const callArk = (thinkingConfig: Record<string, unknown>) =>
-          fetch(endpoint, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${apiKey}`,
-            },
-            body: JSON.stringify({
-              model,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt },
-              ],
-              temperature: 0.3,
-              max_tokens: 1200,
-              stream: true,
-              response_format: { type: 'json_object' },
-              ...thinkingConfig,
-            }),
-          });
+        const preferredStartIdx = preferredThinkingConfigByModel.get(model) ?? 0;
+        const candidateIndices = [
+          preferredStartIdx,
+          ...thinkingOffConfigs.map((_, idx) => idx).filter((idx) => idx !== preferredStartIdx),
+        ];
 
-        let resp = await callArk(thinkingOffConfigs[0]);
-        for (let i = 1; i < thinkingOffConfigs.length && resp.status === 400; i++) {
+        const fetchArkOnce = async (
+          thinkingConfig: Record<string, unknown>,
+          headerTimeoutMs: number,
+          totalTimeoutMs: number,
+        ): Promise<{ resp: Response; cancelTotalTimer: () => void }> => {
+          const abortCtrl = new AbortController();
+          let timedOutReason: 'header' | 'total' | null = null;
+          const totalTimer = setTimeout(() => {
+            timedOutReason = 'total';
+            abortCtrl.abort();
+          }, totalTimeoutMs);
+          const headerTimer = setTimeout(() => {
+            timedOutReason = 'header';
+            abortCtrl.abort();
+          }, headerTimeoutMs);
+
+          try {
+            const resp = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+              },
+              signal: abortCtrl.signal,
+              body: JSON.stringify({
+                model,
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: userPrompt },
+                ],
+                temperature: 0.3,
+                max_tokens: 750,
+                stream: true,
+                response_format: { type: 'json_object' },
+                ...thinkingConfig,
+              }),
+            });
+            clearTimeout(headerTimer);
+            return {
+              resp,
+              cancelTotalTimer: () => clearTimeout(totalTimer),
+            };
+          } catch (err) {
+            clearTimeout(headerTimer);
+            clearTimeout(totalTimer);
+            if (timedOutReason === 'header') {
+              throw new Error('STALL_HEADER_TIMEOUT');
+            }
+            if (timedOutReason === 'total') {
+              throw new Error('UPSTREAM_TOTAL_TIMEOUT');
+            }
+            throw err;
+          }
+        };
+
+        const callArkWithRetry = async (thinkingConfig: Record<string, unknown>) => {
+          try {
+            return await fetchArkOnce(thinkingConfig, 9_000, 22_000);
+          } catch (err) {
+            if (err instanceof Error && err.message === 'STALL_HEADER_TIMEOUT') {
+              // Stale keep-alive socket stalled; retry once fresh
+              return await fetchArkOnce(thinkingConfig, 11_000, 22_000);
+            }
+            throw err;
+          }
+        };
+
+        let activeIdx = candidateIndices[0];
+        let attempt = await callArkWithRetry(thinkingOffConfigs[activeIdx]);
+        let resp = attempt.resp;
+
+        for (let step = 1; step < candidateIndices.length && resp.status === 400; step++) {
           const errText = await resp.text().catch(() => '');
+          attempt.cancelTotalTimer();
           const lower = errText.toLowerCase();
           if (
             lower.includes('thinking') ||
             lower.includes('reasoning_effort') ||
             lower.includes('minimal') ||
+            lower.includes('none') ||
             lower.includes('invalid combination')
           ) {
-            resp = await callArk(thinkingOffConfigs[i]);
+            activeIdx = candidateIndices[step];
+            attempt = await callArkWithRetry(thinkingOffConfigs[activeIdx]);
+            resp = attempt.resp;
           } else {
             finishJson({ error: sanitizeUpstreamError(resp.status, errText, resp.statusText) });
             return;
@@ -401,17 +470,25 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
 
         if (!resp.ok) {
           const errBody = await resp.text().catch(() => '');
+          attempt.cancelTotalTimer();
           finishJson({ error: sanitizeUpstreamError(resp.status, errBody, resp.statusText) });
           return;
         }
 
-        const rawText = await readSseContent(resp, () => {
-          try {
-            controller.enqueue(encoder.encode(' '));
-          } catch {
-            // Ignore closed stream
-          }
-        });
+        preferredThinkingConfigByModel.set(model, activeIdx);
+
+        let rawText = '';
+        try {
+          rawText = await readSseContent(resp, () => {
+            try {
+              controller.enqueue(encoder.encode(' '));
+            } catch {
+              // Ignore closed stream
+            }
+          });
+        } finally {
+          attempt.cancelTotalTimer();
+        }
 
         if (!rawText) {
           finishJson({ error: '火山方舟 AI 未返回有效响应，请稍后重试。' });
@@ -475,7 +552,11 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
         finishJson({ summary });
       } catch (err) {
         console.error('[EdgeOne Edge AI Summary] Error:', err);
-        const msg = err instanceof Error ? err.message : 'AI 分析失败，请稍后重试';
+        const rawMsg = err instanceof Error ? err.message : '';
+        const msg =
+          rawMsg === 'STALL_HEADER_TIMEOUT' || rawMsg === 'UPSTREAM_TOTAL_TIMEOUT'
+            ? 'AI 模型响应超时，请点击重试。'
+            : rawMsg || 'AI 分析失败，请稍后重试';
         finishJson({ error: msg });
       }
     },

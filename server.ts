@@ -346,7 +346,12 @@ async function startServer() {
         res.end(await webResponse.text());
         return;
       }
+      res.flushHeaders?.();
       const reader = webResponse.body.getReader();
+      const handleClose = () => {
+        reader.cancel().catch(() => {});
+      };
+      res.on('close', handleClose);
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -356,6 +361,7 @@ async function startServer() {
           }
         }
       } finally {
+        res.off('close', handleClose);
         reader.releaseLock();
         if (!res.writableEnded) {
           res.end();

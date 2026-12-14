@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
-import type { Expense, MonthlyAiSummary } from '../types/expense';
+import type { Expense, MonthlyAiSummary, OwnerFilter } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
 import { isNoSpendExpense } from '../utils/streak';
 import {
@@ -19,6 +19,9 @@ interface MonthSummaryModalProps {
   monthIndex: number;
   expenses: Expense[];
   audToCnyRate: number;
+  ownerFilter?: OwnerFilter;
+  myUserId?: string;
+  partnerId?: string;
   onClose: () => void;
 }
 
@@ -39,9 +42,13 @@ function buildExpenseSignature(items: Expense[]): string {
     .join('|');
 }
 
-function readCachedSummary(monthKey: string): CachedSummaryRecord | null {
+function getSummaryCacheKeyName(scopeKey: string): string {
+  return `${SUMMARY_CACHE_KEY}_${scopeKey}`;
+}
+
+function readCachedSummary(scopeKey: string, monthKey: string): CachedSummaryRecord | null {
   try {
-    const raw = window.localStorage.getItem(SUMMARY_CACHE_KEY);
+    const raw = window.localStorage.getItem(getSummaryCacheKeyName(scopeKey));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, CachedSummaryRecord>;
     return parsed?.[monthKey] ?? null;
@@ -50,12 +57,13 @@ function readCachedSummary(monthKey: string): CachedSummaryRecord | null {
   }
 }
 
-function writeCachedSummary(monthKey: string, record: CachedSummaryRecord): void {
+function writeCachedSummary(scopeKey: string, monthKey: string, record: CachedSummaryRecord): void {
   try {
-    const raw = window.localStorage.getItem(SUMMARY_CACHE_KEY);
+    const storageKey = getSummaryCacheKeyName(scopeKey);
+    const raw = window.localStorage.getItem(storageKey);
     const parsed = raw ? (JSON.parse(raw) as Record<string, CachedSummaryRecord>) : {};
     parsed[monthKey] = record;
-    window.localStorage.setItem(SUMMARY_CACHE_KEY, JSON.stringify(parsed));
+    window.localStorage.setItem(storageKey, JSON.stringify(parsed));
   } catch {
     // Ignore storage quota errors
   }
@@ -67,12 +75,22 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
   monthIndex,
   expenses,
   audToCnyRate,
+  ownerFilter = 'mine',
+  myUserId,
+  partnerId,
   onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   useBodyScrollLock(isOpen);
   const monthKey = getMonthKey(year, monthIndex);
   const monthLabel = formatChineseMonth(year, monthIndex);
+
+  const scopeKey = useMemo(() => {
+    if (ownerFilter === 'partner' && partnerId) {
+      return `user_${partnerId}`;
+    }
+    return myUserId ? `user_${myUserId}` : 'local_user';
+  }, [ownerFilter, myUserId, partnerId]);
 
   const prevYm = useMemo(() => addMonthsToYm(year, monthIndex, -1), [year, monthIndex]);
   const prevMonthKey = getMonthKey(prevYm.year, prevYm.monthIndex);
@@ -146,7 +164,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       }
 
       if (!forceRefresh) {
-        const cached = readCachedSummary(monthKey);
+        const cached = readCachedSummary(scopeKey, monthKey);
         if (cached && cached.signature === signature) {
           setSummary(cached.summary);
           setError(null);
@@ -158,6 +176,11 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      let didClientTimeout = false;
+      const timeoutTimer = window.setTimeout(() => {
+        didClientTimeout = true;
+        controller.abort();
+      }, 28_000);
 
       setLoading(true);
       setError(null);
@@ -182,22 +205,26 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
           const contentType = response.headers.get('content-type') || '';
           const isJson = contentType.toLowerCase().includes('application/json');
-          const payload = isJson
-            ? ((await response.json().catch(() => null)) as {
+          const rawText = isJson ? await response.text().catch(() => '') : '';
+          let payload: { summary?: MonthlyAiSummary; error?: string } | null = null;
+          if (rawText.trim()) {
+            try {
+              payload = JSON.parse(rawText.trim()) as {
                 summary?: MonthlyAiSummary;
                 error?: string;
-              } | null)
-            : null;
-          return { response, isJson, payload };
+              };
+            } catch {
+              payload = null;
+            }
+          }
+          return { response, isJson: Boolean(isJson && payload), payload };
         };
 
         let result = await postSummary('/api/ai/edge-summary');
         const missingKeyError = result.payload?.error?.includes('未检测到 ARK_API_KEY');
         const shouldTryMonthlyFallback =
           !missingKeyError &&
-          (result.response.status === 404 ||
-            result.response.status === 405 ||
-            !result.isJson);
+          (result.response.status === 404 || result.response.status === 405);
 
         if (shouldTryMonthlyFallback) {
           const monthlyResult = await postSummary('/api/ai/monthly-summary').catch(() => null);
@@ -230,23 +257,28 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
 
         setSummary(payload.summary);
         setError(null);
-        writeCachedSummary(monthKey, {
+        writeCachedSummary(scopeKey, monthKey, {
           signature,
           updatedAt: Date.now(),
           summary: payload.summary,
         });
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
+          if (didClientTimeout) {
+            setError('AI 分析响应超时，请点击重试');
+            setLoading(false);
+          }
           return;
         }
         setError(err instanceof Error ? err.message : 'AI 分析失败，请稍后重试');
       } finally {
+        window.clearTimeout(timeoutTimer);
         if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     },
-    [monthExpenses, monthKey, monthLabel, previousMonthTotal, signature],
+    [monthExpenses, monthKey, monthLabel, previousMonthTotal, scopeKey, signature],
   );
 
   useEffect(() => {
@@ -254,13 +286,20 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
       abortControllerRef.current?.abort();
       return;
     }
-    setSummary(null);
-    setError(null);
-    setLoading(false);
+    const cached = readCachedSummary(scopeKey, monthKey);
+    if (cached && cached.signature === signature) {
+      setSummary(cached.summary);
+      setError(null);
+      setLoading(false);
+    } else {
+      setSummary(null);
+      setError(null);
+      setLoading(false);
+    }
     return () => {
       abortControllerRef.current?.abort();
     };
-  }, [isOpen, monthKey]);
+  }, [isOpen, monthKey, scopeKey, signature]);
 
   useEffect(() => {
     if (!isOpen) return;
