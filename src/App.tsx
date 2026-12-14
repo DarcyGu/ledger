@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
-import { CheckCircle2, MessageCircle, RotateCcw } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 import {
   TAB_CLIENT_ID,
   adoptPetApi,
@@ -36,6 +36,7 @@ import {
   type AuthUser,
 } from './api/client';
 import { AppHeader, type AppActivePage } from './components/AppHeader';
+import { BottomToast, useToast } from './components/BottomToast';
 import { ChatModal } from './components/ChatModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
@@ -220,7 +221,11 @@ export default function App() {
   // Undo Delete Toast + Saved Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
   const [savedNotice, setSavedNotice] = useState<{ title: string } | null>(null);
-  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const { toast: cloudNotice, showError } = useToast();
+  const showCloudNotice = useCallback((message: string) => {
+    setSavedNotice(null);
+    showError(message);
+  }, [showError]);
 
   const pendingPatchRef = useRef<
     Map<
@@ -394,16 +399,6 @@ export default function App() {
     }
     return computePartnerStreak(cloudExpenses, todayKey);
   }, [cloudExpenses, isCloudMode, partner, todayKey]);
-
-  const showCloudNotice = useCallback((msg: string) => {
-    setCloudNotice(msg);
-  }, []);
-
-  useEffect(() => {
-    if (!cloudNotice) return;
-    const timer = window.setTimeout(() => setCloudNotice(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [cloudNotice]);
 
   const applyRemoteExpensesSnapshot = useCallback((remoteExpenses: Expense[]) => {
     setCloudExpenses((prev) => {
@@ -1525,49 +1520,13 @@ export default function App() {
         </button>
       )}
 
-      {/* Undo Toast */}
       {deletedUndo && (
-        <div
-          role="status"
-          className="fixed bottom-[var(--safe-bottom)] left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 text-slate-900 text-xs sm:text-sm shadow-xl"
-        >
-          <span className="truncate max-w-[200px] sm:max-w-xs">
-            已删除「{deletedUndo.title || '未命名'}」
-          </span>
-          <button
-            type="button"
-            onClick={handleUndoDelete}
-            className="inline-flex items-center gap-1 font-semibold text-emerald-600 whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>撤销</span>
-          </button>
-        </div>
+        <BottomToast message={`已删除「${deletedUndo.title || '未命名'}」`} onUndo={handleUndoDelete} />
       )}
-
-      {/* Saved Toast */}
       {!deletedUndo && savedNotice && (
-        <div
-          role="status"
-          className="fixed bottom-[var(--safe-bottom)] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 text-slate-900 text-xs sm:text-sm shadow-xl"
-        >
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span className="truncate max-w-[240px] sm:max-w-xs">
-            已保存「{savedNotice.title || '未命名'}」
-          </span>
-        </div>
+        <BottomToast message={`已保存「${savedNotice.title || '未命名'}」`} truncate />
       )}
-
-      {/* Cloud Notice Toast */}
-      {cloudNotice && (
-        <div
-          role="alert"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-[#fbfbfa] border border-rose-200 text-rose-700 text-xs sm:text-sm shadow-lg max-w-[90vw] truncate"
-        >
-          {cloudNotice}
-        </div>
-      )}
-
+      {cloudNotice}
       <OfflineIndicator />
     </div>
   );

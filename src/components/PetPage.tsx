@@ -29,6 +29,7 @@ import {
 import { getExpenseCnyAmount } from '../utils/currency';
 import { addDaysToKey, formatChineseShortDate, formatCurrency } from '../utils/date';
 import { isNoSpendExpense } from '../utils/streak';
+import { useToast } from './BottomToast';
 import { PetItemPreviewIcon, SiameseCatScene } from './SiameseCatScene';
 
 interface PetPageProps {
@@ -102,8 +103,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   const [canAnimateHistory, setCanAnimateHistory] = useState(false);
   const [, setTimeTick] = useState(0);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [inlineError, setInlineError] = useState<string | null>(null);
-  const [inlineFeedback, setInlineFeedback] = useState<string | null>(null);
+  const { toast, showSuccess, showError, clearToast } = useToast(2800);
   const [happyPulseKey, setHappyPulseKey] = useState(0);
 
   const partnerBudget = useMemo(
@@ -119,18 +119,6 @@ export const PetPage: React.FC<PetPageProps> = ({
   useEffect(() => {
     setPartnerBudgetInput(partnerBudget !== null ? String(partnerBudget) : '');
   }, [partnerBudget]);
-
-  useEffect(() => {
-    if (!inlineFeedback) return;
-    const timer = window.setTimeout(() => setInlineFeedback(null), 2800);
-    return () => window.clearTimeout(timer);
-  }, [inlineFeedback]);
-
-  useEffect(() => {
-    if (!inlineError) return;
-    const timer = window.setTimeout(() => setInlineError(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [inlineError]);
 
   const { hasYesterdayRecord, yesterdaySpentCny, todaySpentCny } = useMemo(() => {
     let yHasRecord = false;
@@ -268,12 +256,12 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     if (busyAction) return;
-    setInlineError(null);
+    clearToast();
     setBusyAction(key);
     try {
       await fn();
     } catch (err) {
-      setInlineError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+      showError(err instanceof Error ? err.message : '操作失败，请稍后重试');
     } finally {
       setBusyAction(null);
     }
@@ -283,12 +271,12 @@ export const PetPage: React.FC<PetPageProps> = ({
     e.preventDefault();
     const trimmedName = adoptName.trim();
     if (!trimmedName) {
-      setInlineError('请先给暹罗猫起一个昵称');
+      showError('请先给暹罗猫起一个昵称');
       return;
     }
     const parsedBudget = parsePetBudget(adoptPartnerBudgetInput);
     if (parsedBudget === null) {
-      setInlineError(
+      showError(
         `请先为 ${partner.username} 设定 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元的每日预算`,
       );
       return;
@@ -303,7 +291,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     e.preventDefault();
     const parsed = parsePetBudget(firstPartnerBudgetInput);
     if (parsed === null) {
-      setInlineError(
+      showError(
         `请输入 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元的每日预算`,
       );
       return;
@@ -311,7 +299,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     void runAction('first-budget', async () => {
       await onSetPartnerBudget(parsed);
       setHappyPulseKey((k) => k + 1);
-      setInlineFeedback(`已为 ${partner.username} 设定每日预算 ¥${parsed}`);
+      showSuccess(`已为 ${partner.username} 设定每日预算 ¥${parsed}`);
     });
   };
 
@@ -319,13 +307,13 @@ export const PetPage: React.FC<PetPageProps> = ({
     e.preventDefault();
     const trimmed = renameInput.trim();
     if (!trimmed) {
-      setInlineError('昵称不能为空');
+      showError('昵称不能为空');
       return;
     }
     void runAction('rename', async () => {
       await onUpdatePet({ name: trimmed });
       setIsRenaming(false);
-      setInlineFeedback(`已改名为「${trimmed}」`);
+      showSuccess(`已改名为「${trimmed}」`);
     });
   };
 
@@ -333,7 +321,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     void runAction('claim', async () => {
       const earned = await onClaimYesterday(yesterdayKey);
       setHappyPulseKey((k) => k + 1);
-      setInlineFeedback(`已领取昨日结算 +${earned} 金币`);
+      showSuccess(`已领取昨日结算 +${earned} 金币`);
     });
   };
 
@@ -342,13 +330,13 @@ export const PetPage: React.FC<PetPageProps> = ({
       const res = await onFeed(mode);
       setHappyPulseKey((k) => k + 1);
       if (res.feedCount > 1) {
-        setInlineFeedback(
+        showSuccess(
           res.leveledUp && res.pet
             ? `一键投喂 ${res.feedCount} 次，成长值 +${res.gainedExp}，升至 Lv.${res.pet.level}`
             : `一键投喂 ${res.feedCount} 次，成长值 +${res.gainedExp}`,
         );
       } else {
-        setInlineFeedback(
+        showSuccess(
           res.leveledUp && res.pet
             ? `投喂成功，成长值 +${res.gainedExp}，升至 Lv.${res.pet.level}`
             : `投喂成功，成长值 +${res.gainedExp}`,
@@ -361,7 +349,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     e.preventDefault();
     const parsed = parsePetBudget(partnerBudgetInput);
     if (parsed === null) {
-      setInlineError(
+      showError(
         `每日预算需在 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元之间`,
       );
       return;
@@ -369,7 +357,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     void runAction('budget', async () => {
       await onSetPartnerBudget(parsed);
       setIsEditingPartnerBudget(false);
-      setInlineFeedback(`已将 ${partner.username} 的每日预算设为 ¥${parsed}`);
+      showSuccess(`已将 ${partner.username} 的每日预算设为 ¥${parsed}`);
     });
   };
 
@@ -485,11 +473,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                 </div>
               </div>
 
-              {inlineError && (
-                <p role="alert" className="text-xs text-rose-600 font-medium">
-                  {inlineError}
-                </p>
-              )}
+              {toast}
 
               <button
                 type="submit"
@@ -572,11 +556,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                 </div>
               </div>
 
-              {inlineError && (
-                <p role="alert" className="text-xs text-rose-600 font-medium">
-                  {inlineError}
-                </p>
-              )}
+              {toast}
 
               <button
                 type="submit"
@@ -617,19 +597,7 @@ export const PetPage: React.FC<PetPageProps> = ({
         </div>
       </div>
 
-      {/* Inline Feedback / Error Banner */}
-      {(inlineError || inlineFeedback) && (
-        <div
-          role={inlineError ? 'alert' : 'status'}
-          className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium ${
-            inlineError
-              ? 'bg-rose-500/15 text-rose-200 border border-rose-500/30'
-              : 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/30'
-          }`}
-        >
-          {inlineError || inlineFeedback}
-        </div>
-      )}
+      {toast}
 
       {/* Main Responsive Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">

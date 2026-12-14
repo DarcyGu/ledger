@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ToastSlot } from './BottomToast';
 
 export const OfflineIndicator: React.FC = () => {
   const [isOnline, setIsOnline] = useState(
@@ -21,11 +22,13 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div
-      role="status"
-      className="fixed bottom-[var(--safe-bottom)] left-4 z-50 px-3 py-1.5 rounded-xl bg-[#fbfbfa] border border-slate-200 text-slate-700 text-xs font-medium shadow-lg"
-    >
-      离线模式 · 数据保存在本地
-    </div>
+    <ToastSlot>
+      <div
+        role="status"
+        className="order-first self-start px-3 py-1.5 rounded-xl bg-[#fbfbfa] border border-slate-200 text-slate-700 text-xs font-medium shadow-lg"
+      >
+        离线模式 · 数据保存在本地
+      </div>
+    </ToastSlot>
   );
 };

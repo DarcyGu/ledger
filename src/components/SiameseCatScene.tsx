@@ -20,15 +20,18 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const catId = useId();
-  const [tapCount, setTapCount] = useState(0);
-  const [isHappy, setIsHappy] = useState(false);
+  const [reaction, setReaction] = useState<{ bounce: boolean } | null>(null);
+  const isHappy = reaction !== null;
 
   useEffect(() => {
-    if (tapCount === 0 && externalHappyKey === 0) return;
-    setIsHappy(true);
-    const timer = window.setTimeout(() => setIsHappy(false), 1100);
+    if (externalHappyKey !== 0) setReaction({ bounce: true });
+  }, [externalHappyKey]);
+
+  useEffect(() => {
+    if (!reaction) return;
+    const timer = window.setTimeout(() => setReaction(null), 1100);
     return () => window.clearTimeout(timer);
-  }, [tapCount, externalHappyKey]);
+  }, [reaction]);
 
   const hasWindow = equippedDecorations.includes('decor_window_moon');
   const hasLamp = equippedDecorations.includes('decor_lamp_warm');
@@ -48,7 +51,9 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
 
   const handleTapCat = () => {
     if (!interactive) return;
-    setTapCount((c) => c + 1);
+    // Keep the cat under the finger while petting. Feeding still triggers a jump.
+    const stayInPlace = window.matchMedia('(pointer: coarse), (max-width: 639px)').matches;
+    setReaction({ bounce: !stayInPlace });
   };
 
   return (
@@ -58,7 +63,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
         role="img"
         aria-label={`${petName}的极简暹罗猫小窝`}
         onClick={handleTapCat}
-        className={`w-full h-auto block ${interactive ? 'cursor-pointer' : ''}`}
+        className={`w-full h-auto block ${interactive ? 'cursor-pointer touch-manipulation' : ''}`}
       >
         <defs>
           <radialGradient id="roomAmbient" cx="50%" cy="42%" r="65%">
@@ -202,18 +207,19 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
           <ellipse cx="180" cy="182" rx="44" ry="8.5" fill="#181820" opacity="0.45" />
         )}
 
-        {/* Seal-point Siamese */}
+        {/* Motion's CSS transform overrides an SVG transform attribute. Keep the scale
+            and bounce together, anchored in scene coordinates at the paws. */}
         <motion.g
-          transform={`translate(180 176) scale(${bodyScale}) translate(-180 -176)`}
+          style={{ scale: bodyScale, transformBox: 'view-box', originX: '180px', originY: '176px' }}
           animate={
             prefersReducedMotion
               ? undefined
-              : isHappy
+              : reaction?.bounce
                 ? { y: [0, -10, 0, -4, 0] }
                 : { y: [0, -1.5, 0] }
           }
           transition={
-            isHappy
+            reaction?.bounce
               ? { duration: 0.6, ease: 'easeOut' }
               : { duration: 3.4, repeat: Infinity, ease: 'easeInOut' }
           }
@@ -221,11 +227,11 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
           <svg x="136" y="50" width="88" height="132" viewBox="0 0 512 768" overflow="visible">
             <use href={`#${catId}`} clipPath={`url(#${catId}-body)`} />
             <motion.g
-              style={{ transformOrigin: '410px 647px' }}
+              style={{ transformBox: 'view-box', originX: '410px', originY: '647px' }}
               animate={
                 prefersReducedMotion
                   ? undefined
-                  : { rotate: isHappy ? [-6, 10, -4, 6, 0] : [0, 4, 0, -3, 0] }
+                  : { rotate: isHappy ? [null, 10, -4, 6, 0] : [0, 4, 0, -3, 0] }
               }
               transition={{
                 duration: isHappy ? 0.8 : 4.2,
