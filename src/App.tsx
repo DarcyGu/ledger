@@ -1455,6 +1455,9 @@ export default function App() {
         monthIndex={activeYm.monthIndex}
         expenses={filteredExpenses}
         audToCnyRate={audRateInfo.rate}
+        ownerFilter={ownerFilter}
+        myUserId={authUser?.id}
+        partnerId={partner?.id}
         onClose={() => setIsSummaryOpen(false)}
       />
 
