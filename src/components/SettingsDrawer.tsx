@@ -12,6 +12,7 @@ import type { AuthUser } from '../api/client';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
+import { useToast } from './BottomToast';
 import { IosUserIcon } from './IosIcons';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
@@ -69,13 +70,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [showIOSTip, setShowIOSTip] = useState(false);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { toast, showSuccess, showError, clearToast } = useToast();
 
   useEffect(() => {
     if (!isOpen) {
-      setError(null);
-      setNotice(null);
+      clearToast();
       setConfirmUnpair(false);
       setShowIOSTip(false);
       return;
@@ -85,7 +84,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, clearToast]);
 
   const handleDragEnd = (
     _event: MouseEvent | TouchEvent | PointerEvent,
@@ -99,8 +98,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const handleSwitchAuthTab = (tab: 'login' | 'register') => {
     setAuthTab(tab);
     setSyncLocalChecked(tab === 'register');
-    setError(null);
-    setNotice(null);
+    clearToast();
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -108,12 +106,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     if (busyAction) return;
     const cleanName = username.trim();
     if (!cleanName || !password) {
-      setError('请输入账号和密码');
+      showError('请输入账号和密码');
       return;
     }
     setBusyAction('auth');
-    setError(null);
-    setNotice(null);
+    clearToast();
     try {
       const shouldSync = syncLocalChecked && localExpenseCount > 0;
       if (authTab === 'register') {
@@ -122,9 +119,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
         await onLogin(cleanName, password, shouldSync);
       }
       setPassword('');
-      setNotice(shouldSync ? '已同步本地账单' : '已登录');
+      showSuccess(shouldSync ? '已同步本地账单' : '已登录');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败');
+      showError(err instanceof Error ? err.message : '操作失败');
     } finally {
       setBusyAction(null);
     }
@@ -133,14 +130,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const handleCreateCode = async () => {
     if (busyAction) return;
     setBusyAction('pair-create');
-    setError(null);
-    setNotice(null);
+    clearToast();
     try {
       const res = await onCreatePairCode();
       setGeneratedCode(res.code);
       setCopiedCode(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '生成失败');
+      showError(err instanceof Error ? err.message : '生成失败');
     } finally {
       setBusyAction(null);
     }
@@ -153,7 +149,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
     } catch {
-      setError('请手动复制配对码');
+      showError('请手动复制配对码');
     }
   };
 
@@ -162,19 +158,18 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     if (busyAction) return;
     const clean = pairInput.trim().toUpperCase();
     if (clean.length !== 6) {
-      setError('请输入 6 位配对码');
+      showError('请输入 6 位配对码');
       return;
     }
     setBusyAction('pair-join');
-    setError(null);
-    setNotice(null);
+    clearToast();
     try {
       await onJoinPairCode(clean);
       setPairInput('');
       setGeneratedCode(null);
-      setNotice('绑定成功');
+      showSuccess('绑定成功');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '绑定失败');
+      showError(err instanceof Error ? err.message : '绑定失败');
     } finally {
       setBusyAction(null);
     }
@@ -183,14 +178,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const handleUnpair = async () => {
     if (busyAction) return;
     setBusyAction('unpair');
-    setError(null);
-    setNotice(null);
+    clearToast();
     try {
       await onUnpairPartner();
       setConfirmUnpair(false);
-      setNotice('已解除绑定');
+      showSuccess('已解除绑定');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '解除失败');
+      showError(err instanceof Error ? err.message : '解除失败');
     } finally {
       setBusyAction(null);
     }
@@ -199,15 +193,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const handleLogoutClick = async () => {
     if (busyAction) return;
     setBusyAction('logout');
-    setError(null);
-    setNotice(null);
+    clearToast();
     try {
       await onLogout();
       setGeneratedCode(null);
       setConfirmUnpair(false);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '退出失败');
+      showError(err instanceof Error ? err.message : '退出失败');
     } finally {
       setBusyAction(null);
     }
@@ -224,14 +217,13 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     if (!file || busyAction) return;
 
     setBusyAction('avatar');
-    setError(null);
-    setNotice(null);
+    clearToast();
     try {
       const dataUrl = await compressAvatarFile(file);
       await onUpdateAvatar(dataUrl);
-      setNotice('头像已更新');
+      showSuccess('头像已更新');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '上传头像失败');
+      showError(err instanceof Error ? err.message : '上传头像失败');
     } finally {
       setBusyAction(null);
     }
@@ -299,17 +291,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 className="hidden"
                 aria-label="选择头像图片"
               />
-
-              {error && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-400/30 text-xs text-rose-200">
-                  {error}
-                </div>
-              )}
-              {notice && (
-                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-xs text-emerald-200">
-                  {notice}
-                </div>
-              )}
 
               {!user ? (
                 <div className="space-y-3">
@@ -694,6 +675,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               )}
             </div>
           </motion.aside>
+          {toast}
         </div>
       )}
     </AnimatePresence>
