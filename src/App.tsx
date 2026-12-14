@@ -1370,10 +1370,12 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [savedNotice]);
 
+  const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
+
   return (
     <div
-      className={`min-h-screen flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
-        isCloudMode && partner ? 'pb-24 sm:pb-24' : 'pb-[var(--safe-bottom)]'
+      className={`flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
+        inPetRoom ? 'h-dvh' : isCloudMode && partner ? 'min-h-screen pb-24' : 'min-h-screen pb-[var(--safe-bottom)]'
       }`}
     >
       <AppHeader
@@ -1387,10 +1389,9 @@ export default function App() {
       />
 
       <main className="flex-1 flex flex-col w-full">
-        {activePage === 'pet' && isCloudMode && authUser && partner ? (
+        {inPetRoom ? (
           <PetPage
             myUserId={authUser.id}
-            myName={authUser.username}
             partner={partner}
             pet={petState}
             isLoading={isLoadingPet}
@@ -1471,7 +1472,7 @@ export default function App() {
         onClose={() => setIsStreakOpen(false)}
       />
 
-      {isCloudMode && authUser && partner && (
+      {!inPetRoom && isCloudMode && authUser && partner && (
         <ChatModal
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
@@ -1503,7 +1504,7 @@ export default function App() {
       />
 
       {/* Floating Two-Person Chat Launcher (Apple Liquid Glass Gray) */}
-      {isCloudMode && partner && (
+      {!inPetRoom && isCloudMode && partner && (
         <button
           type="button"
           onClick={() => setIsChatOpen(true)}
