@@ -10,9 +10,17 @@ import {
   isAllowedYesterdayKey,
   normalizePetName,
   parsePetBudget,
+  type PetCoinLedgerEntry,
   type PetLastAction,
   type SharedPetState,
 } from './petConfig.ts';
+
+function buildCoinEntryId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `coin-${globalThis.crypto.randomUUID()}`;
+  }
+  return `coin-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function buildActionHistory(
   existingPet: SharedPetState,
@@ -92,6 +100,7 @@ export function applyClaimYesterdayCoins(
   budgetCny: number;
   spentCny: number;
   yesterdayKey: string;
+  coinEntry: PetCoinLedgerEntry;
 }> {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
@@ -160,10 +169,11 @@ export function applyClaimYesterdayCoins(
   const nextClaimed = Array.from(new Set([...claimedList, params.yesterdayKey]))
     .sort()
     .slice(-90);
+  const nextBalance = existingPet.coins + earnedCoins;
 
   const nextPet: SharedPetState = {
     ...existingPet,
-    coins: existingPet.coins + earnedCoins,
+    coins: nextBalance,
     claimedDaysByUser: {
       ...existingPet.claimedDaysByUser,
       [actor.id]: nextClaimed,
@@ -186,6 +196,18 @@ export function applyClaimYesterdayCoins(
     }),
   };
 
+  const coinEntry: PetCoinLedgerEntry = {
+    id: buildCoinEntryId(),
+    type: 'claim',
+    actorId: actor.id,
+    actorName: actor.username,
+    delta: earnedCoins,
+    balanceAfter: nextBalance,
+    summary: `领取 ${params.yesterdayKey} 结算金币`,
+    dateKey: params.yesterdayKey,
+    createdAt: nowIso,
+  };
+
   return {
     ok: true,
     pet: nextPet,
@@ -193,6 +215,7 @@ export function applyClaimYesterdayCoins(
     budgetCny,
     spentCny,
     yesterdayKey: params.yesterdayKey,
+    coinEntry,
   };
 }
 
@@ -205,6 +228,7 @@ export function applyFeedPet(
   spentCoins: number;
   gainedExp: number;
   leveledUp: boolean;
+  coinEntry: PetCoinLedgerEntry;
 }> {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
@@ -227,6 +251,7 @@ export function applyFeedPet(
   const levelInfo = computePetLevel(nextExp);
   const leveledUp = levelInfo.level > existingPet.level;
   const nowIso = new Date().toISOString();
+  const nextBalance = existingPet.coins - spentCoins;
 
   const summary =
     feedCount > 1
@@ -239,7 +264,7 @@ export function applyFeedPet(
 
   const nextPet: SharedPetState = {
     ...existingPet,
-    coins: existingPet.coins - spentCoins,
+    coins: nextBalance,
     exp: nextExp,
     level: levelInfo.level,
     totalFeeds: existingPet.totalFeeds + feedCount,
@@ -251,6 +276,17 @@ export function applyFeedPet(
     }),
   };
 
+  const coinEntry: PetCoinLedgerEntry = {
+    id: buildCoinEntryId(),
+    type: 'feed',
+    actorId: actor.id,
+    actorName: actor.username,
+    delta: -spentCoins,
+    balanceAfter: nextBalance,
+    summary: feedCount > 1 ? `一键投喂 ${feedCount} 次小鱼干` : '投喂 1 次小鱼干',
+    createdAt: nowIso,
+  };
+
   return {
     ok: true,
     pet: nextPet,
@@ -258,6 +294,7 @@ export function applyFeedPet(
     spentCoins,
     gainedExp,
     leveledUp,
+    coinEntry,
   };
 }
 
@@ -326,7 +363,7 @@ export function applyUpdatePet(
   existingPet: SharedPetState | null,
   actor: PetActorInfo,
   params: { name?: unknown; itemId?: unknown; equip?: unknown },
-): PetMutationResult {
+): PetMutationResult<{ coinEntry?: PetCoinLedgerEntry }> {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
   }
@@ -378,10 +415,11 @@ export function applyUpdatePet(
         item.category === 'decor'
           ? Array.from(new Set([...existingPet.equippedDecorations, item.id]))
           : existingPet.equippedDecorations;
+      const nextBalance = existingPet.coins - item.price;
 
       const nextPet: SharedPetState = {
         ...existingPet,
-        coins: existingPet.coins - item.price,
+        coins: nextBalance,
         unlockedItems: Array.from(unlockedSet),
         equippedAccessories: nextAccessories,
         equippedDecorations: nextDecorations,
@@ -395,7 +433,19 @@ export function applyUpdatePet(
           createdAt: nowIso,
         }),
       };
-      return { ok: true, pet: nextPet };
+
+      const coinEntry: PetCoinLedgerEntry = {
+        id: buildCoinEntryId(),
+        type: 'shop',
+        actorId: actor.id,
+        actorName: actor.username,
+        delta: -item.price,
+        balanceAfter: nextBalance,
+        summary: `解锁${item.category === 'accessory' ? '配饰' : '家具'}「${item.name}」`,
+        createdAt: nowIso,
+      };
+
+      return { ok: true, pet: nextPet, coinEntry };
     }
 
     // Already unlocked -> toggle multi-equip for both accessories and decor

@@ -355,7 +355,13 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
       };
 
       try {
-        const callArk = (withThinkingDisabled: boolean) =>
+        const thinkingOffConfigs: Array<Record<string, unknown>> = [
+          { thinking: { type: 'disabled' } },
+          { reasoning_effort: 'minimal' },
+          { reasoning_effort: 'none' },
+        ];
+
+        const callArk = (thinkingConfig: Record<string, unknown>) =>
           fetch(endpoint, {
             method: 'POST',
             headers: {
@@ -372,15 +378,21 @@ export async function onRequestPost(context: EdgeContext): Promise<Response> {
               max_tokens: 1200,
               stream: true,
               response_format: { type: 'json_object' },
-              ...(withThinkingDisabled ? { thinking: { type: 'disabled' } } : {}),
+              ...thinkingConfig,
             }),
           });
 
-        let resp = await callArk(true);
-        if (resp.status === 400) {
+        let resp = await callArk(thinkingOffConfigs[0]);
+        for (let i = 1; i < thinkingOffConfigs.length && resp.status === 400; i++) {
           const errText = await resp.text().catch(() => '');
-          if (errText.includes('thinking')) {
-            resp = await callArk(false);
+          const lower = errText.toLowerCase();
+          if (
+            lower.includes('thinking') ||
+            lower.includes('reasoning_effort') ||
+            lower.includes('minimal') ||
+            lower.includes('invalid combination')
+          ) {
+            resp = await callArk(thinkingOffConfigs[i]);
           } else {
             finishJson({ error: sanitizeUpstreamError(resp.status, errText, resp.statusText) });
             return;

@@ -21,7 +21,10 @@ export default {
       return Response.json({ ok: true, runtime: 'cloudflare-worker' });
     }
 
-    if (url.pathname === '/api/ai/monthly-summary' && request.method === 'POST') {
+    if (
+      (url.pathname === '/api/ai/edge-summary' || url.pathname === '/api/ai/monthly-summary') &&
+      request.method === 'POST'
+    ) {
       let body: unknown;
       try {
         body = await request.json();

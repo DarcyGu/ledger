@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
-  EXP_INCREMENT_PER_LEVEL,
   FEED_COST_COINS,
   FEED_GAIN_EXP,
   MAX_ACTION_HISTORY,
@@ -591,9 +590,9 @@ export const PetPage: React.FC<PetPageProps> = ({
           与 {partner.username} 共同养育 · {levelInfo.stageLabel}
         </div>
         <div className="flex items-center gap-1.5 font-num text-base sm:text-lg font-bold text-amber-400 shrink-0">
+          <span className="text-xs font-medium text-amber-400/80">双人金币池</span>
           <Coins className="w-4 h-4 text-amber-400 shrink-0" />
           <span>{pet.coins}</span>
-          <span className="text-xs font-medium text-amber-400/80">金币</span>
         </div>
       </div>
 
@@ -714,7 +713,7 @@ export const PetPage: React.FC<PetPageProps> = ({
               <div>
                 <div className="text-sm font-bold text-slate-900">喂食互动</div>
                 <div className="text-xs text-slate-500 font-num mt-0.5">
-                  每次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP} · 每级所需 +{EXP_INCREMENT_PER_LEVEL}
+                  每次消耗 {FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1079,6 +1078,7 @@ export const PetPage: React.FC<PetPageProps> = ({
           )}
         </div>
       </div>
+
     </section>
   );
 };

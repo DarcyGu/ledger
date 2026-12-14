@@ -18,16 +18,25 @@ export {
   type PetCatalogItem,
   type PetCatalogSlot,
   type PetClaimReceipt,
+  type PetCoinLedgerEntry,
+  type PetCoinLedgerType,
   type PetDecorSlot,
   type PetLastAction,
   type SharedPetState,
 } from '../../edge-functions/_lib/petConfig';
 
 import type { PartnerInfo } from './expense';
-import type { SharedPetState } from '../../edge-functions/_lib/petConfig';
+import type { PetCoinLedgerEntry, SharedPetState } from '../../edge-functions/_lib/petConfig';
 
 export interface PetStateResponse {
   pet: SharedPetState | null;
+  partner: PartnerInfo;
+}
+
+export interface PetCoinLedgerResponse {
+  entries: PetCoinLedgerEntry[];
+  total?: number;
+  hasMore?: boolean;
   partner: PartnerInfo;
 }
 

@@ -8,6 +8,7 @@ import type {
 } from '../types/expense';
 import type {
   PetClaimResponse,
+  PetCoinLedgerResponse,
   PetFeedResponse,
   PetStateResponse,
 } from '../types/pet';
@@ -290,6 +291,18 @@ export function markChatReadApi(
 
 export function fetchPetStateApi(token?: string | null): Promise<PetStateResponse> {
   return requestJson<PetStateResponse>('/api/pet', {}, token);
+}
+
+export function fetchPetCoinLedgerApi(
+  limit = 200,
+  offset = 0,
+  token?: string | null,
+): Promise<PetCoinLedgerResponse> {
+  return requestJson<PetCoinLedgerResponse>(
+    `/api/pet/coins?limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}`,
+    {},
+    token,
+  );
 }
 
 export function adoptPetApi(
