@@ -15,30 +15,43 @@
 .room-backdrop {
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(0deg, var(--paper) 0%, #f4f6ef 14%, transparent 41%),
-    radial-gradient(ellipse 74% 60% at 34% 58%, #fffdf1 2%, transparent 90%),
-    linear-gradient(135deg, #edf3e9, #c3d9cf 58%, #a8c9bf);
+  background-color: #e3efe7;
+  background-image:
+    radial-gradient(ellipse 74% 60% at 34% 58%, #fffdf1 2%, rgba(255, 253, 241, 0) 90%),
+    linear-gradient(135deg, #edf3e9 0%, #c3d9cf 58%, #a8c9bf 100%);
 }
 
 /* Light from out of frame, fading into the matte floor and the activity row. */
 .room-backdrop::before {
   content: '';
   position: absolute;
-  inset: -6%;
-  background:
-    linear-gradient(119deg, transparent 12%, #fffdebba 12% 29%, transparent 29% 32%,
-      #fffef3b0 32% 49%, transparent 49%);
-  mask-image: linear-gradient(163deg, #000 8%, transparent 72%);
-  filter: blur(min(2.4cqw, 14px));
+  inset: 0;
+  background: linear-gradient(
+    119deg,
+    transparent 9%,
+    rgba(255, 253, 235, 0.56) 15%,
+    rgba(255, 253, 235, 0.56) 25%,
+    transparent 31%,
+    rgba(255, 254, 243, 0.52) 36%,
+    rgba(255, 254, 243, 0.52) 45%,
+    transparent 51%
+  );
+  opacity: .85;
+}
+.room-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, var(--paper, #fbfbfa) 0%, #f4f6ef 14%, rgba(244, 246, 239, 0) 46%);
 }
 .room-leaf-shadow {
+  width: 48%;
   width: min(54cqw, 44cqh);
   right: -6%;
   top: -3%;
   color: #3b6557;
   opacity: .16;
-  filter: blur(min(1.6cqw, 1.25cqh));
+  filter: blur(5px);
 }
 
 .room-panorama {

@@ -71,16 +71,19 @@ test('every catalog item previews without spending and survives a room reload', 
 test('two partners can share a purchase, retry and switch back to defaults for free', () => {
   const { pet } = update(room(1800), 'bg_sunset');
   assert.equal(pet.coins, 0);
+  assert.equal(pet.lastAction?.summary, '花费 1800 金币购买了「落日海湾」');
   const retry = update(pet, 'bg_sunset', true, partner);
   assert.deepEqual(retry.pet, pet);
   assert.equal(retry.coinEntry, undefined);
   const reset = update(pet, 'bg_mint', true, partner);
   assert.deepEqual(active(reset.pet), ['bed_wicker', 'bg_mint']);
   assert.equal(reset.pet.lastAction?.actorId, partner.id);
+  assert.equal(reset.pet.lastAction?.summary, '换上了「薄荷晨光」');
   assert.equal(reset.coinEntry, undefined);
   const reused = update(reset.pet, 'bg_sunset', true, partner);
   assert.equal(reused.coinEntry, undefined);
   assert.equal(reused.pet.coins, 0);
+  assert.equal(reused.pet.lastAction?.summary, '换上了「落日海湾」');
   assert.deepEqual(reused.pet.unlockedItems, ['bg_sunset']);
   assert.deepEqual(active(reused.pet), active(pet));
   assert.deepEqual(active(update(reused.pet, 'bg_sunset', false).pet), active(room()));

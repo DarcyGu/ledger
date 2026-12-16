@@ -1,5 +1,6 @@
 .pet-home {
   --paper: #fbfbfa;
+  color-scheme: light;
   flex: 1;
   color: var(--color-slate-900);
   font-variant-numeric: tabular-nums;
@@ -19,6 +20,7 @@
   height: 100dvh;
   min-height: 484px;
   /* Only the catalog scrolls, including while the panel animates in. */
+  overflow: hidden;
   overflow: clip;
   background: var(--paper);
 }
@@ -29,6 +31,7 @@
   position: relative;
   isolation: isolate;
   container-type: size;
+  overflow: hidden;
   overflow: clip;
   background: #e3efe7;
   color: #1c352f;
