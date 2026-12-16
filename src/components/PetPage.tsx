@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, Fish, Gift, Pencil,
+  ChevronDown, ChevronLeft, ChevronRight, Fish, Gift, Pencil, ShoppingBag,
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
@@ -11,11 +11,12 @@ import {
   MAX_PET_NAME_LENGTH,
   normalizePetName,
   MIN_DAILY_BUDGET_CNY,
-  PET_CATALOG,
-  PET_CATALOG_MAP,
+  equippedPetItems,
+  ownsPetItem,
+  placePetItem,
   computePetLevel,
   parsePetBudget,
-  type PetCatalogCategory,
+  type PetCatalogItem,
   type PetFeedResponse,
   type SharedPetState,
 } from '../types/pet';
@@ -23,11 +24,13 @@ import { getExpenseCnyAmount } from '../utils/currency';
 import { addDaysToKey, formatChineseShortDate, formatCurrency } from '../utils/date';
 import { isNoSpendExpense } from '../utils/streak';
 import { useToast } from './BottomToast';
-import { PetItemPreviewIcon, SiameseCatScene } from './SiameseCatScene';
+import { PetShop, Coin } from './PetShop';
+import { SiameseCatScene } from './SiameseCatScene';
 import { PetSheet } from './PetSheet';
 import './PetPage.css';
 
 interface PetPageProps {
+  onBack: () => void;
   myUserId: string;
   partner: PartnerInfo;
   pet: SharedPetState | null;
@@ -56,8 +59,6 @@ function formatRelativeActionTime(iso: string): string {
   return `${diffDay} 天前`;
 }
 
-const ENABLE_PET_SHOP = false;
-
 // The full log also contains XP and level-up details. Keep the home line short.
 function shortAction(summary: string) {
   const batch = summary.match(/^一键投喂了 (\d+) 次小鱼干/);
@@ -75,16 +76,13 @@ const sheetTitles = {
   wallet: '金币与预算',
   budget: '修改每日预算',
   history: '最近动态',
-  shop: '小窝装扮',
+  purchase: '确认购买',
 };
 type Sheet = keyof typeof sheetTitles;
 
-function Coin() {
-  return <span className="pet-coin" aria-hidden="true" />;
-}
-
 export const PetPage: React.FC<PetPageProps> = ({
   myUserId,
+  onBack,
   partner,
   pet,
   isLoading,
@@ -105,8 +103,9 @@ export const PetPage: React.FC<PetPageProps> = ({
   const [budget, setBudget] = useState('');
   const [formError, setFormError] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [shopTab, setShopTab] = useState<PetCatalogCategory>('accessory');
-  const [previewItemId, setPreviewItemId] = useState<string | null>(null);
+  const [shopping, setShopping] = useState(false);
+  const [preview, setPreview] = useState<PetCatalogItem | null>(null);
+  const shopButton = useRef<HTMLButtonElement>(null);
   const [happyPulseKey, setHappyPulseKey] = useState(0);
   const { toast, showSuccess, showError, clearToast } = useToast(2800);
   const [, setTimeTick] = useState(0);
@@ -163,31 +162,19 @@ export const PetPage: React.FC<PetPageProps> = ({
     [pet?.exp],
   );
 
-  const shopItems = useMemo(
-    () => PET_CATALOG.filter((item) => item.category === shopTab),
-    [shopTab],
-  );
+  const equipped = useMemo(() => pet ? equippedPetItems(pet) : [], [pet]);
+  const ready = !!pet && partnerBudget !== null;
+  const shopOpen = shopping && ready;
+  const sceneItems = shopOpen && preview ? placePetItem(equipped, preview, true) : equipped;
+  const background = sceneItems.find(item => item.slot === 'background')?.id ?? 'bg_mint';
 
-  const previewItem = useMemo(
-    () => (previewItemId ? PET_CATALOG_MAP.get(previewItemId) ?? null : null),
-    [previewItemId],
-  );
-
-  const effectiveAccessories = useMemo(() => {
-    if (!pet) return [];
-    if (previewItem && previewItem.category === 'accessory') {
-      return Array.from(new Set([...pet.equippedAccessories, previewItem.id]));
-    }
-    return pet.equippedAccessories;
-  }, [pet, previewItem]);
-
-  const effectiveDecorations = useMemo(() => {
-    if (!pet) return [];
-    if (previewItem && previewItem.category === 'decor') {
-      return Array.from(new Set([...pet.equippedDecorations, previewItem.id]));
-    }
-    return pet.equippedDecorations;
-  }, [pet, previewItem]);
+  useEffect(() => {
+    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!theme) return;
+    const previous = theme.content;
+    theme.content = background === 'bg_snow' ? '#182443' : background === 'bg_sunset' ? '#697cb1' : '#edf3e9';
+    return () => { theme.content = previous; };
+  }, [background]);
 
   const actionHistory = useMemo(() => {
     if (!pet) return [];
@@ -218,7 +205,6 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   function closeSheet() {
     setSheet(null);
-    setPreviewItemId(null);
     const trigger = opener.current;
     requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
   }
@@ -271,7 +257,6 @@ export const PetPage: React.FC<PetPageProps> = ({
     });
   }
 
-  const ready = pet && partnerBudget !== null;
   const loading = !pet && isLoading;
   const canClaim = myBudget !== null && !claimedYesterday && hasYesterdayRecord && potentialClaimCoins > 0;
   const needsRecord = myBudget !== null && !claimedYesterday && !hasYesterdayRecord;
@@ -317,13 +302,36 @@ export const PetPage: React.FC<PetPageProps> = ({
     });
   }
 
-  const handleItemAction = (itemId: string) => {
-    void runAction(`item:${itemId}`, async () => {
-      await onUpdatePet({ itemId });
-      setPreviewItemId(null);
-      setHappyPulseKey((k) => k + 1);
+  function leaveScene() {
+    if (busy) return;
+    if (shopOpen) {
+      setPreview(null);
+      setShopping(false);
+      clearToast();
+      requestAnimationFrame(() => shopButton.current?.focus({ preventScroll: true }));
+    } else {
+      onBack();
+    }
+  }
+
+  useEffect(() => {
+    if (sheet || busy) return;
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !e.defaultPrevented) leaveScene();
+    }
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [sheet, busy, shopOpen, onBack]);
+
+  function applyItem(item: PetCatalogItem, equip: boolean) {
+    void runAction('shop', async () => {
+      await onUpdatePet({ itemId: item.id, equip });
+      const purchased = sheet === 'purchase';
+      if (purchased) closeSheet();
+      setPreview(null);
+      showSuccess(`${purchased ? '已购买并使用' : equip ? '已使用' : '已收起'}「${item.name}」`);
     });
-  };
+  }
 
   const claimLabel = canClaim ? `领 ${potentialClaimCoins}`
     : needsRecord ? '去补记' : claimedYesterday ? '已领取' : '结算';
@@ -331,42 +339,43 @@ export const PetPage: React.FC<PetPageProps> = ({
   const sheetParent = sheet === 'rename' ? 'profile' : sheet === 'budget' ? 'wallet' : null;
 
   return (
-    <section aria-label="双人暹罗猫小窝" className="pet-home mx-auto flex w-full max-w-5xl flex-1 flex-col px-3.5 sm:px-6">
-      <div className="pet-content" inert={!!sheet}>
-        <div className="pet-overview">
-          {ready ? (
-            <>
-              <button type="button" className="pet-title" onClick={() => openSheet('profile')}
-                aria-label={`${pet.name}，Lv.${level}，成长档案与改名`}>
-                <span className="pet-name"><span className="truncate">{pet.name}</span><ChevronDown size={16} /></span>
-                <span className="pet-level font-num">Lv.{level}{progress}</span>
+    <section aria-label="双人暹罗猫小窝" className="pet-home">
+      <div className={shopOpen ? 'pet-content is-shopping' : 'pet-content'} inert={!!sheet}>
+        <div className="pet-scene" data-background={background}>
+          <div className="pet-nav">
+            <button type="button" className="pet-glass pet-back" disabled={busy}
+              aria-label={shopOpen ? '返回小窝' : '返回账本'} onClick={leaveScene}>
+              <ChevronLeft size={24} />
+            </button>
+            {shopOpen && <h1>小窝商店</h1>}
+            {ready && (
+              <button type="button" className="pet-glass pet-balance" onClick={() => openSheet('wallet')}
+                disabled={busy} aria-label={`双人金币池 ${pet.coins} 金币，查看金币与预算`}>
+                <Coin /><span className="font-num truncate">{pet.coins}</span><ChevronDown size={14} />
               </button>
-              <button type="button" className="pet-balance" onClick={() => openSheet('wallet')}
-                aria-label={`双人金币池 ${pet.coins} 金币，查看金币与预算`}>
-                <span className="text-[11px] text-slate-400">双人金币池</span>
-                <span className="pet-amount font-num"><Coin /><span className="truncate">{pet.coins}</span><ChevronDown size={15} /></span>
+            )}
+            {ready && !shopOpen && (
+              <button type="button" className="pet-glass pet-shop-entry" ref={shopButton}
+                disabled={busy} onClick={() => { clearToast(); setShopping(true); }}>
+                <ShoppingBag size={18} />商店
               </button>
-            </>
+            )}
+          </div>
+          {!shopOpen && (ready ? (
+            <button type="button" className="pet-title" onClick={() => openSheet('profile')}
+              aria-label={`${pet.name}，Lv.${level}，成长档案与改名`}>
+              <span className="pet-name"><span className="truncate">{pet.name}</span><ChevronDown size={16} /></span>
+              <span className="pet-level">Lv.{level}{progress}</span>
+            </button>
           ) : (
             <div className="pet-title">
               <h1 className="pet-name truncate">{loading ? '正在回家…' : pet?.name ?? '海豹重点色暹罗猫'}</h1>
-              {!loading && <span className="w-full truncate text-xs text-slate-400">与{partner.username}共同养育</span>}
+              {!loading && <span className="w-full truncate text-sm">与{partner.username}共同养育</span>}
             </div>
-          )}
-        </div>
-
-        <div className="pet-stage rounded-3xl bg-[#fbfbfa] text-slate-900 shadow-[0_8px_28px_rgba(0,0,0,0.24)]">
-          <div className="pet-scene">
-            <SiameseCatScene
-              level={level}
-              petName={pet?.name}
-              interactive={!loading}
-              equippedAccessories={ENABLE_PET_SHOP ? effectiveAccessories : []}
-              equippedDecorations={ENABLE_PET_SHOP ? effectiveDecorations : []}
-              externalHappyKey={happyPulseKey}
-            />
-          </div>
-          {ready ? (
+          ))}
+          <SiameseCatScene level={level} petName={pet?.name} items={sceneItems}
+            interactive={!loading} externalHappyKey={happyPulseKey} />
+          {!shopOpen && (ready ? (
             <div className="pet-controls">
               <button type="button" className={toast ? 'pet-recent invisible' : 'pet-recent'}
                 onClick={() => openSheet('history')} aria-label={sheetTitles.history}>
@@ -379,7 +388,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                 <ChevronRight size={15} />
               </button>
               <div className="pet-actions">
-                <button type="button" className={canClaim || needsRecord ? 'pet-reward bg-emerald-50 text-emerald-700' : 'pet-reward bg-slate-100 text-slate-600'} onClick={handleSettlement}
+                <button type="button" className={canClaim || needsRecord ? 'pet-glass pet-reward available' : 'pet-glass pet-reward'} onClick={handleSettlement}
                   disabled={busy} aria-label={canClaim ? `领取昨日 ${potentialClaimCoins} 金币` : `${claimLabel}，昨日结算`}>
                   <Gift size={19} />{busyAction === 'claim' ? '领取中…' : claimLabel}
                 </button>
@@ -402,8 +411,13 @@ export const PetPage: React.FC<PetPageProps> = ({
                 {setupLabel}
               </button>
             </div>
-          )}
+          ))}
         </div>
+        {shopOpen && pet && (
+          <PetShop pet={pet} equipped={equipped} preview={preview} busy={busy}
+            onPreview={item => { clearToast(); setPreview(item); }}
+            onPurchase={() => openSheet('purchase')} onEquip={applyItem} />
+        )}
       </div>
 
       {sheet && (
@@ -453,7 +467,6 @@ export const PetPage: React.FC<PetPageProps> = ({
                 <div className="pet-row"><span>每条小鱼干</span><span>{FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}</span></div>
               </div>
               <button type="button" className="pet-primary" onClick={() => openSheet('history')}>{sheetTitles.history}</button>
-              {ENABLE_PET_SHOP && <button type="button" onClick={() => openSheet('shop')}>小窝装扮</button>}
             </>
           )}
           {sheet === 'history' && (
@@ -509,123 +522,23 @@ export const PetPage: React.FC<PetPageProps> = ({
               )}
             </>
           )}
-          {ENABLE_PET_SHOP && pet && sheet === 'shop' && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <div role="tablist" aria-label="装扮分类" className="flex items-center gap-4">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={shopTab === 'accessory'}
-                  onClick={() => setShopTab('accessory')}
-                  className={`min-h-[36px] text-sm font-semibold pb-1 border-b-2 transition-colors ${
-                    shopTab === 'accessory'
-                      ? 'text-emerald-600 border-emerald-500'
-                      : 'text-slate-500 border-transparent'
-                  }`}
-                >
-                  小猫配饰
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={shopTab === 'decor'}
-                  onClick={() => setShopTab('decor')}
-                  className={`min-h-[36px] text-sm font-semibold pb-1 border-b-2 transition-colors ${
-                    shopTab === 'decor'
-                      ? 'text-emerald-600 border-emerald-500'
-                      : 'text-slate-500 border-transparent'
-                  }`}
-                >
-                  小窝家具
-                </button>
+          {pet && sheet === 'purchase' && preview && (
+            <>
+              <div className="pet-row">
+                <strong>{preview.name}</strong>
+                <span className="flex items-center gap-1.5"><Coin />{preview.price}</span>
               </div>
-              <span className="font-num text-xs text-slate-500">
-                已解锁 {pet.unlockedItems.length}/{PET_CATALOG.length}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {shopItems.map((item) => {
-                const isUnlocked = pet.unlockedItems.includes(item.id);
-                const isEquipped =
-                  item.category === 'accessory'
-                    ? pet.equippedAccessories.includes(item.id)
-                    : pet.equippedDecorations.includes(item.id);
-                const isPreviewing = previewItemId === item.id;
-                const canAfford = pet.coins >= item.price;
-                const isBusy = busyAction === `item:${item.id}`;
-
-                return (
-                  <div
-                    key={item.id}
-                    className={`rounded-2xl p-2 flex flex-col items-center justify-between gap-2 transition-colors ${
-                      isPreviewing
-                        ? 'bg-amber-50 border border-amber-300'
-                        : isEquipped
-                          ? 'bg-emerald-50/70 border border-emerald-200'
-                          : 'bg-slate-100/80 border border-transparent'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isEquipped) setPreviewItemId(isPreviewing ? null : item.id);
-                      }}
-                      aria-label={
-                        isEquipped
-                          ? `${item.name}已穿戴`
-                          : isPreviewing
-                            ? `取消预览${item.name}`
-                            : `预览${item.name}`
-                      }
-                      className="flex flex-col items-center w-full pt-0.5 active:opacity-80"
-                    >
-                      <PetItemPreviewIcon
-                        itemId={item.id}
-                        className={`w-12 h-12 ${
-                          isPreviewing ? 'ring-2 ring-amber-400' : ''
-                        }`}
-                      />
-                      <span className="mt-1 text-[11px] font-medium text-slate-700 leading-tight text-center">
-                        {item.name}
-                      </span>
-                    </button>
-
-                    {isUnlocked ? (
-                      <button
-                        type="button"
-                        disabled={busyAction !== null}
-                        onClick={() => handleItemAction(item.id)}
-                        className={`w-full min-h-[38px] rounded-xl text-xs font-semibold transition-colors ${
-                          isEquipped
-                            ? 'bg-white border border-emerald-500 text-emerald-700 active:bg-emerald-50'
-                            : 'bg-emerald-500 text-white active:bg-emerald-600'
-                        }`}
-                      >
-                        {isBusy
-                          ? '切换中'
-                          : isEquipped
-                            ? '卸下'
-                            : item.category === 'accessory'
-                              ? '穿戴'
-                              : '摆放'}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!canAfford || busyAction !== null}
-                        onClick={() => handleItemAction(item.id)}
-                        className="w-full min-h-[38px] rounded-xl font-num text-xs font-semibold bg-emerald-500 text-white active:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
-                      >
-                        {isBusy ? '购买中' : `${item.price} 币`}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+              <div className="pet-group">
+                <div className="pet-row"><span>双人金币池</span><span>{pet.coins} 金币</span></div>
+                <div className="pet-row"><span>购买后剩余</span><strong>{Math.max(0, pet.coins - preview.price)} 金币</strong></div>
+              </div>
+              <p className="pet-caption">购买后两人共享，可随时免费更换。</p>
+              <button type="button" className="pet-primary" onClick={() => applyItem(preview, true)}
+                disabled={busy || ownsPetItem(pet, preview) || pet.coins < preview.price}>
+                {busy ? '购买中…' : ownsPetItem(pet, preview) ? '已拥有' : pet.coins < preview.price
+                  ? '金币不足' : `确认花费 ${preview.price} 金币`}
+              </button>
+            </>
           )}
         </PetSheet>
       )}

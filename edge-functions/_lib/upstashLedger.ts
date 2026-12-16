@@ -12,6 +12,7 @@ import {
   applyFeedPet,
   applySetPartnerBudget,
   applyUpdatePet,
+  assertPetCoinChange,
 } from './petLogic.ts';
 
 export interface UpstashEnv {
@@ -1207,36 +1208,40 @@ function petCoinLedgerKey(userIdA: string, userIdB: string): string {
   return `ledger:pet:coins:${a}:${b}`;
 }
 
-async function readUpstashPet(
-  cfg: UpstashConfig,
-  userId: string,
-  partnerId: string,
-): Promise<SharedPetState | null> {
-  const raw = await redisCmd<string | null>(cfg, 'GET', petRoomKey(userId, partnerId));
-  if (!raw) return null;
-  try {
-    return sanitizeSharedPetState(JSON.parse(raw), userId, partnerId);
-  } catch {
-    return null;
-  }
+function petSnapshot(raw: string | null) {
+  return { raw, pet: raw ? sanitizeSharedPetState(JSON.parse(raw)) : null };
 }
+
+async function readUpstashPet(cfg: UpstashConfig, userId: string, partnerId: string) {
+  return petSnapshot(await redisCmd<string | null>(cfg, 'GET', petRoomKey(userId, partnerId)));
+}
+
+// Check the exact room version we priced the action against. A simultaneous
+// purchase, feed or claim must never overwrite the other partner's balance.
+// The coin list is append-only. Only reads are paginated, with no trim or TTL.
+const savePetScript = `
+  if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+  if ARGV[3] ~= '' then redis.call('LPUSH', KEYS[2], ARGV[3]) end
+  redis.call('SET', KEYS[1], ARGV[2])
+  return 1
+`;
+
+const petConflict = { ok: false, status: 409, error: '小窝刚刚有更新，请刷新后重试' } as const;
 
 async function writeUpstashPet(
   cfg: UpstashConfig,
   userId: string,
   partnerId: string,
+  previous: ReturnType<typeof petSnapshot>,
   pet: SharedPetState,
   coinEntry?: PetCoinLedgerEntry,
-): Promise<void> {
-  if (!coinEntry) {
-    await redisCmd(cfg, 'SET', petRoomKey(userId, partnerId), JSON.stringify(pet));
-    return;
-  }
-  const ledgerKey = petCoinLedgerKey(userId, partnerId);
-  await redisPipeline(cfg, [
-    ['SET', petRoomKey(userId, partnerId), JSON.stringify(pet)],
-    ['LPUSH', ledgerKey, JSON.stringify(coinEntry)],
-  ]);
+): Promise<boolean> {
+  assertPetCoinChange(previous.pet?.coins ?? 0, pet.coins, coinEntry);
+  const saved = await redisCmd<number>(
+    cfg, 'EVAL', savePetScript, 2, petRoomKey(userId, partnerId), petCoinLedgerKey(userId, partnerId),
+    previous.raw ?? '', JSON.stringify(pet), coinEntry ? JSON.stringify(coinEntry) : '',
+  );
+  return saved === 1;
 }
 
 export async function getUpstashPetState(
@@ -1247,7 +1252,7 @@ export async function getUpstashPetState(
   if (!partner) {
     return { pet: null, partner: null };
   }
-  const pet = await readUpstashPet(cfg, user.id, partner.id);
+  const { pet } = await readUpstashPet(cfg, user.id, partner.id);
   return { pet, partner };
 }
 
@@ -1320,16 +1325,16 @@ export async function adoptUpstashPet(
   if (!partner) {
     return { ok: false, status: 400, error: '请先绑定双人共享账号' };
   }
-  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const previous = await readUpstashPet(cfg, user.id, partner.id);
   const result = applyAdoptPet(
-    existing,
+    previous.pet,
     { id: user.id, username: user.username },
     { id: partner.id, username: partner.username },
     rawName,
     rawPartnerDailyBudget,
   );
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet)) return petConflict;
   return { ok: true, pet: result.pet, partner };
 }
 
@@ -1357,24 +1362,18 @@ export async function claimUpstashYesterdayCoins(
     ['GET', petRoomKey(user.id, partner.id)],
     ['HGETALL', expensesHashKey(user.id)],
   ]);
-  const rawPet = results[0]?.result;
-  let existing: SharedPetState | null = null;
-  if (typeof rawPet === 'string' && rawPet) {
-    try {
-      existing = sanitizeSharedPetState(JSON.parse(rawPet), user.id, partner.id);
-    } catch {
-      existing = null;
-    }
-  }
+  if (results.length !== 2 || results.some(entry => entry.error)) throw new Error('无法读取小窝或账单');
+  const raw = typeof results[0].result === 'string' ? results[0].result : null;
+  const previous = petSnapshot(raw);
   const myExpenses = parseHashListResult(results[1]?.result, user, true);
   const result = applyClaimYesterdayCoins(
-    existing,
+    previous.pet,
     { id: user.id, username: user.username },
     myExpenses,
     params,
   );
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet, result.coinEntry);
+  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet, result.coinEntry)) return petConflict;
   return {
     ok: true,
     pet: result.pet,
@@ -1406,10 +1405,10 @@ export async function feedUpstashPet(
   if (!partner) {
     return { ok: false, status: 400, error: '请先绑定双人共享账号' };
   }
-  const existing = await readUpstashPet(cfg, user.id, partner.id);
-  const result = applyFeedPet(existing, { id: user.id, username: user.username }, params);
+  const previous = await readUpstashPet(cfg, user.id, partner.id);
+  const result = applyFeedPet(previous.pet, { id: user.id, username: user.username }, params);
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet, result.coinEntry);
+  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet, result.coinEntry)) return petConflict;
   return {
     ok: true,
     pet: result.pet,
@@ -1433,15 +1432,15 @@ export async function setUpstashPartnerBudget(
   if (!partner) {
     return { ok: false, status: 400, error: '请先绑定双人共享账号' };
   }
-  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const previous = await readUpstashPet(cfg, user.id, partner.id);
   const result = applySetPartnerBudget(
-    existing,
+    previous.pet,
     { id: user.id, username: user.username },
     { id: partner.id, username: partner.username },
     params,
   );
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet);
+  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet)) return petConflict;
   return { ok: true, pet: result.pet, partner };
 }
 
@@ -1457,14 +1456,14 @@ export async function updateUpstashPet(
   if (!partner) {
     return { ok: false, status: 400, error: '请先绑定双人共享账号' };
   }
-  const existing = await readUpstashPet(cfg, user.id, partner.id);
+  const previous = await readUpstashPet(cfg, user.id, partner.id);
   const result = applyUpdatePet(
-    existing,
+    previous.pet,
     { id: user.id, username: user.username },
     params,
   );
   if (!result.ok) return result;
-  await writeUpstashPet(cfg, user.id, partner.id, result.pet, result.coinEntry);
+  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet, result.coinEntry)) return petConflict;
   return { ok: true, pet: result.pet, partner };
 }
 

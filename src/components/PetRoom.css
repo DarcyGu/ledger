@@ -1,17 +1,19 @@
 /* The room uses the stage as its coordinate space. Props can be swapped without
    moving the paws, which anchor the cat, cushion and foreground on every screen. */
 .pet-room {
-  --paws: 22cqh;
-  --cat-height: min(56cqh, 90cqw, 460px);
-  --bed-width: min(77cqw, 62cqh, 510px);
-  --bed-height: calc(var(--bed-width) * .315);
-  --horizon: calc(var(--paws) + 11cqh);
+  --paws: max(30cqh, calc(var(--safe-bottom) + 124px + var(--bed-width) * .25));
+  --cat-height: min(38cqh, 82cqw, 480px, calc(100cqh - var(--paws) - var(--title-top) - 62px));
+  --bed-width: min(78cqw, 47cqh, 550px);
+  --horizon: calc(var(--paws) + 4cqh);
+  --furniture-size: min(29cqw, 24cqh);
+  --furniture-height: min(37cqw, 27cqh);
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 .pet-room > *, .room-backdrop > * { position: absolute; }
 .room-backdrop {
+  position: absolute;
   inset: 0;
   background:
     linear-gradient(0deg, var(--paper) 0%, #f4f6ef 14%, transparent 41%),
@@ -39,124 +41,96 @@
   filter: blur(min(1.6cqw, 1.25cqh));
 }
 
-/* Optional furnishings are independent of the default studio. */
-.room-window {
-  bottom: calc(var(--horizon) + 7cqh);
-  right: calc(50% + min(15cqw, 18cqh));
-  width: min(80cqw, 61cqh);
-  height: 54cqh;
-  border-radius: 50% 50% 0 0 / min(38cqw, 28cqh) min(38cqw, 28cqh) 0 0;
-  border: 9px solid #fff9e9;
-  background:
-    linear-gradient(90deg, transparent 71%, #fff9e9 71% 74%, transparent 74%),
-    linear-gradient(0deg, transparent 40%, #fff9ef 40% 43%, transparent 43%),
-    radial-gradient(circle at 84% 36%, #ffecbd 6%, transparent 6.5%),
-    linear-gradient(#282e56, #7b83a6);
-  box-shadow: 4px 8px 22px #394c572b;
-}
-.room-plant {
-  bottom: calc(var(--horizon) - 2cqh);
-  left: calc(50% + min(28cqw, 33cqh));
-  width: min(25cqw, 21cqh);
-  aspect-ratio: 1 / 1.69;
-  filter: blur(.65px);
-}
-.room-plant i {
-  position: absolute;
-  bottom: 35%;
-  left: 50%;
-  width: 2%;
-  height: 38%;
-  background: #81804d;
-  transform-origin: bottom;
-  transform: rotate(var(--angle));
-}
-.room-plant i::after {
-  content: '';
-  position: absolute;
-  top: -42%;
-  left: -620%;
-  width: 1340%;
-  height: 80%;
-  background: linear-gradient(95deg, #c3ca77, #8a9349 48%, #c2bd64 51%, #818f47 54%, #52642e);
-  border-radius: 65% 40%;
-  filter: hue-rotate(42deg);
-  transform: rotate(-13deg);
-  box-shadow: inset 3px 0 3px #f7dd9659;
-}
-.room-plant i:nth-child(1) { --angle: -47deg; }
-.room-plant i:nth-child(2) { --angle: -11deg; height: 46%; }
-.room-plant i:nth-child(3) { --angle: 25deg; height: 42%; }
-.room-plant i:nth-child(4) { --angle: 61deg; }
-.room-plant i:nth-child(5) { --angle: -69deg; height: 30%; }
-.room-plant i:nth-child(6) { --angle: -22deg; height: 24%; filter: brightness(.85); }
-.room-plant i:nth-child(7) { --angle: 38deg; height: 25%; filter: brightness(1.1); }
-.room-pot {
-  position: absolute;
-  inset: auto 17% 0;
-  height: 36%;
-  background: linear-gradient(93deg, #ffe2b2, #df9365 33%, #a95336 87%, #b76547);
-  border-radius: 30% 30% 44% 44% / 51% 51% 48% 48%;
-  box-shadow: inset 2px -5px 9px #71311650, 6px 8px 8px #65301c33;
-}
-.room-pot::before {
-  content: '';
-  position: absolute;
-  left: 15%;
-  top: -6%;
-  width: 70%;
-  height: 16%;
-  border-radius: 100%;
-  background: #754836;
-  border: 3px solid #e9a279;
-}
-.room-furniture {
-  width: min(100%, 88cqh);
-  left: 50%;
-  translate: -50%;
-  bottom: calc(var(--horizon) - min(14cqw, 12cqh));
-}
-.room-rug {
-  width: min(96%, 80cqh);
-  height: 21%;
-  left: 50%;
-  bottom: calc(var(--paws) - 10%);
-  translate: -50%;
-  border-radius: 50%;
-  background: #edc8a0;
-  border: 7px double #fff4db;
-}
-.room-cushion {
-  left: 50%;
-  translate: -50%;
-  bottom: calc(var(--paws) - var(--bed-height) * .58);
-  width: var(--bed-width);
-  height: var(--bed-height);
-  border-radius: 50% / 47% 47% 53% 53%;
-  background:
-    radial-gradient(ellipse 49% 55% at 54% 41%, #776b5c88, transparent 82%),
-    radial-gradient(ellipse at 38% 10%, #fffefa 32%, #f3ecdf 72%, #cac1ae 91%);
-  box-shadow:
-    inset 2px 3px 5px #fffef6, inset -6px -8px 10px #8b826b4d,
-    2px 10px 9px -7px #45423457, 10px 15px 18px -6px #48645030;
-}
-.room-cushion::before {
-  content: '';
-  position: absolute;
-  inset: 1% 0 20%;
-  border-radius: 50%;
-  box-shadow: 0 1px 1px #988c743d, 0 3px 2px #ffffff88;
-}
-.room-cushion::after {
-  content: '';
+.room-panorama {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  background:
-    repeating-linear-gradient(52deg, transparent 0 2px, #6057410b 2px 3px),
-    repeating-linear-gradient(-52deg, transparent 0 2px, #fffef6a1 2px 3px);
-  opacity: .55;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 52% 55%;
 }
+.room-panorama[data-art="bg_snow"] { object-position: 66% 53%; }
+.pet-room[data-furnished="true"] {
+  --cat-height: min(34cqh, 66cqw, 420px, calc(100cqh - var(--paws) - var(--title-top) - 62px));
+}
+.room-object, .room-bed, .room-toy {
+  filter: drop-shadow(1px 3px 2px #52311736) drop-shadow(5px 9px 7px #3624171f);
+}
+.room-object img { width: 100%; height: 100%; }
+.room-object:not(.room-rug) img {
+  object-fit: contain;
+  object-position: center bottom;
+  position: relative;
+}
+.room-left, .room-right {
+  width: var(--furniture-size);
+  height: var(--furniture-height);
+  bottom: calc(var(--horizon) - 1cqh);
+}
+.room-left::before, .room-right::before, .room-cat::before {
+  content: '';
+  position: absolute;
+  inset: 92% 6% -1% 6%;
+  background: radial-gradient(ellipse, #36221291, #49362447 44%, transparent 70%);
+  filter: blur(2px);
+}
+.room-right::before { inset-inline: 20%; }
+.room-left { right: calc(50% + min(19.5cqw, 18cqh)); }
+.room-right { left: calc(50% + min(20cqw, 18cqh)); }
+.room-right[data-art="decor_plant_monstera"] { height: min(30cqw, 22cqh); }
+.room-right[data-art="decor_lamp_warm"] {
+  filter: drop-shadow(0 3px 2px #61320b45) drop-shadow(0 -4px 10px #ffcb7247);
+}
+.room-window {
+  --sill: calc(var(--horizon) + var(--furniture-height) + 1cqh);
+  right: calc(50% + min(21cqw, 17cqh));
+  bottom: var(--sill);
+  height: max(0px, min(31cqw, 20cqh, calc(100cqh - var(--sill) - var(--nav-top) - 50px)));
+  width: min(25cqw, 17cqh);
+}
+/* Suspend the framed moon from the lintel when there is glass behind it. */
+.room-panorama ~ .room-window::before, .room-panorama ~ .room-window::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  translate: -50%;
+  bottom: 100%;
+  width: 2px;
+  height: 100cqh;
+  background: linear-gradient(90deg, #f5d8aa, #774526);
+}
+.room-panorama ~ .room-window::after {
+  bottom: 94%;
+  background: transparent;
+  border: 2px solid #a46e3b;
+  border-radius: 50%;
+  height: 12%;
+  width: 9%;
+}
+.room-rug {
+  width: calc(var(--bed-width) * 1.24);
+  height: calc(var(--bed-width) * .48);
+  left: 50%;
+  bottom: calc(var(--paws) - var(--bed-width) * .25);
+  translate: -50%;
+  filter: drop-shadow(1px 3px 2px #3d2a1970);
+}
+.room-toy {
+  width: calc(var(--bed-width) * .27);
+  bottom: calc(var(--paws) - var(--bed-width) * .215);
+  left: calc(50% + var(--bed-width) * .29);
+}
+.room-bed {
+  /* Distance between the sitting surface and the front seam in each cutout. */
+  --depth: .18;
+  left: 50%;
+  translate: -50%;
+  width: var(--bed-width);
+  bottom: calc(var(--paws) - var(--bed-width) * var(--depth));
+}
+.room-bed[data-art="bed_wicker"] { --depth: .17; }
+.room-bed[data-art="bed_shell"] { --depth: .135; }
+.room-wearable { filter: drop-shadow(0 4px 4px #2a100e65); }
 .room-cat {
   pointer-events: auto;
   left: 50%;
@@ -168,11 +142,28 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-.room-cat::before {
-  content: '';
-  position: absolute;
-  inset: 92% 0 -1% 10%;
-  background: radial-gradient(ellipse, #33241a9e 17%, #33241a52 48%, transparent 70%);
-  filter: blur(2px);
-}
+.room-cat::before { inset: 91% 0 -2% 6%; }
 .room-cat svg { position: relative; }
+
+.is-shopping .pet-room {
+  /* The shop overlaps the scene by 22px. Leave the rug visible above it. */
+  --paws: max(20cqh, calc(var(--bed-width) * .25 + 32px));
+  --horizon: calc(var(--paws) + 7cqh);
+  --cat-height: min(56cqh, 62cqw, 440px, calc(100cqh - var(--paws) - var(--nav-top) - 46px));
+  --bed-width: min(72cqw, 64cqh, 480px);
+}
+.is-shopping .pet-room[data-furnished="true"] { --cat-height: min(48cqh, 56cqw, 400px, calc(100cqh - var(--paws) - var(--nav-top) - 46px)); }
+@media (orientation: landscape) and (min-width: 720px), (orientation: landscape) and (max-height: 540px) {
+  .is-shopping .pet-room { --paws: 20cqh; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .pet-content:not(.is-shopping) .pet-room {
+    --paws: 21cqh;
+    --cat-height: min(56cqh, 38cqw);
+    --bed-width: min(40cqw, 64cqh);
+  }
+  .pet-content:not(.is-shopping) .pet-room > :is(.room-bed, .room-cat, .room-object, .room-toy) {
+    margin-left: -24cqw;
+  }
+  .pet-content:not(.is-shopping) .room-left, .pet-content:not(.is-shopping) .room-window { margin-right: 24cqw; }
+}

@@ -201,6 +201,7 @@ export default function App() {
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
 
+  const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
@@ -1378,19 +1379,33 @@ export default function App() {
         inPetRoom ? 'h-dvh' : isCloudMode && partner ? 'min-h-screen pb-24' : 'min-h-screen pb-[var(--safe-bottom)]'
       }`}
     >
-      <AppHeader
-        activePage={activePage}
-        showPetEntry={Boolean(isCloudMode && partner)}
-        isSummaryOpen={isSummaryOpen}
-        avatarUrl={authUser?.avatar ?? null}
-        onSelectPage={setActivePage}
-        onOpenMonthSummary={() => setIsSummaryOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+      {!inPetRoom && (
+        <AppHeader
+          activePage={activePage}
+          showPetEntry={Boolean(isCloudMode && partner)}
+          isSummaryOpen={isSummaryOpen}
+          avatarUrl={authUser?.avatar ?? null}
+          onSelectPage={page => {
+            if (page === 'pet' && activePage !== 'pet') {
+              ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
+              setIsChatOpen(false);
+              window.scrollTo(0, 0);
+            }
+            setActivePage(page);
+          }}
+          onOpenMonthSummary={() => setIsSummaryOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+        />
+      )}
 
       <main className="flex-1 flex flex-col w-full">
         {inPetRoom ? (
           <PetPage
+            onBack={() => {
+              const { page, scrollY } = ledgerReturn.current;
+              setActivePage(page);
+              requestAnimationFrame(() => window.scrollTo(0, scrollY));
+            }}
             myUserId={authUser.id}
             partner={partner}
             pet={petState}

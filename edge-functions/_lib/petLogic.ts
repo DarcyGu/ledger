@@ -5,6 +5,10 @@ import {
   MAX_DAILY_BUDGET_CNY,
   MIN_DAILY_BUDGET_CNY,
   PET_CATALOG_MAP,
+  PET_CATEGORIES,
+  equippedPetItems,
+  ownsPetItem,
+  placePetItem,
   computePetLevel,
   createInitialSharedPetState,
   isAllowedYesterdayKey,
@@ -20,6 +24,16 @@ function buildCoinEntryId(): string {
     return `coin-${globalThis.crypto.randomUUID()}`;
   }
   return `coin-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// The short activity feed is independent of the permanent coin ledger.
+// Refuse to persist a new balance without its matching receipt.
+export function assertPetCoinChange(before: number, after: number, entry?: PetCoinLedgerEntry) {
+  if (before === after && !entry) return;
+  if (!entry || !Number.isSafeInteger(after) || after < 0 || !entry.delta ||
+      entry.balanceBefore !== before || entry.balanceAfter !== after || entry.delta !== after - before) {
+    throw new Error('金币变动与流水不一致，未保存小窝');
+  }
 }
 
 function buildActionHistory(
@@ -202,6 +216,7 @@ export function applyClaimYesterdayCoins(
     actorId: actor.id,
     actorName: actor.username,
     delta: earnedCoins,
+    balanceBefore: existingPet.coins,
     balanceAfter: nextBalance,
     summary: `领取 ${params.yesterdayKey} 结算金币`,
     dateKey: params.yesterdayKey,
@@ -281,7 +296,9 @@ export function applyFeedPet(
     type: 'feed',
     actorId: actor.id,
     actorName: actor.username,
+    feedCount,
     delta: -spentCoins,
+    balanceBefore: existingPet.coins,
     balanceAfter: nextBalance,
     summary: feedCount > 1 ? `一键投喂 ${feedCount} 次小鱼干` : '投喂 1 次小鱼干',
     createdAt: nowIso,
@@ -394,104 +411,49 @@ export function applyUpdatePet(
       return { ok: false, status: 400, error: '未找到对应的装扮或家具' };
     }
 
-    const unlockedSet = new Set(existingPet.unlockedItems);
-    const isUnlocked = unlockedSet.has(item.id);
-
-    if (!isUnlocked) {
-      if (existingPet.coins < item.price) {
-        return {
-          ok: false,
-          status: 400,
-          error: `金币不足，购买「${item.name}」需要 ${item.price} 金币`,
-        };
-      }
-
-      unlockedSet.add(item.id);
-      const nextAccessories =
-        item.category === 'accessory'
-          ? Array.from(new Set([...existingPet.equippedAccessories, item.id]))
-          : existingPet.equippedAccessories;
-      const nextDecorations =
-        item.category === 'decor'
-          ? Array.from(new Set([...existingPet.equippedDecorations, item.id]))
-          : existingPet.equippedDecorations;
-      const nextBalance = existingPet.coins - item.price;
-
-      const nextPet: SharedPetState = {
-        ...existingPet,
-        coins: nextBalance,
-        unlockedItems: Array.from(unlockedSet),
-        equippedAccessories: nextAccessories,
-        equippedDecorations: nextDecorations,
-        ...buildActionHistory(existingPet, {
-          actorId: actor.id,
-          actorName: actor.username,
-          summary:
-            item.category === 'accessory'
-              ? `解锁并给「${existingPet.name}」戴上了${item.name}`
-              : `解锁并在小窝摆放了${item.name}`,
-          createdAt: nowIso,
-        }),
-      };
-
-      const coinEntry: PetCoinLedgerEntry = {
-        id: buildCoinEntryId(),
-        type: 'shop',
-        actorId: actor.id,
-        actorName: actor.username,
-        delta: -item.price,
-        balanceAfter: nextBalance,
-        summary: `解锁${item.category === 'accessory' ? '配饰' : '家具'}「${item.name}」`,
-        createdAt: nowIso,
-      };
-
-      return { ok: true, pet: nextPet, coinEntry };
+    const current = equippedPetItems(existingPet);
+    const active = current.some(entry => entry.id === item.id);
+    const buying = !ownsPetItem(existingPet, item);
+    const equip = typeof params.equip === 'boolean' ? params.equip : !active;
+    if (!equip && buying) return { ok: false, status: 400, error: '尚未拥有这件商品' };
+    if (active === equip || (!equip && item.price === 0)) {
+      return { ok: true, pet: existingPet };
+    }
+    if (buying && existingPet.coins < item.price) {
+      return { ok: false, status: 400, error: `金币不足，购买「${item.name}」需要 ${item.price} 金币` };
     }
 
-    // Already unlocked -> toggle multi-equip for both accessories and decor
-    if (item.category === 'accessory') {
-      const isCurrentlyEquipped = existingPet.equippedAccessories.includes(item.id);
-      const shouldEquip =
-        typeof params.equip === 'boolean' ? params.equip : !isCurrentlyEquipped;
-      const nextAccessories = shouldEquip
-        ? Array.from(new Set([...existingPet.equippedAccessories, item.id]))
-        : existingPet.equippedAccessories.filter((id) => id !== item.id);
-
-      const nextPet: SharedPetState = {
-        ...existingPet,
-        equippedAccessories: nextAccessories,
-        ...buildActionHistory(existingPet, {
-          actorId: actor.id,
-          actorName: actor.username,
-          summary: shouldEquip
-            ? `给「${existingPet.name}」戴上了${item.name}`
-            : `替「${existingPet.name}」取下了${item.name}`,
-          createdAt: nowIso,
-        }),
-      };
-      return { ok: true, pet: nextPet };
-    }
-
-    const isCurrentlyEquipped = existingPet.equippedDecorations.includes(item.id);
-    const shouldEquip =
-      typeof params.equip === 'boolean' ? params.equip : !isCurrentlyEquipped;
-    const nextDecorations = shouldEquip
-      ? Array.from(new Set([...existingPet.equippedDecorations, item.id]))
-      : existingPet.equippedDecorations.filter((id) => id !== item.id);
-
+    const applied = placePetItem(current, item, equip).filter(entry => entry.price !== 0);
+    const balance = existingPet.coins - (buying ? item.price : 0);
+    const verb = !equip ? '收起了' : item.category === 'decor' || item.category === 'toy' ? '摆上了' : '换上了';
     const nextPet: SharedPetState = {
       ...existingPet,
-      equippedDecorations: nextDecorations,
+      coins: balance,
+      unlockedItems: buying ? [...existingPet.unlockedItems, item.id] : existingPet.unlockedItems,
+      equippedAccessories: applied.filter(entry => entry.category === 'accessory').map(entry => entry.id),
+      equippedDecorations: applied.filter(entry => entry.category !== 'accessory').map(entry => entry.id),
       ...buildActionHistory(existingPet, {
         actorId: actor.id,
         actorName: actor.username,
-        summary: shouldEquip
-          ? `在小窝摆放了${item.name}`
-          : `收起了小窝里的${item.name}`,
+        summary: `${buying ? '购买并' : ''}${verb}「${item.name}」`,
         createdAt: nowIso,
       }),
     };
-    return { ok: true, pet: nextPet };
+    if (!buying) return { ok: true, pet: nextPet };
+
+    const coinEntry: PetCoinLedgerEntry = {
+      id: buildCoinEntryId(),
+      type: 'shop',
+      actorId: actor.id,
+      actorName: actor.username,
+      itemId: item.id,
+      delta: -item.price,
+      balanceBefore: existingPet.coins,
+      balanceAfter: balance,
+      summary: `解锁${PET_CATEGORIES[item.category]}「${item.name}」`,
+      createdAt: nowIso,
+    };
+    return { ok: true, pet: nextPet, coinEntry };
   }
 
   return { ok: false, status: 400, error: '请提供要更新的昵称或装扮编号' };

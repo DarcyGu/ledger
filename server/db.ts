@@ -13,6 +13,7 @@ import {
   applyFeedPet,
   applySetPartnerBudget,
   applyUpdatePet,
+  assertPetCoinChange,
 } from '../edge-functions/_lib/petLogic.ts';
 
 export type DbBackendMode = 'cloudbase-pg-api' | 'cloudbase-postgresql' | 'memory';
@@ -240,7 +241,7 @@ function extractEnvFromApiKey(apiKey: string): string | null {
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PAIR_TTL_SECONDS = 60 * 15;
 
-class MemoryLedgerDatabase implements LedgerDatabase {
+export class MemoryLedgerDatabase implements LedgerDatabase {
   public readonly mode: DbBackendMode = 'memory';
   private readonly users = new Map<string, StoredUser>();
   private readonly usersById = new Map<string, StoredUser>();
@@ -659,10 +660,14 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     return `${a}:${b}`;
   }
 
-  private appendPetCoinEntry(key: string, entry?: PetCoinLedgerEntry): void {
-    if (!entry) return;
-    const prev = this.petCoinLedgers.get(key) ?? [];
-    this.petCoinLedgers.set(key, [entry, ...prev]);
+  private savePet(key: string, pet: SharedPetState, entry?: PetCoinLedgerEntry): void {
+    assertPetCoinChange(this.petRooms.get(key)?.coins ?? 0, pet.coins, entry);
+    if (entry) {
+      const ledger = this.petCoinLedgers.get(key) ?? [];
+      ledger.unshift(entry);
+      this.petCoinLedgers.set(key, ledger);
+    }
+    this.petRooms.set(key, pet);
   }
 
   async listPetCoinLedger(
@@ -724,7 +729,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const existing = this.petRooms.get(key) ?? null;
     const result = applyAdoptPet(existing, user, partner, rawName, rawPartnerDailyBudget);
     if (!result.ok) return result;
-    this.petRooms.set(key, result.pet);
+    this.savePet(key, result.pet);
     return { ok: true, pet: result.pet, partner };
   }
 
@@ -748,12 +753,11 @@ class MemoryLedgerDatabase implements LedgerDatabase {
       return { ok: false, status: 400, error: '请先绑定双人共享账号' };
     }
     const key = this.petPairKey(user.id, partner.id);
-    const existing = this.petRooms.get(key) ?? null;
     const myExpenses = await this.listExpensesByUser(user.id);
+    const existing = this.petRooms.get(key) ?? null;
     const result = applyClaimYesterdayCoins(existing, user, myExpenses, params);
     if (!result.ok) return result;
-    this.petRooms.set(key, result.pet);
-    this.appendPetCoinEntry(key, result.coinEntry);
+    this.savePet(key, result.pet, result.coinEntry);
     return {
       ok: true,
       pet: result.pet,
@@ -788,8 +792,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const existing = this.petRooms.get(key) ?? null;
     const result = applyFeedPet(existing, user, params);
     if (!result.ok) return result;
-    this.petRooms.set(key, result.pet);
-    this.appendPetCoinEntry(key, result.coinEntry);
+    this.savePet(key, result.pet, result.coinEntry);
     return {
       ok: true,
       pet: result.pet,
@@ -815,7 +818,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const existing = this.petRooms.get(key) ?? null;
     const result = applySetPartnerBudget(existing, user, partner, params);
     if (!result.ok) return result;
-    this.petRooms.set(key, result.pet);
+    this.savePet(key, result.pet);
     return { ok: true, pet: result.pet, partner };
   }
 
@@ -833,8 +836,7 @@ class MemoryLedgerDatabase implements LedgerDatabase {
     const existing = this.petRooms.get(key) ?? null;
     const result = applyUpdatePet(existing, user, params);
     if (!result.ok) return result;
-    this.petRooms.set(key, result.pet);
-    this.appendPetCoinEntry(key, result.coinEntry);
+    this.savePet(key, result.pet, result.coinEntry);
     return { ok: true, pet: result.pet, partner };
   }
 }
