@@ -28,6 +28,7 @@ import { ExpenseEditorModal } from './ExpenseEditorModal';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface DayDetailPanelProps {
+  ledgerPending: boolean;
   dateKey: string;
   todayKey: string;
   expenses: Expense[];
@@ -427,6 +428,7 @@ const ReadOnlyRow: React.FC<{
 };
 
 export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
+  ledgerPending,
   dateKey,
   todayKey,
   expenses,
@@ -640,8 +642,9 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         {!isReadOnlyView && (
           <button
             type="button"
+            disabled={ledgerPending}
             onClick={() => setEditorState({ mode: 'add' })}
-            className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-emerald-500 text-white text-xs font-semibold shadow-[0_4px_12px_rgba(16,185,129,0.24)] inline-flex items-center gap-1 whitespace-nowrap shrink-0 active:scale-95 transition-transform"
+            className="disabled:opacity-50 min-h-[36px] px-3.5 py-1.5 rounded-full bg-emerald-500 text-white text-xs font-semibold shadow-[0_4px_12px_rgba(16,185,129,0.24)] inline-flex items-center gap-1 whitespace-nowrap shrink-0 active:scale-95 transition-transform"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>记一笔</span>
@@ -656,6 +659,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           <button
             type="button"
             role="switch"
+            disabled={ledgerPending}
             aria-checked={isNoSpendDay}
             onClick={() => {
               if (isNoSpendDay) {
@@ -714,7 +718,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           )
         ) : (
           <div className="py-8 px-4 text-center text-xs text-slate-400">
-            {isReadOnlyView
+            {ledgerPending ? null : isReadOnlyView
               ? isNoSpendDay
                 ? `${partnerName || '对方'}当日无消费`
                 : '无记录'
@@ -731,7 +735,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           <div className="flex items-baseline gap-2">
             <span className="text-xs font-medium text-slate-400">合计</span>
             <span className="font-num text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-              {formatCurrencyExact(savedTotal)}
+              {ledgerPending ? '—' : formatCurrencyExact(savedTotal)}
             </span>
           </div>
           {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (

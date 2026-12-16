@@ -38,7 +38,7 @@ import {
   type AuthUser,
 } from './api/client';
 import { AppHeader, type AppActivePage } from './components/AppHeader';
-import { BottomToast, useToast } from './components/BottomToast';
+import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
 import { ChatModal } from './components/ChatModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
@@ -206,7 +206,10 @@ export default function App({ onInitialReady }: AppProps) {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
-  const [bootPhase, setBootPhase] = useState<'pending' | 'ready' | 'failed'>('pending');
+  const [verifying, setVerifying] = useState(true);
+  const [syncStatus, setSyncStatus] = useState<'syncing' | 'idle' | 'retrying'>('syncing');
+  const syncStatusRef = useRef(syncStatus);
+  syncStatusRef.current = syncStatus;
   const [awaitingSnapshot, setAwaitingSnapshot] = useState(false);
   const [loadingLedger, setLoadingLedger] = useState(false);
   const [bootAttempt, setBootAttempt] = useState(0);
@@ -386,7 +389,9 @@ export default function App({ onInitialReady }: AppProps) {
     };
   }, []);
 
-  const activeExpenses = isCloudMode ? cloudExpenses : localExpenses;
+  // No local or cloud entries until the server has identified this session.
+  const ledgerPending = verifying || loadingLedger;
+  const activeExpenses = ledgerPending ? [] : isCloudMode ? cloudExpenses : localExpenses;
 
   const filteredExpenses = useMemo(() => {
     if (!isCloudMode || !partner) {
@@ -446,7 +451,8 @@ export default function App({ onInitialReady }: AppProps) {
     setActivePage(prev => prev === 'pet' ? 'calendar' : prev);
     setOwnerFilter('mine');
     setDeletedUndo(null);
-    setBootPhase('ready');
+    setVerifying(false);
+    setSyncStatus('idle');
   }, []);
 
   const applyBootstrap = useCallback((snapshot: BootstrapResponse) => {
@@ -463,7 +469,7 @@ export default function App({ onInitialReady }: AppProps) {
     if (!partner) setOwnerFilter('mine');
     if (partner && pet !== undefined) acceptPet(user.id, partner.id, pet);
     applyRemoteExpensesSnapshot(expenses);
-    setBootPhase('ready');
+    setVerifying(false);
     void writeLedgerCache(user.id, snapshot);
   }, [acceptPet, applyRemoteExpensesSnapshot, clearAccount]);
 
@@ -490,13 +496,14 @@ export default function App({ onInitialReady }: AppProps) {
             setAuthUser(cache.user);
             setPartner(cache.partner);
             setCloudExpenses(cache.expenses);
-            setBootPhase('ready');
+            setVerifying(false);
           });
         });
         if (!current()) return;
         received = true;
         lastVerifiedAtRef.current = Date.now();
         applyBootstrap(snapshot);
+        setSyncStatus('idle');
         stopped = true;
       } catch (error) {
         if (!current()) return;
@@ -506,7 +513,7 @@ export default function App({ onInitialReady }: AppProps) {
           return;
         }
         setAwaitingSnapshot(false);
-        if (!authUserRef.current) setBootPhase(prev => prev === 'ready' ? prev : 'failed');
+        setSyncStatus('retrying');
         retry = window.setTimeout(restore, Math.min(30000, 1500 * 2 ** failures++));
       } finally {
         received = true;
@@ -515,7 +522,8 @@ export default function App({ onInitialReady }: AppProps) {
     };
     window.addEventListener('online', restore);
     document.addEventListener('visibilitychange', restore);
-    void restore();
+    if (syncStatusRef.current === 'retrying') retry = window.setTimeout(restore, 1500);
+    else void restore();
     return () => {
       stopped = true;
       window.clearTimeout(retry);
@@ -659,12 +667,16 @@ export default function App({ onInitialReady }: AppProps) {
       }
       if (syncing.current) return;
       syncing.current = true;
+      if (foreground) setSyncStatus('syncing');
       const epoch = sessionEpoch.current;
       const pid = partnerRef.current?.id;
       try {
         const snapshot = await fetchBootstrap(undefined, !foreground);
         if (sessionEpoch.current !== epoch) return;
-        if (foreground) lastVerifiedAtRef.current = Date.now();
+        if (foreground) {
+          lastVerifiedAtRef.current = Date.now();
+          setSyncStatus('idle');
+        }
         applyBootstrap(snapshot);
         if (pid && pid === snapshot.partner?.id && sessionEpoch.current === epoch) {
           if (snapshot.pet === undefined) void refreshPet();
@@ -675,7 +687,12 @@ export default function App({ onInitialReady }: AppProps) {
           }).catch(() => {});
         }
       } catch (error) {
-        if (sessionEpoch.current === epoch && error instanceof ApiError && error.status === 401) clearAccount();
+        if (sessionEpoch.current !== epoch) return;
+        if (error instanceof ApiError && error.status === 401) clearAccount();
+        else if (foreground) {
+          setSyncStatus('retrying');
+          setBootAttempt(n => n + 1);
+        }
       } finally {
         syncing.current = false;
       }
@@ -849,7 +866,7 @@ export default function App({ onInitialReady }: AppProps) {
 
     const handleResumeSync = () => {
       if (document.visibilityState === 'hidden') return;
-      if (Date.now() - lastVerifiedAtRef.current < 2000) return;
+      if (syncStatusRef.current !== 'idle' || Date.now() - lastVerifiedAtRef.current < 2000) return;
       void syncCloudQuietly(true, true);
     };
 
@@ -885,6 +902,7 @@ export default function App({ onInitialReady }: AppProps) {
       const epoch = ++sessionEpoch.current;
       setRequestAccount(auth.user.id);
       setLoadingLedger(true);
+      setSyncStatus('syncing');
       setAuthToken(auth.token ?? null);
       setAuthUser(auth.user);
       setPartner(auth.partner);
@@ -906,25 +924,22 @@ export default function App({ onInitialReady }: AppProps) {
         if (sessionEpoch.current !== epoch) return;
         applyRemoteExpensesSnapshot(list.expenses);
         setLoadingLedger(false);
+        setSyncStatus('idle');
         setPartner(list.partner);
         void writeLedgerCache(auth.user.id, { user: auth.user, partner: list.partner, expenses: list.expenses });
       };
-      if (syncLocal) {
-        try { await sync(); }
-        catch (error) {
-          if (sessionEpoch.current === epoch) setBootAttempt(n => n + 1);
-          throw error;
-        }
-      } else void sync().catch(error => {
+      const finish = sync().catch(error => {
         if (sessionEpoch.current !== epoch) return;
         if (error instanceof ApiError && error.status === 401) clearAccount();
         else {
-          showCloudNotice('已登录，账本正在重新同步');
+          setSyncStatus('retrying');
           setBootAttempt(n => n + 1);
         }
+        if (syncLocal) throw error;
       });
+      if (syncLocal) await finish;
     },
-    [applyRemoteExpensesSnapshot, clearAccount, localExpenses, showCloudNotice],
+    [applyRemoteExpensesSnapshot, clearAccount, localExpenses],
   );
 
   const handleLogin = useCallback(
@@ -1433,34 +1448,6 @@ export default function App({ onInitialReady }: AppProps) {
     return () => window.clearTimeout(timer);
   }, [savedNotice]);
 
-  if (bootPhase !== 'ready') {
-    return (
-      <main className="min-h-dvh bg-[#1a1a22] text-[#fbfbfa] px-5 pt-[calc(env(safe-area-inset-top,0px)+24px)]" aria-busy={bootPhase === 'pending'}>
-        <div className="mx-auto max-w-xl space-y-6" aria-hidden>
-          <div className="flex items-center justify-between">
-            <div className="h-8 w-28 rounded-xl bg-white/10" />
-            <div className="size-9 rounded-full bg-white/10" />
-          </div>
-          <div className="grid grid-cols-7 gap-1.5 motion-safe:animate-pulse">
-            {Array.from({ length: 35 }, (_, i) => <div key={i} className="aspect-[3/4] rounded-xl bg-white/5" />)}
-          </div>
-        </div>
-        <div role="status" className="mt-8 text-center text-sm text-white/60">
-          {bootPhase === 'failed' ? <>
-            <p>暂时连不上账本，正在自动重试</p>
-            <button className="mt-4 rounded-full bg-white/10 px-6 py-3 text-white" onClick={() => {
-              setBootPhase('pending');
-              setBootAttempt(n => n + 1);
-            }}>重新连接</button>
-            <button className="block mx-auto mt-2 px-6 py-3" onClick={() => setBootPhase('ready')}>
-              暂时使用本地账本
-            </button>
-          </> : '正在同步账本…'}
-        </div>
-      </main>
-    );
-  }
-
   const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
 
   return (
@@ -1472,6 +1459,9 @@ export default function App({ onInitialReady }: AppProps) {
       {!inPetRoom && (
         <AppHeader
           activePage={activePage}
+          verifying={verifying}
+          ledgerPending={ledgerPending}
+          syncing={syncStatus === 'syncing'}
           showPetEntry={Boolean(isCloudMode && partner)}
           isSummaryOpen={isSummaryOpen}
           avatarUrl={authUser?.avatar ?? null}
@@ -1511,10 +1501,9 @@ export default function App({ onInitialReady }: AppProps) {
             onUpdatePet={handleUpdatePet}
             onGoToDate={handleGoToDateFromPet}
           />
-        ) : loadingLedger ? (
-          <div role="status" className="my-16 text-center text-sm text-white/60">正在同步账本…</div>
         ) : (
           <MonthCalendar
+            ledgerPending={ledgerPending}
             year={activeYm.year}
             monthIndex={activeYm.monthIndex}
             direction={monthDirection}
@@ -1533,6 +1522,7 @@ export default function App({ onInitialReady }: AppProps) {
             detailPanel={
               selectedDateKey ? (
                 <DayDetailPanel
+                  ledgerPending={ledgerPending}
                   dateKey={selectedDateKey}
                   todayKey={todayKey}
                   expenses={filteredExpenses}
@@ -1639,7 +1629,22 @@ export default function App({ onInitialReady }: AppProps) {
         <BottomToast message={`已保存「${savedNotice.title || '未命名'}」`} truncate />
       )}
       {cloudNotice}
-      <OfflineIndicator />
+      {syncStatus === 'retrying' ? (
+        <ToastSlot>
+          <div role="alert" className="flex items-center gap-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 px-4 py-1 text-xs text-slate-900 shadow-xl">
+            <span>暂时无法同步账本</span>
+            <button type="button" className="pointer-events-auto min-h-10 shrink-0 font-semibold text-emerald-700" onClick={() => {
+              setSyncStatus('syncing');
+              setBootAttempt(n => n + 1);
+            }}>立即重试</button>
+            {verifying && (
+              <button type="button" className="pointer-events-auto min-h-10 shrink-0 text-slate-600" onClick={clearAccount}>
+                暂用本地
+              </button>
+            )}
+          </div>
+        </ToastSlot>
+      ) : !verifying && <OfflineIndicator />}
     </div>
   );
 }
