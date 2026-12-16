@@ -36,10 +36,10 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   }, [reaction]);
 
   const itemAt = (slot: PetCatalogItem['slot']) => items.find(item => item.slot === slot)?.id;
-  const bed = itemAt('bed') ?? 'bed_cream';
+  const bed = itemAt('bed') ?? 'bed_wicker';
   const accessories = items.filter(item => item.category === 'accessory');
   const toy = itemAt('toy');
-  const furniture = (['window', 'rug', 'left', 'right'] as const).map(slot => {
+  const furniture = (['window', 'left', 'right'] as const).map(slot => {
     const id = itemAt(slot);
     return id && (
       <div key={slot} className={`room-object room-${slot}`} data-art={id}>

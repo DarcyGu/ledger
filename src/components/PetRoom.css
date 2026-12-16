@@ -56,8 +56,9 @@
 .room-object, .room-bed, .room-toy {
   filter: drop-shadow(1px 3px 2px #52311736) drop-shadow(5px 9px 7px #3624171f);
 }
-.room-object img { width: 100%; height: 100%; }
-.room-object:not(.room-rug) img {
+.room-object img {
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   object-position: center bottom;
   position: relative;
@@ -107,14 +108,6 @@
   height: 12%;
   width: 9%;
 }
-.room-rug {
-  width: calc(var(--bed-width) * 1.24);
-  height: calc(var(--bed-width) * .48);
-  left: 50%;
-  bottom: calc(var(--paws) - var(--bed-width) * .25);
-  translate: -50%;
-  filter: drop-shadow(1px 3px 2px #3d2a1970);
-}
 .room-toy {
   width: calc(var(--bed-width) * .27);
   bottom: calc(var(--paws) - var(--bed-width) * .215);
@@ -129,7 +122,6 @@
   bottom: calc(var(--paws) - var(--bed-width) * var(--depth));
 }
 .room-bed[data-art="bed_wicker"] { --depth: .17; }
-.room-bed[data-art="bed_shell"] { --depth: .135; }
 .room-wearable { filter: drop-shadow(0 4px 4px #2a100e65); }
 .room-cat {
   pointer-events: auto;

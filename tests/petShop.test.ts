@@ -14,10 +14,10 @@ test('all shop prices use the new scale while the two defaults and daily feeding
   assert.equal(FEED_COST_COINS, 10);
   assert.deepEqual(Object.fromEntries(PET_CATALOG.map(item => [item.id, item.price])), {
     bg_mint: 0, bg_sunset: 1800, bg_snow: 2400,
-    bed_cream: 0, bed_wicker: 850, bed_shell: 1200,
+    bed_wicker: 0, bed_cream: 600,
     acc_bow: 300, acc_scarf: 450, acc_glasses: 600, acc_beret: 800, acc_crown: 1500,
     toy_yarn: 250, toy_mouse: 350, toy_fish: 500,
-    decor_rug_cream: 400, decor_plant_monstera: 550, decor_lamp_warm: 750,
+    decor_plant_monstera: 550, decor_lamp_warm: 750,
     decor_window_moon: 950, decor_bed_cozy: 1300,
   });
 });
@@ -44,7 +44,7 @@ function active(pet: SharedPetState) {
 
 test('every catalog item previews without spending and survives a room reload', () => {
   const initial = room();
-  assert.deepEqual(active(initial), ['bed_cream', 'bg_mint']);
+  assert.deepEqual(active(initial), ['bed_wicker', 'bg_mint']);
   for (const item of PET_CATALOG) {
     const preview = placePetItem(equippedPetItems(initial), item, true);
     const { pet, coinEntry } = update(initial, item.id);
@@ -65,7 +65,7 @@ test('every catalog item previews without spending and survives a room reload', 
   }
   assert.equal(initial.coins, 10000);
   assert.deepEqual(initial.unlockedItems, []);
-  assert.deepEqual(active(initial), ['bed_cream', 'bg_mint']);
+  assert.deepEqual(active(initial), ['bed_wicker', 'bg_mint']);
 });
 
 test('two partners can share a purchase, retry and switch back to defaults for free', () => {
@@ -75,7 +75,7 @@ test('two partners can share a purchase, retry and switch back to defaults for f
   assert.deepEqual(retry.pet, pet);
   assert.equal(retry.coinEntry, undefined);
   const reset = update(pet, 'bg_mint', true, partner);
-  assert.deepEqual(active(reset.pet), ['bed_cream', 'bg_mint']);
+  assert.deepEqual(active(reset.pet), ['bed_wicker', 'bg_mint']);
   assert.equal(reset.pet.lastAction?.actorId, partner.id);
   assert.equal(reset.coinEntry, undefined);
   const reused = update(reset.pet, 'bg_sunset', true, partner);
@@ -88,16 +88,16 @@ test('two partners can share a purchase, retry and switch back to defaults for f
 
 test('items sharing a position replace one another without disturbing other placements', () => {
   let pet = room();
-  const ids = ['acc_bow', 'acc_glasses', 'acc_scarf', 'acc_crown', 'bed_shell', 'toy_yarn',
-    'decor_plant_monstera', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_fish', 'bed_wicker'];
+  const ids = ['acc_bow', 'acc_glasses', 'acc_scarf', 'acc_crown', 'bed_wicker', 'toy_yarn',
+    'decor_plant_monstera', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_fish', 'bed_cream'];
   for (const id of ids) pet = update(pet, id).pet;
-  assert.deepEqual(active(pet), ['acc_crown', 'acc_glasses', 'acc_scarf', 'bed_wicker',
+  assert.deepEqual(active(pet), ['acc_crown', 'acc_glasses', 'acc_scarf', 'bed_cream',
     'bg_mint', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_fish']);
-  assert.deepEqual(pet.unlockedItems, ids);
+  assert.deepEqual(pet.unlockedItems, ids.filter(id => id !== 'bed_wicker'));
   assert.equal(pet.actionHistory.length, MAX_ACTION_HISTORY);
   assert.deepEqual(pet.actionHistory[0], pet.lastAction);
   assert.deepEqual(update(pet, 'acc_bow', false).pet, pet);
-  assert.ok(active(update(pet, 'bed_wicker', false).pet).includes('bed_cream'));
+  assert.ok(active(update(pet, 'bed_cream', false).pet).includes('bed_wicker'));
 });
 
 test('unknown, unaffordable and unowned removal requests cannot spend or unlock', () => {
@@ -116,11 +116,11 @@ test('legacy accessory and decoration fields are still recognized', () => {
     equippedAccessory: 'acc_bow', equippedDecorations: { bed: 'decor_bed_cozy', lamp: 'decor_lamp_warm' },
   });
   assert.ok(old);
-  assert.deepEqual(active(old), ['acc_bow', 'bed_cream', 'bg_mint', 'decor_bed_cozy']);
+  assert.deepEqual(active(old), ['acc_bow', 'bed_wicker', 'bg_mint', 'decor_bed_cozy']);
   const toggle = applyUpdatePet(old, partner, { itemId: 'acc_bow' });
   assert.ok(toggle.ok);
   assert.equal(toggle.coinEntry, undefined);
-  assert.deepEqual(active(toggle.pet), ['bed_cream', 'bg_mint', 'decor_bed_cozy']);
+  assert.deepEqual(active(toggle.pet), ['bed_wicker', 'bg_mint', 'decor_bed_cozy']);
 });
 
 test('cloud purchases submit the original room and receipt together and surface a stale write', async t => {

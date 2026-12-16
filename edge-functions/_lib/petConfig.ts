@@ -6,7 +6,7 @@ export const PET_CATEGORIES = {
   decor: '家具',
 } as const;
 export type PetCatalogCategory = keyof typeof PET_CATEGORIES;
-export type PetDecorSlot = 'background' | 'bed' | 'toy' | 'rug' | 'left' | 'right' | 'window';
+export type PetDecorSlot = 'background' | 'bed' | 'toy' | 'left' | 'right' | 'window';
 export type PetCatalogSlot = 'neck' | 'head' | 'eyes' | PetDecorSlot;
 
 export interface PetCatalogItem {
@@ -83,9 +83,8 @@ export const PET_CATALOG: PetCatalogItem[] = [
   { id: 'bg_mint', name: '薄荷晨光', category: 'background', slot: 'background', price: 0 },
   { id: 'bg_sunset', name: '落日海湾', category: 'background', slot: 'background', price: 1800 },
   { id: 'bg_snow', name: '雪夜极光', category: 'background', slot: 'background', price: 2400 },
-  { id: 'bed_cream', name: '奶油软垫', category: 'bed', slot: 'bed', price: 0 },
-  { id: 'bed_wicker', name: '藤编小篮', category: 'bed', slot: 'bed', price: 850 },
-  { id: 'bed_shell', name: '蜜桃贝壳', category: 'bed', slot: 'bed', price: 1200 },
+  { id: 'bed_wicker', name: '藤编小篮', category: 'bed', slot: 'bed', price: 0 },
+  { id: 'bed_cream', name: '奶油软垫', category: 'bed', slot: 'bed', price: 600 },
   { id: 'acc_bow', name: '蝴蝶结', category: 'accessory', slot: 'neck', price: 300 },
   { id: 'acc_scarf', name: '小围巾', category: 'accessory', slot: 'neck', price: 450 },
   { id: 'acc_glasses', name: '圆眼镜', category: 'accessory', slot: 'eyes', price: 600 },
@@ -94,7 +93,6 @@ export const PET_CATALOG: PetCatalogItem[] = [
   { id: 'toy_yarn', name: '毛线球', category: 'toy', slot: 'toy', price: 250 },
   { id: 'toy_mouse', name: '绒绒鼠', category: 'toy', slot: 'toy', price: 350 },
   { id: 'toy_fish', name: '锦鲤抱枕', category: 'toy', slot: 'toy', price: 500 },
-  { id: 'decor_rug_cream', name: '软地毯', category: 'decor', slot: 'rug', price: 400 },
   { id: 'decor_plant_monstera', name: '龟背竹', category: 'decor', slot: 'right', price: 550 },
   { id: 'decor_lamp_warm', name: '落地灯', category: 'decor', slot: 'right', price: 750 },
   { id: 'decor_window_moon', name: '月夜窗', category: 'decor', slot: 'window', price: 950 },

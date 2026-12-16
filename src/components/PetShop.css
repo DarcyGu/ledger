@@ -90,7 +90,7 @@
   object-fit: contain;
   filter: drop-shadow(1px 4px 3px #2e1a1430);
 }
-.shop-picture[data-category="bed"] > img, .shop-picture > [data-art="decor_rug_cream"] { width: 94%; }
+.shop-picture[data-category="bed"] > img { width: 94%; }
 .shop-picture[data-category="background"] .room-panorama { object-position: 50% 34%; }
 .shop-picture[data-category="background"] .room-leaf-shadow { width: 66%; filter: blur(2px); }
 .shop-tile[aria-pressed="true"] .shop-picture {
