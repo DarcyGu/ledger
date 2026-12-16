@@ -58,10 +58,11 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [authTab, setAuthTab] = useState<'register' | 'login'>('register');
+  const [authTab, setAuthTab] = useState<'register' | 'login'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [syncLocalChecked, setSyncLocalChecked] = useState(true);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [syncLocalChecked, setSyncLocalChecked] = useState(false);
 
   const [pairInput, setPairInput] = useState('');
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
@@ -77,6 +78,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       clearToast();
       setConfirmUnpair(false);
       setShowIOSTip(false);
+      setAuthTab('login');
+      setConfirmPassword('');
+      setSyncLocalChecked(false);
       return;
     }
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -97,6 +101,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
   const handleSwitchAuthTab = (tab: 'login' | 'register') => {
     setAuthTab(tab);
+    setConfirmPassword('');
     setSyncLocalChecked(tab === 'register');
     clearToast();
   };
@@ -109,16 +114,21 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       showError('请输入账号和密码');
       return;
     }
+    if (authTab === 'register' && password !== confirmPassword) {
+      showError('两次输入的密码不一致');
+      return;
+    }
     setBusyAction('auth');
     clearToast();
     try {
-      const shouldSync = syncLocalChecked && localExpenseCount > 0;
+      const shouldSync = authTab === 'register' && syncLocalChecked && localExpenseCount > 0;
       if (authTab === 'register') {
         await onRegister(cleanName, password, shouldSync);
       } else {
-        await onLogin(cleanName, password, shouldSync);
+        await onLogin(cleanName, password, false);
       }
       setPassword('');
+      setConfirmPassword('');
       showSuccess(shouldSync ? '已同步本地账单' : '已登录');
     } catch (err) {
       showError(err instanceof Error ? err.message : '操作失败');
@@ -198,6 +208,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       await onLogout();
       setGeneratedCode(null);
       setConfirmUnpair(false);
+      setAuthTab('login');
+      setConfirmPassword('');
+      setSyncLocalChecked(false);
       onClose();
     } catch (err) {
       showError(err instanceof Error ? err.message : '退出失败');
@@ -294,40 +307,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
               {!user ? (
                 <div className="space-y-3">
-                  <div className="px-1 text-xs font-medium text-slate-400">云端账号</div>
-
-                  {/* Segmented Tab */}
-                  <div
-                    role="tablist"
-                    aria-label="登录或注册"
-                    className="grid grid-cols-2 gap-1 p-1 bg-white/12 rounded-xl"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={authTab === 'register'}
-                      onClick={() => handleSwitchAuthTab('register')}
-                      className={`min-h-[36px] rounded-lg text-xs font-medium ${
-                        authTab === 'register'
-                          ? 'bg-emerald-500 text-white shadow-xs'
-                          : 'text-slate-300'
-                      }`}
-                    >
-                      注册
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={authTab === 'login'}
-                      onClick={() => handleSwitchAuthTab('login')}
-                      className={`min-h-[36px] rounded-lg text-xs font-medium ${
-                        authTab === 'login'
-                          ? 'bg-emerald-500 text-white shadow-xs'
-                          : 'text-slate-300'
-                      }`}
-                    >
-                      登录
-                    </button>
+                  <div className="px-1 text-xs font-medium text-slate-400">
+                    {authTab === 'login' ? '云端账号 · 登录' : '云端账号 · 注册'}
                   </div>
 
                   <form onSubmit={handleAuthSubmit} className="space-y-3">
@@ -335,7 +316,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       <div className="flex items-center px-4 min-h-[48px]">
                         <label
                           htmlFor="settings-username"
-                          className="w-14 text-sm text-slate-500 shrink-0"
+                          className="w-16 text-sm text-slate-500 shrink-0 whitespace-nowrap"
                         >
                           账号
                         </label>
@@ -346,7 +327,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           maxLength={32}
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          placeholder="2-32位字符"
+                          placeholder={authTab === 'register' ? '2-32位字符' : '请输入账号'}
                           className="flex-1 min-w-0 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none"
                         />
                       </div>
@@ -354,7 +335,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       <div className="flex items-center px-4 min-h-[48px]">
                         <label
                           htmlFor="settings-password"
-                          className="w-14 text-sm text-slate-500 shrink-0"
+                          className="w-16 text-sm text-slate-500 shrink-0 whitespace-nowrap"
                         >
                           密码
                         </label>
@@ -367,12 +348,33 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           maxLength={128}
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          placeholder="至少6位"
+                          placeholder={authTab === 'register' ? '至少6位' : '请输入密码'}
                           className="flex-1 min-w-0 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none"
                         />
                       </div>
 
-                      {localExpenseCount > 0 && (
+                      {authTab === 'register' && (
+                        <div className="flex items-center px-4 min-h-[48px]">
+                          <label
+                            htmlFor="settings-confirm-password"
+                            className="w-16 text-sm text-slate-500 shrink-0 whitespace-nowrap"
+                          >
+                            确认密码
+                          </label>
+                          <input
+                            id="settings-confirm-password"
+                            type="password"
+                            autoComplete="new-password"
+                            maxLength={128}
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder="再次输入密码"
+                            className="flex-1 min-w-0 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      {authTab === 'register' && localExpenseCount > 0 && (
                         <div className="flex items-center justify-between px-4 min-h-[48px]">
                           <span className="text-sm text-slate-800">
                             同步本地账单 ({localExpenseCount})
@@ -409,6 +411,34 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           : '登录'}
                     </button>
                   </form>
+
+                  <p className="flex items-center justify-center gap-1 text-xs text-slate-400">
+                    {authTab === 'login' ? (
+                      <>
+                        <span>还没有账号？</span>
+                        <button
+                          type="button"
+                          disabled={busyAction === 'auth'}
+                          onClick={() => handleSwitchAuthTab('register')}
+                          className="min-h-[36px] px-1 text-xs font-medium text-emerald-400 active:opacity-75 disabled:opacity-45"
+                        >
+                          去注册
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span>已有账号？</span>
+                        <button
+                          type="button"
+                          disabled={busyAction === 'auth'}
+                          onClick={() => handleSwitchAuthTab('login')}
+                          className="min-h-[36px] px-1 text-xs font-medium text-emerald-400 active:opacity-75 disabled:opacity-45"
+                        >
+                          去登录
+                        </button>
+                      </>
+                    )}
+                  </p>
                 </div>
               ) : (
                 <>
