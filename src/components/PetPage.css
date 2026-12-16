@@ -1,6 +1,7 @@
 .pet-home {
   --paper: #fbfbfa;
-  padding-bottom: var(--safe-bottom-compact);
+  flex: 1;
+  color: var(--color-slate-900);
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
@@ -11,48 +12,111 @@
 .pet-home button:active:not(:disabled, .room-cat) { opacity: .75; }
 .pet-home button svg { flex-shrink: 0; }
 
-.pet-content, .pet-stage {
+.pet-content {
   display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 484px;
+  /* Only the catalog scrolls, including while the panel animates in. */
+  overflow: clip;
+  background: var(--paper);
+}
+.pet-scene {
+  --nav-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  --title-top: max(calc(var(--nav-top) + 60px), 13cqh);
   flex: 1;
-  flex-direction: column;
+  position: relative;
+  isolation: isolate;
+  container-type: size;
+  overflow: clip;
+  background: #e3efe7;
+  color: #1c352f;
 }
-.pet-overview {
+.pet-scene[data-background="bg_snow"] { color: white; }
+.pet-scene[data-background="bg_snow"] :is(.pet-title, h1) { text-shadow: 0 1px 6px #0b204671; }
+.pet-scene[data-background="bg_snow"] .pet-level .pet-progress { background: #10203f55; }
+.pet-scene[data-background="bg_snow"] .pet-level .pet-progress > span { background: #8cf4c9; }
+/* Keep white status icons legible over the sky in an installed iOS PWA. */
+@media (display-mode: standalone) {
+  .pet-scene::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc(env(safe-area-inset-top, 0px) * 1.45);
+    pointer-events: none;
+    background: linear-gradient(#12262e99, #162d3659 55%, transparent);
+  }
+}
+.pet-nav {
+  position: absolute;
+  z-index: 2;
+  top: var(--nav-top);
+  inset-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 16px;
-  padding: 2px 2px 12px;
+  gap: 9px;
+  max-width: 1100px;
+  margin-inline: auto;
 }
-.pet-title, .pet-balance {
-  min-width: 0;
-  min-height: 46px;
+.pet-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: #173b32;
+  background: rgb(255 255 255 / 73%);
+  border: 1px solid rgb(255 255 255 / 92%);
+  backdrop-filter: blur(16px) saturate(125%);
+  box-shadow: inset 0 1px 3px white, 0 3px 14px #1930290c;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pet-back { padding: 0; width: 44px; margin-right: auto; }
+.pet-shop-entry svg, .pet-reward.available { color: var(--color-emerald-700); }
+.pet-balance { max-width: 42%; padding-inline: 11px; }
+.pet-balance svg, .pet-name svg { opacity: .7; }
+.pet-nav h1 {
+  position: absolute;
+  left: 50%;
+  translate: -50%;
+  font-size: 18px;
+  font-weight: 700;
+}
+.is-shopping .pet-balance { max-width: calc(50% - 50px); }
+.pet-title {
+  position: absolute;
+  z-index: 1;
+  top: var(--title-top);
+  left: 50%;
+  translate: -50%;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  text-align: left;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 64px);
+  text-align: center;
 }
-.pet-balance {
-  flex-shrink: 0;
-  max-width: 45%;
-  align-items: flex-end;
-}
-.pet-name, .pet-amount {
+.pet-name {
   max-width: 100%;
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -.02em;
+  font-size: clamp(25px, 4cqh, 36px);
+  line-height: 1.18;
+  font-weight: 750;
+  letter-spacing: .01em;
 }
-button .pet-name, .pet-amount, .pet-level, .pet-reward, .pet-primary,
-.pet-feed button, .pet-recent, .pet-price {
+.pet-name svg { margin-right: -16px; }
+button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-price {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
 }
-.pet-overview svg, .pet-recent svg { color: var(--color-slate-400); }
-.pet-level { color: var(--color-slate-300); font-size: 12px; }
+.pet-level { font-size: 13px; font-weight: 600; }
+
 .pet-progress {
   display: block;
   height: 6px;
@@ -60,14 +124,14 @@ button .pet-name, .pet-amount, .pet-level, .pet-reward, .pet-primary,
   background: var(--color-slate-200);
   border-radius: 99px;
 }
-.pet-level .pet-progress { width: 76px; height: 5px; background: #ffffff26; }
+.pet-level .pet-progress { width: 76px; height: 5px; background: #132e2530; }
 .pet-progress > span {
   display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--color-emerald-500);
 }
-.pet-level .pet-progress > span { background: var(--color-emerald-400); }
+.pet-level .pet-progress > span { background: var(--color-emerald-600); }
 @media (prefers-reduced-motion: no-preference) {
   .pet-progress > span { transition: width .35s ease; }
 }
@@ -91,27 +155,27 @@ button .pet-name, .pet-amount, .pet-level, .pet-reward, .pet-primary,
   box-shadow: 1px 1px #fff6bb;
 }
 
-.pet-stage {
-  position: relative;
-  isolation: isolate;
-  container-type: size;
-  min-height: 350px;
-  overflow: hidden;
-}
-.pet-scene {
-  position: relative;
-  flex: 1;
-  container-type: size;
-  overflow: hidden;
-}
-
-/* Transient feedback replaces the activity line above the two actions. */
-#root:has(.pet-content:not([inert])) { --toast-bottom: calc(var(--safe-bottom-compact) + 78px); }
+/* Leave the action row accessible when a notice replaces recent activity. */
+#root:has(.pet-content:not([inert])) { --toast-bottom: calc(var(--safe-bottom) + 64px); }
 .pet-controls {
+  position: absolute;
+  bottom: var(--safe-bottom);
   width: min(100%, 456px);
-  padding: 0 16px 16px;
+  padding-inline: 16px;
+  left: 50%;
+  translate: -50%;
+  color: var(--color-slate-800);
+}
+.pet-scene:not([data-background="bg_mint"]) .pet-recent {
+  background: #ffffffab;
+  backdrop-filter: blur(16px);
+  border-radius: 99px;
+  padding-inline: 12px;
+  width: max-content;
+  max-width: 100%;
   margin-inline: auto;
 }
+.pet-recent svg { color: var(--color-slate-500); }
 .pet-recent {
   width: 100%;
   min-height: 44px;
@@ -124,11 +188,11 @@ button .pet-name, .pet-amount, .pet-level, .pet-reward, .pet-primary,
 .pet-actions {
   display: flex;
   gap: 10px;
-  height: 50px;
+  height: 54px;
   white-space: nowrap;
   font-weight: 600;
 }
-.pet-reward { width: 32%; font-size: 15px; border-radius: 16px; }
+.pet-reward { width: 32%; font-size: 15px; padding-inline: 4px; color: var(--color-slate-600); }
 .pet-feed, .pet-primary {
   border-radius: 16px;
   color: white;
@@ -136,6 +200,7 @@ button .pet-name, .pet-amount, .pet-level, .pet-reward, .pet-primary,
   font-weight: 600;
 }
 .pet-primary { width: 100%; min-height: 48px; background: var(--color-emerald-500); }
+.pet-controls .pet-primary, .pet-feed { border-radius: 99px; }
 .pet-feed {
   flex: 1;
   display: flex;
@@ -167,15 +232,30 @@ button .pet-name, .pet-amount, .pet-level, .pet-reward, .pet-primary,
 @container (width < 320px) {
   .pet-feed button:first-child > svg, .pet-reward svg { display: none; }
 }
-@media (min-width: 520px) and (max-height: 535px) {
-  .pet-home { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
-  .pet-overview { padding-bottom: 6px; }
-  .pet-stage { min-height: 166px; flex-direction: row; }
-  .pet-controls { align-self: center; width: clamp(268px, 48%, 420px); padding-bottom: 0; }
-  .pet-scene { mask-image: linear-gradient(90deg, black 82%, transparent); }
-  #root:has(.pet-content:not([inert])) { --toast-bottom: max(10px, env(safe-area-inset-bottom)); }
-}
 
+@media (orientation: landscape) and (max-height: 540px) {
+  .pet-content { min-height: 284px; }
+  .pet-title, .pet-controls {
+    left: auto;
+    right: max(env(safe-area-inset-right), 1%, calc(25% - 220px));
+    width: clamp(280px, 48%, 440px);
+    translate: 0;
+  }
+  .pet-title { top: 26cqh; }
+  .pet-controls { bottom: max(env(safe-area-inset-bottom), 14px); }
+  .pet-actions { height: 48px; }
+  .pet-recent { margin-bottom: 3px; }
+}
+@container (width < 355px) {
+  .pet-nav { inset-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); gap: 6px; }
+  .pet-balance { padding-inline: 8px; font-size: 14px; }
+  .pet-shop-entry { padding-inline: 10px; }
+  .pet-nav h1 { font-size: 16px; }
+}
+@container (width < 315px) {
+  .is-shopping .pet-balance svg { display: none; }
+  .is-shopping .pet-nav h1 { font-size: 14px; }
+}
 .pet-overlay {
   position: fixed;
   inset: 0;

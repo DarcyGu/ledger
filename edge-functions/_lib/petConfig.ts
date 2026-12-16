@@ -1,6 +1,13 @@
-export type PetDecorSlot = 'rug' | 'plant' | 'lamp' | 'window' | 'bed';
-export type PetCatalogCategory = 'accessory' | 'decor';
-export type PetCatalogSlot = 'accessory' | PetDecorSlot;
+export const PET_CATEGORIES = {
+  background: '背景',
+  bed: '猫窝',
+  accessory: '饰品',
+  toy: '玩具',
+  decor: '家具',
+} as const;
+export type PetCatalogCategory = keyof typeof PET_CATEGORIES;
+export type PetDecorSlot = 'background' | 'bed' | 'toy' | 'left' | 'right' | 'window';
+export type PetCatalogSlot = 'neck' | 'head' | 'eyes' | PetDecorSlot;
 
 export interface PetCatalogItem {
   id: string;
@@ -33,7 +40,10 @@ export interface PetCoinLedgerEntry {
   actorId: string;
   actorName: string;
   delta: number;
+  balanceBefore: number;
   balanceAfter: number;
+  itemId?: string;
+  feedCount?: number;
   summary: string;
   dateKey?: string;
   createdAt: string;
@@ -70,84 +80,51 @@ export const DEFAULT_COIN_LEDGER_PAGE_SIZE = 200;
 export const MAX_COIN_LEDGER_PAGE_SIZE = 500;
 
 export const PET_CATALOG: PetCatalogItem[] = [
-  // Siamese Cat Accessories
-  {
-    id: 'acc_bow',
-    name: '蝴蝶结',
-    category: 'accessory',
-    slot: 'accessory',
-    price: 30,
-  },
-  {
-    id: 'acc_scarf',
-    name: '小围巾',
-    category: 'accessory',
-    slot: 'accessory',
-    price: 45,
-  },
-  {
-    id: 'acc_glasses',
-    name: '圆眼镜',
-    category: 'accessory',
-    slot: 'accessory',
-    price: 60,
-  },
-  {
-    id: 'acc_beret',
-    name: '贝雷帽',
-    category: 'accessory',
-    slot: 'accessory',
-    price: 80,
-  },
-  {
-    id: 'acc_crown',
-    name: '小皇冠',
-    category: 'accessory',
-    slot: 'accessory',
-    price: 150,
-  },
-
-  // Cozy Room Decorations
-  {
-    id: 'decor_rug_cream',
-    name: '软地毯',
-    category: 'decor',
-    slot: 'rug',
-    price: 40,
-  },
-  {
-    id: 'decor_plant_monstera',
-    name: '龟背竹',
-    category: 'decor',
-    slot: 'plant',
-    price: 55,
-  },
-  {
-    id: 'decor_lamp_warm',
-    name: '落地灯',
-    category: 'decor',
-    slot: 'lamp',
-    price: 75,
-  },
-  {
-    id: 'decor_window_moon',
-    name: '月夜窗',
-    category: 'decor',
-    slot: 'window',
-    price: 95,
-  },
-  {
-    id: 'decor_bed_cozy',
-    name: '猫爬架',
-    category: 'decor',
-    slot: 'bed',
-    price: 130,
-  },
+  { id: 'bg_mint', name: '薄荷晨光', category: 'background', slot: 'background', price: 0 },
+  { id: 'bg_sunset', name: '落日海湾', category: 'background', slot: 'background', price: 1800 },
+  { id: 'bg_snow', name: '雪夜极光', category: 'background', slot: 'background', price: 2400 },
+  { id: 'bed_wicker', name: '藤编小篮', category: 'bed', slot: 'bed', price: 0 },
+  { id: 'bed_cream', name: '奶油软垫', category: 'bed', slot: 'bed', price: 600 },
+  { id: 'acc_bow', name: '蝴蝶结', category: 'accessory', slot: 'neck', price: 300 },
+  { id: 'acc_scarf', name: '小围巾', category: 'accessory', slot: 'neck', price: 450 },
+  { id: 'acc_glasses', name: '圆眼镜', category: 'accessory', slot: 'eyes', price: 600 },
+  { id: 'acc_beret', name: '贝雷帽', category: 'accessory', slot: 'head', price: 800 },
+  { id: 'acc_crown', name: '小皇冠', category: 'accessory', slot: 'head', price: 1500 },
+  { id: 'toy_yarn', name: '毛线球', category: 'toy', slot: 'toy', price: 250 },
+  { id: 'toy_mouse', name: '绒绒鼠', category: 'toy', slot: 'toy', price: 350 },
+  { id: 'toy_fish', name: '锦鲤抱枕', category: 'toy', slot: 'toy', price: 500 },
+  { id: 'decor_plant_monstera', name: '龟背竹', category: 'decor', slot: 'right', price: 550 },
+  { id: 'decor_lamp_warm', name: '落地灯', category: 'decor', slot: 'right', price: 750 },
+  { id: 'decor_window_moon', name: '月夜窗', category: 'decor', slot: 'window', price: 950 },
+  { id: 'decor_bed_cozy', name: '猫爬架', category: 'decor', slot: 'left', price: 1300 },
 ];
 
 export const PET_CATALOG_MAP = new Map<string, PetCatalogItem>(
   PET_CATALOG.map((item) => [item.id, item]),
 );
+
+export function ownsPetItem(pet: SharedPetState, item: PetCatalogItem): boolean {
+  return item.price === 0 || pet.unlockedItems.includes(item.id);
+}
+
+// Default items are implicit so older rooms and new rooms render identically.
+export function equippedPetItems(pet: SharedPetState): PetCatalogItem[] {
+  const slots = new Map<PetCatalogSlot, PetCatalogItem>();
+  for (const item of PET_CATALOG) {
+    if (item.price === 0) slots.set(item.slot, item);
+  }
+  for (const id of [...pet.equippedDecorations, ...pet.equippedAccessories]) {
+    const item = PET_CATALOG_MAP.get(id);
+    if (item && ownsPetItem(pet, item)) slots.set(item.slot, item);
+  }
+  return [...slots.values()];
+}
+
+// Preview and persistence share the same placement rules.
+export function placePetItem(items: PetCatalogItem[], item: PetCatalogItem, equip: boolean) {
+  if (!equip) return items.filter(current => current.id !== item.id);
+  return [...items.filter(current => current.slot !== item.slot), item];
+}
 
 export function getExpRequiredForLevel(level: number): number {
   const safeLevel = Number.isFinite(level) && level >= 1 ? Math.floor(level) : 1;
@@ -386,7 +363,7 @@ export function sanitizeSharedPetState(
       if (
         typeof itemId === 'string' &&
         unlockedSet.has(itemId) &&
-        PET_CATALOG_MAP.get(itemId)?.category === 'decor'
+        PET_CATALOG_MAP.get(itemId)?.category !== 'accessory'
       ) {
         equippedDecorSet.add(itemId);
       }
@@ -396,7 +373,7 @@ export function sanitizeSharedPetState(
       if (
         typeof itemId === 'string' &&
         unlockedSet.has(itemId) &&
-        PET_CATALOG_MAP.get(itemId)?.category === 'decor'
+        PET_CATALOG_MAP.get(itemId)?.category !== 'accessory'
       ) {
         equippedDecorSet.add(itemId);
       }
@@ -486,7 +463,13 @@ export function sanitizePetCoinLedgerEntry(raw: unknown): PetCoinLedgerEntry | n
     actorId: obj.actorId,
     actorName: obj.actorName,
     delta,
+    // Records created before the shop launch only stored the closing balance.
+    balanceBefore: typeof obj.balanceBefore === 'number' && Number.isSafeInteger(obj.balanceBefore)
+      ? obj.balanceBefore : balanceAfter - delta,
     balanceAfter,
+    ...(type === 'shop' && typeof obj.itemId === 'string' ? { itemId: obj.itemId } : {}),
+    ...(type === 'feed' && typeof obj.feedCount === 'number' && Number.isSafeInteger(obj.feedCount)
+      ? { feedCount: obj.feedCount } : {}),
     summary: obj.summary,
     ...(typeof obj.dateKey === 'string' && isValidDateKey(obj.dateKey) ? { dateKey: obj.dateKey } : {}),
     createdAt: obj.createdAt,

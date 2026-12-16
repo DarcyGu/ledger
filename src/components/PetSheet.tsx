@@ -82,7 +82,7 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
         >
           {onBack && <button type="button" disabled={busy} onClick={onBack} aria-label="返回"><ChevronLeft /></button>}
           <h2 tabIndex={-1}>{title}</h2>
-          <button type="button" disabled={busy} onClick={onClose} aria-label="关闭"><X size={20} /></button>
+          {!onBack && <button type="button" disabled={busy} onClick={onClose} aria-label="关闭"><X size={20} /></button>}
         </motion.div>
         <div key={title} className="pet-sheet-body">{children}</div>
       </motion.div>

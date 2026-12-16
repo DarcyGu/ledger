@@ -52,7 +52,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}', 'assets/pet/*.webp'],
           globIgnores: ['splash/**'],
           cleanupOutdatedCaches: true,
           navigateFallbackDenylist: [/^\/api\//],
