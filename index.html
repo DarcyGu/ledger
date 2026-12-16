@@ -153,6 +153,10 @@
         }
       }
     </style>
+    <!-- Vite inlines the styles so the PWA caches the page and its layout together. -->
+    <style>
+      @import "./src/index.css";
+    </style>
   </head>
   <body class="bg-[#1a1a22] text-[#fbfbfa] antialiased selection:bg-emerald-600 selection:text-white">
     <div id="app-splash" aria-label="达西记账">

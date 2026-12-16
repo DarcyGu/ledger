@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BarChart3, CalendarDays, List } from 'lucide-react';
 import { IosUserIcon } from './IosIcons';
 
@@ -6,6 +6,9 @@ export type AppActivePage = 'calendar' | 'list' | 'pet';
 
 interface AppHeaderProps {
   activePage: AppActivePage;
+  ledgerPending: boolean;
+  verifying: boolean;
+  syncing: boolean;
   showPetEntry: boolean;
   isSummaryOpen: boolean;
   avatarUrl?: string | null;
@@ -24,8 +27,33 @@ const PawIcon: React.FC<{ className?: string }> = ({ className = 'w-[19px] h-[19
   </svg>
 );
 
+// Only mounted during a sync. Short requests never flash a progress indicator.
+function SyncIndicator() {
+  const [phase, setPhase] = useState<'hidden' | 'ring' | 'label'>('hidden');
+  useEffect(() => {
+    const ring = window.setTimeout(() => setPhase('ring'), 800);
+    const label = window.setTimeout(() => setPhase('label'), 5000);
+    return () => {
+      window.clearTimeout(ring);
+      window.clearTimeout(label);
+    };
+  }, []);
+  if (phase === 'hidden') return null;
+  return (
+    <span role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <span className={phase === 'label' ? 'absolute right-full whitespace-nowrap text-[11px] text-slate-400' : 'sr-only'}>
+        同步中
+      </span>
+      <span aria-hidden="true" className="size-10 rounded-full border-2 border-emerald-400/20 border-t-emerald-400 border-r-emerald-400 motion-safe:animate-spin" />
+    </span>
+  );
+}
+
 export const AppHeader: React.FC<AppHeaderProps> = ({
   activePage,
+  ledgerPending,
+  verifying,
+  syncing,
   showPetEntry,
   isSummaryOpen,
   avatarUrl,
@@ -64,6 +92,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </button>
             <button
               type="button"
+              disabled={ledgerPending}
               onClick={onOpenMonthSummary}
               aria-label="月报"
               title="月报"
@@ -89,9 +118,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             )}
           </nav>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="relative shrink-0">
             <button
               type="button"
+              disabled={verifying}
               onClick={onOpenSettings}
               aria-label="账号与设置"
               className="relative min-h-[42px] min-w-[42px] flex items-center justify-center rounded-full active:scale-95 transition-transform shrink-0"
@@ -106,6 +136,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 <IosUserIcon className="w-8 h-8 text-slate-400" />
               )}
             </button>
+            {syncing && <SyncIndicator />}
           </div>
         </div>
       </header>

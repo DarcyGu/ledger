@@ -27,7 +27,6 @@ import { useToast } from './BottomToast';
 import { PetShop, Coin } from './PetShop';
 import { SiameseCatScene } from './SiameseCatScene';
 import { PetSheet } from './PetSheet';
-import './PetPage.css';
 
 interface PetPageProps {
   onBack: () => void;
@@ -35,6 +34,7 @@ interface PetPageProps {
   partner: PartnerInfo;
   pet: SharedPetState | null;
   isLoading: boolean;
+  onRetry?: () => void;
   expenses: Expense[];
   todayKey: string;
   audToCnyRate: number;
@@ -86,6 +86,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   partner,
   pet,
   isLoading,
+  onRetry,
   expenses,
   todayKey,
   audToCnyRate,
@@ -172,7 +173,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (!theme) return;
     const previous = theme.content;
-    theme.content = background === 'bg_snow' ? '#182443' : background === 'bg_sunset' ? '#697cb1' : '#edf3e9';
+    theme.content = background === 'bg_snow' ? '#182443' : background === 'bg_sunset' ? '#697cb1' : '#895833';
     return () => { theme.content = previous; };
   }, [background]);
 
@@ -303,7 +304,6 @@ export const PetPage: React.FC<PetPageProps> = ({
   }
 
   function leaveScene() {
-    if (busy) return;
     if (shopOpen) {
       setPreview(null);
       setShopping(false);
@@ -315,13 +315,13 @@ export const PetPage: React.FC<PetPageProps> = ({
   }
 
   useEffect(() => {
-    if (sheet || busy) return;
+    if (sheet) return;
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape' && !e.defaultPrevented) leaveScene();
     }
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [sheet, busy, shopOpen, onBack]);
+  }, [sheet, shopOpen, onBack]);
 
   function applyItem(item: PetCatalogItem, equip: boolean) {
     void runAction('shop', async () => {
@@ -343,7 +343,7 @@ export const PetPage: React.FC<PetPageProps> = ({
       <div className={shopOpen ? 'pet-content is-shopping' : 'pet-content'} inert={!!sheet}>
         <div className="pet-scene" data-background={background}>
           <div className="pet-nav">
-            <button type="button" className="pet-glass pet-back" disabled={busy}
+            <button type="button" className="pet-glass pet-back"
               aria-label={shopOpen ? '返回小窝' : '返回账本'} onClick={leaveScene}>
               <ChevronLeft size={24} />
             </button>
@@ -403,6 +403,10 @@ export const PetPage: React.FC<PetPageProps> = ({
                     onClick={() => openSheet('feed')}><ChevronDown size={18} /></button>}
                 </div>
               </div>
+            </div>
+          ) : onRetry ? (
+            <div className="pet-controls">
+              <button type="button" className="pet-primary" onClick={onRetry}>小窝暂时连不上，点此重试</button>
             </div>
           ) : !loading && (
             <div className="pet-controls">

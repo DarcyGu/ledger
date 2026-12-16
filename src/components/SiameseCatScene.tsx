@@ -2,8 +2,6 @@ import React, { useEffect, useId, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { PetCatalogItem } from '../types/pet';
 import { PetAccessory, PetArtwork } from './PetArtwork';
-import { PetLandscape } from './PetLandscape';
-import './PetRoom.css';
 
 interface SiameseCatSceneProps {
   level: number;
@@ -60,8 +58,8 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   };
 
   return (
-    <div className="pet-room" data-furnished={!!(itemAt('left') || itemAt('right'))}>
-      <PetLandscape id={itemAt('background') ?? 'bg_mint'} />
+    <div className="pet-room">
+      <PetArtwork id={itemAt('background') ?? 'bg_mint'} className="room-panorama" />
       {furniture}
       <PetArtwork id={bed} className="room-bed" />
       <button

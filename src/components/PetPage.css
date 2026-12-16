@@ -33,7 +33,7 @@
   container-type: size;
   overflow: hidden;
   overflow: clip;
-  background: #e3efe7;
+  background: #eee2d3;
   color: #1c352f;
 }
 .pet-scene[data-background="bg_snow"] { color: white; }
@@ -169,7 +169,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   translate: -50%;
   color: var(--color-slate-800);
 }
-.pet-scene:not([data-background="bg_mint"]) .pet-recent {
+.pet-recent {
   background: #ffffffab;
   backdrop-filter: blur(16px);
   border-radius: 99px;
@@ -177,16 +177,13 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   width: max-content;
   max-width: 100%;
   margin-inline: auto;
-}
-.pet-recent svg { color: var(--color-slate-500); }
-.pet-recent {
-  width: 100%;
   min-height: 44px;
   margin-bottom: 9px;
   font-size: 14px;
   font-weight: 500;
   color: var(--color-slate-600);
 }
+.pet-recent svg { color: var(--color-slate-500); }
 .pet-when { flex-shrink: 0; color: var(--color-slate-500); font-size: 12px; }
 .pet-actions {
   display: flex;

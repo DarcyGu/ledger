@@ -72,6 +72,7 @@ export interface LedgerDatabase {
     ttlSeconds: number;
   }): Promise<void>;
   findValidSession(tokenHash: string): Promise<SessionRecord | null>;
+  extendSession(tokenHash: string, expiresAt: Date): Promise<void>;
   deleteSession(tokenHash: string): Promise<void>;
   listExpensesByUser(userId: string): Promise<ExpenseRecord[]>;
   listExpensesWithPartner(user: {
@@ -333,6 +334,11 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       return null;
     }
     return rec;
+  }
+
+  async extendSession(tokenHash: string, expiresAt: Date): Promise<void> {
+    const session = this.sessions.get(tokenHash);
+    if (session && session.expiresAt.getTime() > Date.now()) session.expiresAt = expiresAt;
   }
 
   async deleteSession(tokenHash: string): Promise<void> {
@@ -1123,6 +1129,12 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
     };
   }
 
+  async extendSession(tokenHash: string, expiresAt: Date): Promise<void> {
+    const query = `sessions?token_hash=eq.${encodeURIComponent(tokenHash)}&expires_at=gt.${encodeURIComponent(new Date().toISOString())}`;
+    const res = await this.request<unknown>(query, { method: 'PATCH', body: { expires_at: expiresAt.toISOString() } });
+    this.assertOk(res.status, res.rawText, 'extendSession');
+  }
+
   async deleteSession(tokenHash: string): Promise<void> {
     const query = `sessions?token_hash=eq.${encodeURIComponent(tokenHash)}`;
     const res = await this.request<unknown>(query, { method: 'DELETE' });
@@ -1562,6 +1574,10 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
       username: row.username,
       expiresAt: new Date(row.expires_at),
     };
+  }
+
+  async extendSession(tokenHash: string, expiresAt: Date): Promise<void> {
+    await this.pool.query('UPDATE sessions SET expires_at = $2 WHERE token_hash = $1 AND expires_at > NOW()', [tokenHash, expiresAt]);
   }
 
   async deleteSession(tokenHash: string): Promise<void> {

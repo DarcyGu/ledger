@@ -1,9 +1,12 @@
 /* The room uses the stage as its coordinate space. Props can be swapped without
    moving the paws, which anchor the cat, cushion and foreground on every screen. */
 .pet-room {
+  /* Size the cat and bed for the smaller shop preview in both views.
+     Leave headroom for hats and growth. Only the floor moves when shopping. */
+  --bed-width: min(76vw, var(--preview-height) * .66, 480px);
+  --shop-paws: max(var(--preview-height) * .2, var(--bed-width) * .23 + var(--shop-overlap) + 8px);
+  --cat-height: min(62vw, 31dvh, 420px, (var(--preview-height) - var(--shop-paws) - var(--nav-top) - 48px) * .93);
   --paws: max(30cqh, calc(var(--safe-bottom) + 124px + var(--bed-width) * .25));
-  --cat-height: min(38cqh, 82cqw, 480px, calc(100cqh - var(--paws) - var(--title-top) - 62px));
-  --bed-width: min(78cqw, 47cqh, 550px);
   --horizon: calc(var(--paws) + 4cqh);
   --furniture-size: min(29cqw, 24cqh);
   --furniture-height: min(37cqw, 27cqh);
@@ -11,48 +14,7 @@
   inset: 0;
   pointer-events: none;
 }
-.pet-room > *, .room-backdrop > * { position: absolute; }
-.room-backdrop {
-  position: absolute;
-  inset: 0;
-  background-color: #e3efe7;
-  background-image:
-    radial-gradient(ellipse 74% 60% at 34% 58%, #fffdf1 2%, rgba(255, 253, 241, 0) 90%),
-    linear-gradient(135deg, #edf3e9 0%, #c3d9cf 58%, #a8c9bf 100%);
-}
-
-/* Light from out of frame, fading into the matte floor and the activity row. */
-.room-backdrop::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    119deg,
-    transparent 9%,
-    rgba(255, 253, 235, 0.56) 15%,
-    rgba(255, 253, 235, 0.56) 25%,
-    transparent 31%,
-    rgba(255, 254, 243, 0.52) 36%,
-    rgba(255, 254, 243, 0.52) 45%,
-    transparent 51%
-  );
-  opacity: .85;
-}
-.room-backdrop::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(0deg, var(--paper, #fbfbfa) 0%, #f4f6ef 14%, rgba(244, 246, 239, 0) 46%);
-}
-.room-leaf-shadow {
-  width: 48%;
-  width: min(54cqw, 44cqh);
-  right: -6%;
-  top: -3%;
-  color: #3b6557;
-  opacity: .16;
-  filter: blur(5px);
-}
+.pet-room > * { position: absolute; }
 
 .room-panorama {
   position: absolute;
@@ -63,9 +25,6 @@
   object-position: 52% 55%;
 }
 .room-panorama[data-art="bg_snow"] { object-position: 66% 53%; }
-.pet-room[data-furnished="true"] {
-  --cat-height: min(34cqh, 66cqw, 420px, calc(100cqh - var(--paws) - var(--title-top) - 62px));
-}
 .room-object, .room-bed, .room-toy {
   filter: drop-shadow(1px 3px 2px #52311736) drop-shadow(5px 9px 7px #3624171f);
 }
@@ -151,21 +110,22 @@
 .room-cat svg { position: relative; }
 
 .is-shopping .pet-room {
-  /* The shop overlaps the scene by 22px. Leave the rug visible above it. */
-  --paws: max(20cqh, calc(var(--bed-width) * .25 + 32px));
+  --paws: var(--shop-paws);
   --horizon: calc(var(--paws) + 7cqh);
-  --cat-height: min(56cqh, 62cqw, 440px, calc(100cqh - var(--paws) - var(--nav-top) - 46px));
-  --bed-width: min(72cqw, 64cqh, 480px);
 }
-.is-shopping .pet-room[data-furnished="true"] { --cat-height: min(48cqh, 56cqw, 400px, calc(100cqh - var(--paws) - var(--nav-top) - 46px)); }
 @media (orientation: landscape) and (min-width: 720px), (orientation: landscape) and (max-height: 540px) {
-  .is-shopping .pet-room { --paws: 20cqh; }
+  .pet-room {
+    --shop-paws: 20dvh;
+    --bed-width: min((100vw - var(--shop-width)) * .75, 47dvh, 480px);
+  }
 }
 @media (orientation: landscape) and (max-height: 540px) {
+  .pet-room {
+    --cat-height: min(51dvh, (100vw - var(--shop-width)) * .6);
+    --bed-width: min(40vw, 64dvh, (100vw - var(--shop-width)) * .78);
+  }
   .pet-content:not(.is-shopping) .pet-room {
     --paws: 21cqh;
-    --cat-height: min(56cqh, 38cqw);
-    --bed-width: min(40cqw, 64cqh);
   }
   .pet-content:not(.is-shopping) .pet-room > :is(.room-bed, .room-cat, .room-object, .room-toy) {
     margin-left: -24cqw;

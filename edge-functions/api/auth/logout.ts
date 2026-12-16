@@ -1,9 +1,8 @@
 import {
-  authenticateUpstashRequest,
   buildSetSessionCookie,
   getUpstashConfig,
   jsonResponse,
-  revokeUpstashSession,
+  logoutUpstashDevice,
   verifyMutationOrigin,
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
@@ -14,15 +13,12 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
   }
 
   const cfg = getUpstashConfig(context.env);
-  if (cfg) {
-    try {
-      const auth = await authenticateUpstashRequest(cfg, context.request);
-      if (auth) {
-        await revokeUpstashSession(cfg, auth.tokenHash);
-      }
-    } catch (err) {
-      console.error('[Edge Auth Logout] Error:', err);
-    }
+  if (!cfg) return jsonResponse({ error: '云端存储尚未配置' }, 503);
+  try {
+    await logoutUpstashDevice(cfg, context.request);
+  } catch (err) {
+    console.error('[Edge Auth Logout] Error:', err);
+    return jsonResponse({ error: '暂时无法退出登录，请重试' }, 503);
   }
 
   return jsonResponse(

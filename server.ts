@@ -30,6 +30,8 @@ import {
 } from './edge-functions/_lib/upstashLedger.ts';
 import { onRequestPost as edgeAuthRegister } from './edge-functions/api/auth/register.ts';
 import { onRequestPost as edgeAuthLogin } from './edge-functions/api/auth/login.ts';
+import { onRequestGet as edgeBootstrap } from './edge-functions/api/bootstrap.ts';
+import { SESSION_TTL_SECONDS, RENEW_BELOW_SECONDS } from './edge-functions/_lib/sessionPolicy.ts';
 import { onRequestGet as edgeAuthMe } from './edge-functions/api/auth/me.ts';
 import { onRequestPost as edgeAuthLogout } from './edge-functions/api/auth/logout.ts';
 import { onRequestPost as edgeAuthAvatar } from './edge-functions/api/auth/avatar.ts';
@@ -80,7 +82,6 @@ interface AuthenticatedRequest extends ExpressRequest {
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SESSION_COOKIE_NAME = 'daxi_session';
-const SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const db = createLedgerDatabase();
 
@@ -106,7 +107,7 @@ function buildLocalSessionCookie(
 ): string {
   const isHttps =
     req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https';
-  const maxAge = clear ? 0 : SESSION_COOKIE_MAX_AGE;
+  const maxAge = clear ? 0 : SESSION_TTL_SECONDS;
   const val = clear ? '' : encodeURIComponent(token);
   const parts = [
     `${SESSION_COOKIE_NAME}=${val}`,
@@ -115,7 +116,7 @@ function buildLocalSessionCookie(
     `Max-Age=${maxAge}`,
   ];
   if (isHttps) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
+    parts.push('Secure', 'SameSite=Lax', 'Partitioned');
   } else {
     parts.push('SameSite=Lax');
   }
@@ -251,9 +252,14 @@ async function requireAuth(
 
   try {
     const verified = await verifySessionToken(db, token);
-    if (!verified) {
+    const expected = req.headers['x-ledger-user'];
+    if (!verified || (expected && expected !== verified.session.userId)) {
       res.status(401).json({ error: '登录状态已过期，请重新登录' });
       return;
+    }
+    if (req.path === '/api/bootstrap' && verified.expiresAt.getTime() - Date.now() <= RENEW_BELOW_SECONDS * 1000) {
+      await db.extendSession(verified.tokenHash, new Date(Date.now() + SESSION_TTL_SECONDS * 1000));
+      res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
     }
     req.authUser = {
       id: verified.session.userId,
@@ -437,6 +443,10 @@ async function startServer() {
     }
     const p = req.path;
     const m = req.method.toUpperCase();
+    if (p === '/bootstrap' && m === 'GET') {
+      void runEdgeHandler(req, res, edgeBootstrap);
+      return;
+    }
     if (p === '/auth/register' && m === 'POST') {
       void runEdgeHandler(req, res, edgeAuthRegister);
       return;
@@ -595,7 +605,6 @@ async function startServer() {
       const token = await createSession(db, { id: userId, username: check.username });
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.status(201).json({
-        token,
         user: { id: userId, username: check.username, avatar: null },
         partner: null,
       });
@@ -638,7 +647,6 @@ async function startServer() {
       ]);
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.json({
-        token,
         user: {
           id: user.id,
           username: user.username,
@@ -649,6 +657,21 @@ async function startServer() {
     } catch (err) {
       console.error('[Login] Error:', err);
       res.status(500).json({ error: '登录失败，请稍后重试' });
+    }
+  });
+
+  app.get('/api/bootstrap', requireAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { id, username } = req.authUser!;
+    try {
+      const [record, ledger] = await Promise.all([
+        db.findUserById(id),
+        db.listExpensesWithPartner({ id, username }),
+      ]);
+      if (!record) return res.status(401).json({ error: '请先登录' });
+      res.json({ user: { id, username, avatar: record.avatar ?? null }, ...ledger });
+    } catch {
+      res.status(503).json({ error: '暂时无法同步账本' });
     }
   });
 

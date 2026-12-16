@@ -26,6 +26,7 @@ interface MonthCalendarProps {
   todayKey: string;
   selectedDateKey: string | null;
   expenses: Expense[];
+  ledgerPending: boolean;
   audToCnyRate: number;
   partnerName?: string;
   ownerFilter?: OwnerFilter;
@@ -68,6 +69,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   todayKey,
   selectedDateKey,
   expenses,
+  ledgerPending,
   audToCnyRate,
   partnerName,
   ownerFilter = 'mine',
@@ -196,12 +198,13 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   return (
     <section
       aria-label="月度记账视图"
+      aria-busy={ledgerPending}
       className="w-full flex-1 flex flex-col"
     >
       {/* Main Content Canvas */}
       <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-0.5 pb-6 space-y-2.5 sm:space-y-3.5">
         {/* Monthly Overview + Two-Person Switcher + Streak Spark */}
-        <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex min-h-[37px] sm:min-h-[44px] items-center justify-between gap-2 px-0.5">
           {partnerName && onChangeOwnerFilter ? (
             <div className="flex items-center gap-3 min-w-0">
               <div
@@ -269,7 +272,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               </div>
             )}
             <div className="font-num text-lg sm:text-2xl font-bold tracking-tight text-[#fbfbfa] leading-tight">
-              {formatCurrencyExact(monthTotal)}
+              {ledgerPending ? '—' : formatCurrencyExact(monthTotal)}
             </div>
           </div>
         </div>
@@ -401,7 +404,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                               aria-label={
                                 isFuture
                                   ? `${cell.dateKey}，未来日期不可编辑`
-                                  : `${cell.dateKey}，${total.toFixed(2)} 元`
+                                  : ledgerPending ? cell.dateKey : `${cell.dateKey}，${total.toFixed(2)} 元`
                               }
                               className={`flex flex-col items-center justify-start min-h-[42px] sm:min-h-[48px] py-1 px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl ${
                                 isFuture
@@ -477,7 +480,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                     >
                       {monthDayGroups.length === 0 ? (
                         <div className="px-6 py-14 text-center text-xs text-slate-400">
-                          暂无记录
+                          {ledgerPending ? '—' : '暂无记录'}
                         </div>
                       ) : (
                         <div className="space-y-1">
