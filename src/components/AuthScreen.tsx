@@ -63,52 +63,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
             达西记账
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            登录后账单同步至云端存储
+            {mode === 'login' ? '登录后账单同步至云端存储' : '注册账号以同步云端账单'}
           </p>
         </div>
 
-        {/* Mode Segmented Tabs */}
-        <div
-          role="tablist"
-          aria-label="登录或注册"
-          className="mt-6 grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login'}
-            onClick={() => {
-              setMode('login');
-              setErrorMsg('');
-            }}
-            className={`py-2 rounded-lg text-xs font-semibold ${
-              mode === 'login'
-                ? 'bg-[#fbfbfa] text-slate-900 shadow-xs'
-                : 'text-slate-500'
-            }`}
-          >
-            登录
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'register'}
-            onClick={() => {
-              setMode('register');
-              setErrorMsg('');
-            }}
-            className={`py-2 rounded-lg text-xs font-semibold ${
-              mode === 'register'
-                ? 'bg-[#fbfbfa] text-slate-900 shadow-xs'
-                : 'text-slate-500'
-            }`}
-          >
-            注册账号
-          </button>
-        </div>
-
         {/* Form */}
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label
               htmlFor="auth-username"
@@ -214,7 +174,41 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           </button>
         </form>
 
-        <div className="mt-5 flex justify-center">
+        <p className="mt-4 flex items-center justify-center gap-1 text-xs text-slate-500">
+          {mode === 'login' ? (
+            <>
+              <span>还没有账号？</span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setMode('register');
+                  setErrorMsg('');
+                }}
+                className="font-semibold text-emerald-600 py-1 px-1"
+              >
+                去注册
+              </button>
+            </>
+          ) : (
+            <>
+              <span>已有账号？</span>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setMode('login');
+                  setErrorMsg('');
+                }}
+                className="font-semibold text-emerald-600 py-1 px-1"
+              >
+                去登录
+              </button>
+            </>
+          )}
+        </p>
+
+        <div className="mt-4 flex justify-center">
           <PWAInstallButton />
         </div>
       </div>
