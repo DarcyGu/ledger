@@ -435,7 +435,7 @@ export function applyUpdatePet(
       ...buildActionHistory(existingPet, {
         actorId: actor.id,
         actorName: actor.username,
-        summary: `${buying ? '购买并' : ''}${verb}「${item.name}」`,
+        summary: buying ? `花费 ${item.price} 金币购买了「${item.name}」` : `${verb}「${item.name}」`,
         createdAt: nowIso,
       }),
     };
