@@ -327,7 +327,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           maxLength={32}
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          placeholder="2-32位字符"
+                          placeholder={authTab === 'register' ? '2-32位字符' : '请输入账号'}
                           className="flex-1 min-w-0 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none"
                         />
                       </div>
@@ -348,7 +348,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                           maxLength={128}
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          placeholder="至少6位"
+                          placeholder={authTab === 'register' ? '至少6位' : '请输入密码'}
                           className="flex-1 min-w-0 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-300 focus:outline-none"
                         />
                       </div>
