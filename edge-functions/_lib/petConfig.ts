@@ -50,6 +50,7 @@ export interface PetCoinLedgerEntry {
 }
 
 export interface SharedPetState {
+  revision?: number;
   name: string;
   species: 'siamese';
   exp: number;
@@ -80,7 +81,7 @@ export const DEFAULT_COIN_LEDGER_PAGE_SIZE = 200;
 export const MAX_COIN_LEDGER_PAGE_SIZE = 500;
 
 export const PET_CATALOG: PetCatalogItem[] = [
-  { id: 'bg_mint', name: '薄荷晨光', category: 'background', slot: 'background', price: 0 },
+  { id: 'bg_mint', name: '林间小屋', category: 'background', slot: 'background', price: 0 },
   { id: 'bg_sunset', name: '落日海湾', category: 'background', slot: 'background', price: 1800 },
   { id: 'bg_snow', name: '雪夜极光', category: 'background', slot: 'background', price: 2400 },
   { id: 'bed_wicker', name: '藤编小篮', category: 'bed', slot: 'bed', price: 0 },
@@ -92,7 +93,7 @@ export const PET_CATALOG: PetCatalogItem[] = [
   { id: 'acc_crown', name: '小皇冠', category: 'accessory', slot: 'head', price: 1500 },
   { id: 'toy_yarn', name: '毛线球', category: 'toy', slot: 'toy', price: 250 },
   { id: 'toy_mouse', name: '绒绒鼠', category: 'toy', slot: 'toy', price: 350 },
-  { id: 'toy_fish', name: '锦鲤抱枕', category: 'toy', slot: 'toy', price: 500 },
+  { id: 'toy_kuromi', name: '库洛米玩偶', category: 'toy', slot: 'toy', price: 520 },
   { id: 'decor_plant_monstera', name: '龟背竹', category: 'decor', slot: 'right', price: 550 },
   { id: 'decor_lamp_warm', name: '落地灯', category: 'decor', slot: 'right', price: 750 },
   { id: 'decor_window_moon', name: '月夜窗', category: 'decor', slot: 'window', price: 950 },
@@ -416,6 +417,7 @@ export function sanitizeSharedPetState(
   }
 
   return {
+    revision: typeof obj.revision === 'number' && Number.isSafeInteger(obj.revision) && obj.revision > 0 ? obj.revision : 0,
     name,
     species: PET_SPECIES,
     exp,

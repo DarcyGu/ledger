@@ -3,6 +3,7 @@ import {
   createUpstashSession,
   getUpstashConfig,
   jsonResponse,
+  recordVerifiedVisit,
   readJsonBody,
   registerUpstashUser,
   validateCredentials,
@@ -43,9 +44,9 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     }
 
     const token = await createUpstashSession(cfg, created.user);
+    recordVerifiedVisit(context, cfg, created.user.id);
     return jsonResponse(
       {
-        token,
         user: {
           id: created.user.id,
           username: created.user.username,
@@ -54,7 +55,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
         partner: null,
       },
       201,
-      { 'Set-Cookie': buildSetSessionCookie(context.request, token) },
+      { 'Set-Cookie': buildSetSessionCookie(context.request, token, false, created.user.id) },
     );
   } catch (err) {
     console.error('[Edge Auth Register] Error:', err);

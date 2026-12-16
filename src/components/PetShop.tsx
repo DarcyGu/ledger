@@ -5,8 +5,6 @@ import {
   type PetCatalogCategory, type PetCatalogItem, type SharedPetState,
 } from '../types/pet';
 import { PetArtwork } from './PetArtwork';
-import { PetLandscape } from './PetLandscape';
-import './PetShop.css';
 
 interface PetShopProps {
   pet: SharedPetState;
@@ -68,7 +66,7 @@ export function PetShop({ pet, equipped, preview, busy, onPreview, onEquip, onPu
               <button type="button" className="shop-tile" key={item.id} disabled={busy}
                 aria-pressed={item.id === selected?.id} onClick={() => onPreview(item)}>
                 <span className="shop-picture" data-category={category}>
-                  {category === 'background' ? <PetLandscape id={item.id} /> : <PetArtwork id={item.id} />}
+                  <PetArtwork id={item.id} className={category === 'background' ? 'room-panorama' : undefined} />
                   {item.id === selected?.id && <span className="shop-check"><Check size={13} strokeWidth={3} /></span>}
                 </span>
                 <span className="shop-name">{item.name}</span>

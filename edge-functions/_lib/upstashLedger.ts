@@ -1,19 +1,12 @@
+import { runInBackground } from './supabaseRealtime.ts';
+import { RENEW_BELOW_SECONDS, SESSION_TTL_SECONDS } from './sessionPolicy.ts';
 import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
   MAX_COIN_LEDGER_PAGE_SIZE,
   sanitizePetCoinLedgerEntry,
   sanitizeSharedPetState,
   type PetCoinLedgerEntry,
-  type SharedPetState,
 } from './petConfig.ts';
-import {
-  applyAdoptPet,
-  applyClaimYesterdayCoins,
-  applyFeedPet,
-  applySetPartnerBudget,
-  applyUpdatePet,
-  assertPetCoinChange,
-} from './petLogic.ts';
 
 export interface UpstashEnv {
   UPSTASH_REDIS_REST_URL?: string;
@@ -94,7 +87,6 @@ export interface ChatMessageRecord {
 }
 
 const SESSION_COOKIE_NAME = 'daxi_session';
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
 const PAIR_TTL_SECONDS = 60 * 15; // 15 minutes
 const USERNAME_RE = /^[a-zA-Z0-9_\-\u4e00-\u9fa5]{2,32}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -172,7 +164,7 @@ export function verifyMutationOrigin(request: Request): boolean {
   return Boolean(request.headers.get('authorization')?.startsWith('Bearer '));
 }
 
-async function redisCmd<T = unknown>(
+export async function redisCmd<T = unknown>(
   cfg: UpstashConfig,
   ...args: Array<string | number>
 ): Promise<T> {
@@ -194,6 +186,7 @@ async function redisCmd<T = unknown>(
   if (data.error) {
     throw new Error(`Upstash Redis 错误: ${data.error}`);
   }
+  if (!('result' in data)) throw new Error('Upstash 返回格式异常');
   return data.result as T;
 }
 
@@ -253,7 +246,7 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function sha256Hex(text: string): Promise<string> {
+export async function sha256Hex(text: string): Promise<string> {
   const encoded = new TextEncoder().encode(text);
   const digest = await crypto.subtle.digest('SHA-256', encoded);
   return bytesToHex(new Uint8Array(digest));
@@ -323,7 +316,7 @@ export function validateCredentials(
   return { ok: true, username, password: passwordRaw };
 }
 
-function userKeyById(userId: string): string {
+export function userKeyById(userId: string): string {
   return `ledger:user:id:${userId}`;
 }
 
@@ -331,7 +324,7 @@ function userIdKeyByName(normalizedUsername: string): string {
   return `ledger:user:name:${normalizedUsername}`;
 }
 
-function sessionKey(tokenHash: string): string {
+export function sessionKey(tokenHash: string): string {
   return `ledger:session:${tokenHash}`;
 }
 
@@ -339,7 +332,7 @@ function pairCodeKey(code: string): string {
   return `ledger:pair:${code}`;
 }
 
-function expensesHashKey(userId: string): string {
+export function expensesHashKey(userId: string): string {
   return `ledger:expenses:${userId}`;
 }
 
@@ -348,12 +341,10 @@ export async function getUserById(
   userId: string,
 ): Promise<StoredUserRecord | null> {
   const raw = await redisCmd<string | null>(cfg, 'GET', userKeyById(userId));
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as StoredUserRecord;
-  } catch {
-    return null;
-  }
+  if (raw === null) return null;
+  const user = JSON.parse(raw) as StoredUserRecord;
+  if (!user || user.id !== userId) throw new Error('账号记录格式异常');
+  return user;
 }
 
 export async function getUserByUsername(
@@ -467,7 +458,7 @@ function extractCookieToken(request: Request): string | null {
     const key = part.slice(0, idx).trim();
     if (key === SESSION_COOKIE_NAME) {
       const val = part.slice(idx + 1).trim();
-      return val ? decodeURIComponent(val) : null;
+      try { return val ? decodeURIComponent(val) : null; } catch { return null; }
     }
   }
   return null;
@@ -486,12 +477,13 @@ export function buildSetSessionCookie(
   request: Request,
   token: string,
   clear = false,
+  userId?: string,
 ): string {
   const isHttps =
     request.headers.get('x-forwarded-proto') === 'https' ||
     request.url.startsWith('https://');
   const maxAge = clear ? 0 : SESSION_TTL_SECONDS;
-  const value = clear ? '' : encodeURIComponent(token);
+  const value = clear ? '' : encodeURIComponent(userId ? userId + '.' + token : token);
   const parts = [
     `${SESSION_COOKIE_NAME}=${value}`,
     'Path=/',
@@ -499,36 +491,63 @@ export function buildSetSessionCookie(
     `Max-Age=${maxAge}`,
   ];
   if (isHttps) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
+    parts.push('Secure', 'SameSite=Lax', 'Partitioned');
   } else {
     parts.push('SameSite=Lax');
   }
   return parts.join('; ');
 }
 
-export async function authenticateUpstashRequest(
-  cfg: UpstashConfig,
-  request: Request,
-): Promise<{ user: StoredUserRecord; tokenHash: string } | null> {
-  const token = extractAuthToken(request);
+// The prefix is a lookup hint only. The random secret is still hashed and
+// the authoritative session must match the hinted user before using any data.
+export async function sessionLookup(request: Request) {
+  const supplied = extractAuthToken(request);
+  if (!supplied) return null;
+  const [, hint, token] = /^(?:([\w-]{1,64})\.)?([\w-]{43})$/.exec(supplied) ?? [];
   if (!token) return null;
+  return { token, hint, tokenHash: await sha256Hex(token) };
+}
 
-  const tokenHash = await sha256Hex(token);
-  const rawSession = await redisCmd<string | null>(cfg, 'GET', sessionKey(tokenHash));
-  if (!rawSession) return null;
-
-  let sessionObj: { userId?: string };
-  try {
-    sessionObj = JSON.parse(rawSession) as { userId?: string };
-  } catch {
-    return null;
+async function checkedBatch(cfg: UpstashConfig, commands: Array<Array<string | number>>) {
+  const replies = await redisPipeline(cfg, commands);
+  if (!Array.isArray(replies) || replies.length !== commands.length ||
+      replies.some(r => !r || r.error || !('result' in r))) {
+    throw new Error('云端批量读取失败');
   }
-  if (!sessionObj.userId) return null;
+  return replies.map(r => r.result);
+}
 
-  const user = await getUserById(cfg, sessionObj.userId);
-  if (!user) return null;
+export async function authenticateUpstashRequest(
+  cfg: UpstashConfig, request: Request, checkExpiry = false,
+) {
+  const lookup = await sessionLookup(request);
+  if (!lookup) return null;
+  const { token, hint, tokenHash } = lookup;
+  const key = sessionKey(tokenHash);
+  const commands: Array<Array<string | number>> = [['GET', key]];
+  if (hint) commands.push(['GET', userKeyById(hint)]);
+  if (checkExpiry) commands.push(['TTL', key]);
+  const replies = await checkedBatch(cfg, commands);
+  if (replies[0] === null) return null;
+  const { userId } = JSON.parse(String(replies[0]));
+  if (!userId) throw new Error('登录记录格式异常');
+  const expectedUser = request.headers.get('x-ledger-user');
+  if ((hint && hint !== userId) || (expectedUser && expectedUser !== userId)) return null;
+  // Existing 30-day cookies have no prefix. Upgrade in place on the next bootstrap.
+  const user: StoredUserRecord | null = hint
+    ? JSON.parse(String(replies[1]))
+    : await getUserById(cfg, userId);
+  if (user === null) return null;
+  if (user.id !== userId) throw new Error('账号记录格式异常');
+  const renew = checkExpiry && (!hint || Number(replies.at(-1)) <= RENEW_BELOW_SECONDS);
+  return { user, tokenHash, token, renew };
+}
 
-  return { user, tokenHash };
+export async function logoutUpstashDevice(cfg: UpstashConfig, request: Request) {
+  const lookup = await sessionLookup(request);
+  const expected = request.headers.get('x-ledger-user');
+  if (expected && lookup?.hint && expected !== lookup.hint) throw new Error('登录账号已切换');
+  if (lookup) await revokeUpstashSession(cfg, lookup.tokenHash);
 }
 
 export async function revokeUpstashSession(
@@ -544,7 +563,7 @@ export async function getPartnerInfo(
 ): Promise<PublicPartnerInfo | null> {
   if (!user.partnerId) return null;
   const partner = await getUserById(cfg, user.partnerId);
-  if (!partner) return null;
+  if (!partner || partner.partnerId !== user.id) return null;
   return {
     id: partner.id,
     username: partner.username,
@@ -707,7 +726,7 @@ interface StoredExpenseHashItem {
   createdAt: string;
 }
 
-function parseHashListResult(
+export function parseHashListResult(
   rawFlat: unknown,
   user: { id: string; username: string },
   isMine: boolean,
@@ -765,26 +784,64 @@ function parseHashListResult(
 export async function listExpensesWithPartner(
   cfg: UpstashConfig,
   user: StoredUserRecord,
-): Promise<{ expenses: CloudExpenseRecord[]; partner: PublicPartnerInfo | null }> {
-  const partner = await getPartnerInfo(cfg, user);
+  bootstrap?: { renewKey?: string },
+) {
   const commands: Array<Array<string | number>> = [['HGETALL', expensesHashKey(user.id)]];
-  if (partner) {
-    commands.push(['HGETALL', expensesHashKey(partner.id)]);
+  if (user.partnerId) {
+    commands.push(['GET', userKeyById(user.partnerId)], ['HGETALL', expensesHashKey(user.partnerId)]);
+    if (bootstrap) commands.push(['GET', petRoomKey(user.id, user.partnerId)]);
   }
+  // EXPIRE cannot recreate a session revoked by a concurrent logout.
+  if (bootstrap?.renewKey) commands.push(['EXPIRE', bootstrap.renewKey, SESSION_TTL_SECONDS]);
+  const replies = await checkedBatch(cfg, commands);
+  const other: StoredUserRecord | null = user.partnerId && replies[1] ? JSON.parse(String(replies[1])) : null;
+  const partner = other && other.id === user.partnerId && other.partnerId === user.id
+    ? { id: other.id, username: other.username, avatar: other.avatar ?? null } : null;
+  const mine = parseHashListResult(replies[0], user, true);
+  const theirs = partner ? parseHashListResult(replies[2], partner, false) : [];
+  const expenses = [...mine, ...theirs].sort((a, b) =>
+    a.date.localeCompare(b.date) || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+  const data = { expenses, partner };
+  if (!bootstrap) return data;
+  const pet = partner && replies[3] ? petSnapshot(String(replies[3])).pet : null;
+  return { ...data, pet, renewed: !!bootstrap.renewKey && replies.at(-1) === 1 };
+}
 
-  const results = await redisPipeline(cfg, commands);
-  const myItems = parseHashListResult(results[0]?.result, user, true);
-  const partnerItems = partner
-    ? parseHashListResult(results[1]?.result, partner, false)
-    : [];
-
-  const merged = [...myItems, ...partnerItems].sort((a, b) => {
-    const dateCmp = a.date.localeCompare(b.date);
-    if (dateCmp !== 0) return dateCmp;
-    return (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+// Keep this separate from the user JSON. Neither avatar nor pairing updates
+// can overwrite the timestamp, and out-of-order background jobs only advance it.
+export function recordVerifiedVisit(context: EdgeRequestContext, cfg: UpstashConfig, userId: string) {
+  const at = new Date().toISOString();
+  runInBackground(context, async () => {
+    await redisCmd(cfg, 'EVAL', `
+      local prev = redis.call('GET', KEYS[1])
+      if not prev or prev < ARGV[1] then redis.call('SET', KEYS[1], ARGV[1]) end
+      return 1
+    `, 1, 'ledger:user:lastVerifiedAt:' + userId, at);
   });
+}
 
-  return { expenses: merged, partner };
+export async function bootstrapUpstash(cfg: UpstashConfig, context: EdgeRequestContext) {
+  const { request } = context;
+  const auth = await authenticateUpstashRequest(cfg, request, true);
+  if (!auth) return jsonResponse({ error: '请先登录' }, 401);
+  const { user, token, tokenHash, renew } = auth;
+  const result = await listExpensesWithPartner(cfg, user, {
+    renewKey: renew ? sessionKey(tokenHash) : undefined,
+  });
+  if (renew && !('renewed' in result && result.renewed)) {
+    return jsonResponse({ error: '登录状态已过期' }, 401);
+  }
+  const headers: Record<string, string> = {
+    'X-Ledger-User': user.id, 'X-Ledger-Partner': result.partner?.id ?? '',
+  };
+  if (renew) headers['Set-Cookie'] = buildSetSessionCookie(request, token, false, user.id);
+  if (request.headers.get('x-ledger-sync') !== 'background') {
+    recordVerifiedVisit(context, cfg, user.id);
+  }
+  return jsonResponse({
+    user: { id: user.id, username: user.username, avatar: user.avatar ?? null },
+    partner: result.partner, expenses: result.expenses, pet: 'pet' in result ? result.pet : null,
+  }, 200, headers);
 }
 
 export async function createUpstashExpense(
@@ -1199,62 +1256,18 @@ export async function createUpstashChatMessage(
   };
 }
 
-function petRoomKey(userIdA: string, userIdB: string): string {
+export function petRoomKey(userIdA: string, userIdB: string): string {
   const [a, b] = [userIdA, userIdB].sort();
   return `ledger:pet:${a}:${b}`;
 }
 
-function petCoinLedgerKey(userIdA: string, userIdB: string): string {
+export function petCoinLedgerKey(userIdA: string, userIdB: string): string {
   const [a, b] = [userIdA, userIdB].sort();
   return `ledger:pet:coins:${a}:${b}`;
 }
 
-function petSnapshot(raw: string | null) {
+export function petSnapshot(raw: string | null) {
   return { raw, pet: raw ? sanitizeSharedPetState(JSON.parse(raw)) : null };
-}
-
-async function readUpstashPet(cfg: UpstashConfig, userId: string, partnerId: string) {
-  return petSnapshot(await redisCmd<string | null>(cfg, 'GET', petRoomKey(userId, partnerId)));
-}
-
-// Check the exact room version we priced the action against. A simultaneous
-// purchase, feed or claim must never overwrite the other partner's balance.
-// The coin list is append-only. Only reads are paginated, with no trim or TTL.
-const savePetScript = `
-  if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
-  if ARGV[3] ~= '' then redis.call('LPUSH', KEYS[2], ARGV[3]) end
-  redis.call('SET', KEYS[1], ARGV[2])
-  return 1
-`;
-
-const petConflict = { ok: false, status: 409, error: '小窝刚刚有更新，请刷新后重试' } as const;
-
-async function writeUpstashPet(
-  cfg: UpstashConfig,
-  userId: string,
-  partnerId: string,
-  previous: ReturnType<typeof petSnapshot>,
-  pet: SharedPetState,
-  coinEntry?: PetCoinLedgerEntry,
-): Promise<boolean> {
-  assertPetCoinChange(previous.pet?.coins ?? 0, pet.coins, coinEntry);
-  const saved = await redisCmd<number>(
-    cfg, 'EVAL', savePetScript, 2, petRoomKey(userId, partnerId), petCoinLedgerKey(userId, partnerId),
-    previous.raw ?? '', JSON.stringify(pet), coinEntry ? JSON.stringify(coinEntry) : '',
-  );
-  return saved === 1;
-}
-
-export async function getUpstashPetState(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-): Promise<{ pet: SharedPetState | null; partner: PublicPartnerInfo | null }> {
-  const partner = await getPartnerInfo(cfg, user);
-  if (!partner) {
-    return { pet: null, partner: null };
-  }
-  const { pet } = await readUpstashPet(cfg, user.id, partner.id);
-  return { pet, partner };
 }
 
 export async function listUpstashPetCoinLedger(
@@ -1311,160 +1324,5 @@ export async function listUpstashPetCoinLedger(
     hasMore: safeOffset + rawList.length < total,
     partner,
   };
-}
-
-export async function adoptUpstashPet(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-  rawName: unknown,
-  rawPartnerDailyBudget: unknown,
-): Promise<
-  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
-  | { ok: false; status: number; error: string }
-> {
-  const partner = await getPartnerInfo(cfg, user);
-  if (!partner) {
-    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
-  }
-  const previous = await readUpstashPet(cfg, user.id, partner.id);
-  const result = applyAdoptPet(
-    previous.pet,
-    { id: user.id, username: user.username },
-    { id: partner.id, username: partner.username },
-    rawName,
-    rawPartnerDailyBudget,
-  );
-  if (!result.ok) return result;
-  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet)) return petConflict;
-  return { ok: true, pet: result.pet, partner };
-}
-
-export async function claimUpstashYesterdayCoins(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-  params: { yesterdayKey: string; todayKey?: string; audToCnyRate?: number },
-): Promise<
-  | {
-      ok: true;
-      pet: SharedPetState;
-      partner: PublicPartnerInfo;
-      earnedCoins: number;
-      budgetCny: number;
-      spentCny: number;
-      yesterdayKey: string;
-    }
-  | { ok: false; status: number; error: string }
-> {
-  const partner = await getPartnerInfo(cfg, user);
-  if (!partner) {
-    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
-  }
-  const results = await redisPipeline(cfg, [
-    ['GET', petRoomKey(user.id, partner.id)],
-    ['HGETALL', expensesHashKey(user.id)],
-  ]);
-  if (results.length !== 2 || results.some(entry => entry.error)) throw new Error('无法读取小窝或账单');
-  const raw = typeof results[0].result === 'string' ? results[0].result : null;
-  const previous = petSnapshot(raw);
-  const myExpenses = parseHashListResult(results[1]?.result, user, true);
-  const result = applyClaimYesterdayCoins(
-    previous.pet,
-    { id: user.id, username: user.username },
-    myExpenses,
-    params,
-  );
-  if (!result.ok) return result;
-  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet, result.coinEntry)) return petConflict;
-  return {
-    ok: true,
-    pet: result.pet,
-    partner,
-    earnedCoins: result.earnedCoins,
-    budgetCny: result.budgetCny,
-    spentCny: result.spentCny,
-    yesterdayKey: result.yesterdayKey,
-  };
-}
-
-export async function feedUpstashPet(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-  params?: { mode?: unknown },
-): Promise<
-  | {
-      ok: true;
-      pet: SharedPetState;
-      partner: PublicPartnerInfo;
-      feedCount: number;
-      spentCoins: number;
-      gainedExp: number;
-      leveledUp: boolean;
-    }
-  | { ok: false; status: number; error: string }
-> {
-  const partner = await getPartnerInfo(cfg, user);
-  if (!partner) {
-    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
-  }
-  const previous = await readUpstashPet(cfg, user.id, partner.id);
-  const result = applyFeedPet(previous.pet, { id: user.id, username: user.username }, params);
-  if (!result.ok) return result;
-  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet, result.coinEntry)) return petConflict;
-  return {
-    ok: true,
-    pet: result.pet,
-    partner,
-    feedCount: result.feedCount,
-    spentCoins: result.spentCoins,
-    gainedExp: result.gainedExp,
-    leveledUp: result.leveledUp,
-  };
-}
-
-export async function setUpstashPartnerBudget(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-  params: { targetUserId: unknown; dailyBudget: unknown },
-): Promise<
-  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
-  | { ok: false; status: number; error: string }
-> {
-  const partner = await getPartnerInfo(cfg, user);
-  if (!partner) {
-    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
-  }
-  const previous = await readUpstashPet(cfg, user.id, partner.id);
-  const result = applySetPartnerBudget(
-    previous.pet,
-    { id: user.id, username: user.username },
-    { id: partner.id, username: partner.username },
-    params,
-  );
-  if (!result.ok) return result;
-  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet)) return petConflict;
-  return { ok: true, pet: result.pet, partner };
-}
-
-export async function updateUpstashPet(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-  params: { name?: unknown; itemId?: unknown; equip?: unknown },
-): Promise<
-  | { ok: true; pet: SharedPetState; partner: PublicPartnerInfo }
-  | { ok: false; status: number; error: string }
-> {
-  const partner = await getPartnerInfo(cfg, user);
-  if (!partner) {
-    return { ok: false, status: 400, error: '请先绑定双人共享账号' };
-  }
-  const previous = await readUpstashPet(cfg, user.id, partner.id);
-  const result = applyUpdatePet(
-    previous.pet,
-    { id: user.id, username: user.username },
-    params,
-  );
-  if (!result.ok) return result;
-  if (!await writeUpstashPet(cfg, user.id, partner.id, previous, result.pet, result.coinEntry)) return petConflict;
-  return { ok: true, pet: result.pet, partner };
 }
 

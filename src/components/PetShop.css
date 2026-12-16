@@ -1,8 +1,13 @@
+.pet-content {
+  --shop-height: clamp(292px, 49dvh, 500px);
+  --shop-overlap: 22px;
+  --preview-height: calc(max(484px, 100dvh) - var(--shop-height) + var(--shop-overlap));
+}
 .pet-shop {
   position: relative;
   flex: none;
-  height: clamp(292px, 49dvh, 500px);
-  margin-top: -22px;
+  height: var(--shop-height);
+  margin-top: calc(-1 * var(--shop-overlap));
   display: flex;
   flex-direction: column;
   padding: 16px max(16px, calc(50% - 265px)) 0;
@@ -92,7 +97,6 @@
 }
 .shop-picture[data-category="bed"] > img { width: 94%; }
 .shop-picture[data-category="background"] .room-panorama { object-position: 50% 34%; }
-.shop-picture[data-category="background"] .room-leaf-shadow { width: 66%; filter: blur(2px); }
 .shop-tile[aria-pressed="true"] .shop-picture {
   outline: 2px solid var(--color-emerald-500);
   outline-offset: 1px;
@@ -152,10 +156,14 @@
   .shop-footer .pet-primary { min-height: 44px; font-size: 14px; padding-inline: 10px; }
 }
 @media (orientation: landscape) and (min-width: 720px), (orientation: landscape) and (max-height: 540px) {
+  .pet-content {
+    --preview-height: 100dvh;
+    --shop-width: clamp(276px, 42vw, 460px);
+  }
   .pet-content.is-shopping { flex-direction: row; }
   .pet-shop {
     height: 100%;
-    width: clamp(276px, 42vw, 460px);
+    width: var(--shop-width);
     padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 12px;
     margin: 0;
     box-shadow: -4px 0 24px #102c321a;

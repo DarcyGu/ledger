@@ -5,7 +5,7 @@ import {
   equippedPetItems, ownsPetItem, placePetItem, sanitizeSharedPetState, type SharedPetState,
 } from '../edge-functions/_lib/petConfig.ts';
 import { applyUpdatePet } from '../edge-functions/_lib/petLogic.ts';
-import { updateUpstashPet } from '../edge-functions/_lib/upstashLedger.ts';
+import { petRequest } from './petRequestFixture.ts';
 
 const owner = { id: 'a', username: '阿青' };
 const partner = { id: 'b', username: '小满' };
@@ -16,7 +16,7 @@ test('all shop prices use the new scale while the two defaults and daily feeding
     bg_mint: 0, bg_sunset: 1800, bg_snow: 2400,
     bed_wicker: 0, bed_cream: 600,
     acc_bow: 300, acc_scarf: 450, acc_glasses: 600, acc_beret: 800, acc_crown: 1500,
-    toy_yarn: 250, toy_mouse: 350, toy_fish: 500,
+    toy_yarn: 250, toy_mouse: 350, toy_kuromi: 520,
     decor_plant_monstera: 550, decor_lamp_warm: 750,
     decor_window_moon: 950, decor_bed_cozy: 1300,
   });
@@ -78,7 +78,7 @@ test('two partners can share a purchase, retry and switch back to defaults for f
   const reset = update(pet, 'bg_mint', true, partner);
   assert.deepEqual(active(reset.pet), ['bed_wicker', 'bg_mint']);
   assert.equal(reset.pet.lastAction?.actorId, partner.id);
-  assert.equal(reset.pet.lastAction?.summary, '换上了「薄荷晨光」');
+  assert.equal(reset.pet.lastAction?.summary, '换上了「林间小屋」');
   assert.equal(reset.coinEntry, undefined);
   const reused = update(reset.pet, 'bg_sunset', true, partner);
   assert.equal(reused.coinEntry, undefined);
@@ -89,13 +89,26 @@ test('two partners can share a purchase, retry and switch back to defaults for f
   assert.deepEqual(active(update(reused.pet, 'bg_sunset', false).pet), active(room()));
 });
 
+test('Kuromi replaces the current toy and charges 520 coins only once', () => {
+  const withMouse = update(room(870), 'toy_mouse').pet;
+  const bought = update(withMouse, 'toy_kuromi');
+  assert.equal(bought.pet.coins, 0);
+  assert.equal(bought.coinEntry?.delta, -520);
+  assert.deepEqual(active(bought.pet), ['bed_wicker', 'bg_mint', 'toy_kuromi']);
+  assert.deepEqual(bought.pet.unlockedItems, ['toy_mouse', 'toy_kuromi']);
+  const stored = update(bought.pet, 'toy_kuromi', false);
+  const reused = update(stored.pet, 'toy_kuromi', true, partner);
+  assert.equal(reused.coinEntry, undefined);
+  assert.deepEqual(active(reused.pet), active(bought.pet));
+});
+
 test('items sharing a position replace one another without disturbing other placements', () => {
   let pet = room();
   const ids = ['acc_bow', 'acc_glasses', 'acc_scarf', 'acc_crown', 'bed_wicker', 'toy_yarn',
-    'decor_plant_monstera', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_fish', 'bed_cream'];
+    'decor_plant_monstera', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_kuromi', 'bed_cream'];
   for (const id of ids) pet = update(pet, id).pet;
   assert.deepEqual(active(pet), ['acc_crown', 'acc_glasses', 'acc_scarf', 'bed_cream',
-    'bg_mint', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_fish']);
+    'bg_mint', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_kuromi']);
   assert.deepEqual(pet.unlockedItems, ids.filter(id => id !== 'bed_wicker'));
   assert.equal(pet.actionHistory.length, MAX_ACTION_HISTORY);
   assert.deepEqual(pet.actionHistory[0], pet.lastAction);
@@ -130,23 +143,23 @@ test('cloud purchases submit the original room and receipt together and surface 
   // Return a deliberately non-canonical room. The version check needs the exact
   // bytes Redis returned, even when the stored room uses an older schema.
   const raw = JSON.stringify({ name: '麻薯', coins: 250 }, null, 2);
-  const actor = { ...partner, partnerId: owner.id, normalizedUsername: '', passwordHash: '', createdAt: '' };
   const commands: unknown[][] = [];
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const command = JSON.parse(String(init.body));
     commands.push(command);
-    if (command[0] === 'GET') {
-      return Response.json({ result: command[1] === 'ledger:user:id:a' ? JSON.stringify(owner) : raw });
+    if (command[1].includes('HGETALL')) {
+      return Response.json({ result: ['ok', partner.username, owner.username, raw, '', []] });
     }
-    return Response.json({ result: 0 });
+    return Response.json({ result: ['changed', JSON.stringify({ name: '麻薯', coins: 240, revision: 1 })] });
   });
-  const result = await updateUpstashPet({ url: 'https://example.invalid', token: 'test' }, actor,
-    { itemId: 'toy_yarn', equip: true });
-  assert.ok(!result.ok);
+  const result = await petRequest('update', { itemId: 'toy_yarn', equip: true }, partner.id, owner.id);
   assert.equal(result.status, 409);
-  assert.deepEqual(commands.map(command => command[0]), ['GET', 'GET', 'EVAL']);
-  const write = commands[2];
-  assert.deepEqual(write.slice(2, 6), [2, 'ledger:pet:a:b', 'ledger:pet:coins:a:b', raw]);
-  assert.equal(JSON.parse(String(write[6])).coins, 0);
-  assert.equal(JSON.parse(String(write[7])).delta, -250);
+  assert.equal((await result.json()).pet.coins, 240);
+  assert.deepEqual(commands.map(command => command[0]), ['EVAL', 'EVAL']);
+  const write = commands[1];
+  assert.equal(write[6], 'ledger:pet:a:b');
+  assert.equal(write[8], 'ledger:pet:coins:a:b');
+  assert.equal(write[11], raw);
+  assert.equal(JSON.parse(String(write[12])).coins, 0);
+  assert.equal(JSON.parse(String(write[13])).delta, -250);
 });

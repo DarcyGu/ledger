@@ -20,7 +20,7 @@ export interface AuthUser {
 }
 
 export interface AuthResponse {
-  token: string;
+  token?: string;
   user: AuthUser;
   partner: PartnerInfo | null;
 }
@@ -55,10 +55,37 @@ export const TAB_CLIENT_ID: string =
     ? crypto.randomUUID()
     : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
+// Cookies are shared between tabs. Prevent a tab showing A's ledger from
+// accidentally sending a mutation to B after another tab switches accounts.
+let verifiedUserId: string | null = null;
+export function setRequestAccount(uid: string | null) {
+  verifiedUserId = uid;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly data?: Partial<PetStateResponse>) {
+    super(message);
+  }
+}
+
+export interface BootstrapResponse extends MeResponse, ExpensesResponse {
+  pet?: PetStateResponse['pet'];
+}
+
+export function fetchBootstrap(onVerified?: (uid: string, pid: string | null) => void, background = false) {
+  return requestJson<BootstrapResponse>('/api/bootstrap', {
+    headers: background ? { 'X-Ledger-Sync': 'background' } : {},
+  }, null, onVerified).then(data => {
+    if (!data?.user?.id || !Array.isArray(data.expenses)) throw new ApiError('账本数据暂时不可用', 503);
+    return data;
+  });
+}
+
 async function requestJson<T>(
   url: string,
   options: RequestInit = {},
   token?: string | null,
+  onVerified?: (uid: string, pid: string | null) => void,
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -66,21 +93,32 @@ async function requestJson<T>(
     'X-Client-Id': TAB_CLIENT_ID,
     ...((options.headers as Record<string, string>) ?? {}),
   };
+  if (verifiedUserId && url !== '/api/bootstrap' && !headers['X-Ledger-User']) {
+    headers['X-Ledger-User'] = verifiedUserId;
+  }
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
-    ...options,
-    credentials: 'include',
-    headers,
-  });
-
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
+  const controller = new AbortController();
+  const pet = url.startsWith('/api/pet');
+  const bounded = pet || !options.method || url.startsWith('/api/auth/');
+  const timer = bounded ? setTimeout(() => controller.abort(), pet ? 9000 : 15000) : undefined;
+  try {
+    const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
+    const uid = res.headers.get('X-Ledger-User');
+    if (res.ok && uid) onVerified?.(uid, res.headers.get('X-Ledger-Partner') || null);
+    const data = await res.json();
+    if (!res.ok) throw new ApiError(data?.error || `请求失败 (${res.status})`, res.status, data);
+    if (!data || typeof data !== 'object') throw new Error('Invalid response');
+    return data as T;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    const message = pet && options.method === 'POST' ? '操作结果待确认，请稍后重试' : '网络连接不稳定，请稍后重试';
+    throw new ApiError(message, 0);
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 
 export function fetchRealtimeConfigApi(
@@ -289,8 +327,19 @@ export function markChatReadApi(
   );
 }
 
-export function fetchPetStateApi(token?: string | null): Promise<PetStateResponse> {
-  return requestJson<PetStateResponse>('/api/pet', {}, token);
+export interface PetContext {
+  userId: string;
+  partnerId: string;
+  revision?: number;
+  token?: string | null;
+}
+
+function roomHeaders(ctx: PetContext) {
+  return { 'X-Ledger-User': ctx.userId, 'X-Pet-Partner': ctx.partnerId };
+}
+
+export function fetchPetStateApi(ctx: PetContext): Promise<PetStateResponse> {
+  return requestJson('/api/pet', { headers: roomHeaders(ctx) }, ctx.token);
 }
 
 export function fetchPetCoinLedgerApi(
@@ -305,75 +354,62 @@ export function fetchPetCoinLedgerApi(
   );
 }
 
-export function adoptPetApi(
-  name: string,
-  partnerDailyBudget: number,
-  token?: string | null,
-): Promise<PetStateResponse> {
-  return requestJson<PetStateResponse>(
-    '/api/pet/adopt',
-    {
-      method: 'POST',
-      body: JSON.stringify({ name, partnerDailyBudget }),
-    },
-    token,
-  );
+// Retain an unanswered intent for manual retries, including after a reload.
+// No pet name, budget, credentials or bill data go into session storage.
+type PendingPetOperation = { id: string; at: number; hash: string };
+const pendingOps = new Map<string, PendingPetOperation>();
+async function petWrite<T extends PetStateResponse>(action: string, ctx: PetContext, payload: object): Promise<T> {
+  const body = JSON.stringify({ ...payload, expectedRevision: ctx.revision });
+  const key = `pet-op:${ctx.userId}:${ctx.partnerId}:${action}`;
+  const hash = crypto.subtle
+    ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)))).join('.')
+    : body;
+  let previous = pendingOps.get(key);
+  if (!previous && crypto.subtle) {
+    try { previous = JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { /* Memory only. */ }
+  }
+  const operation = previous?.hash === hash && Date.now() - previous.at < 86400000
+    ? previous
+    : { id: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'), hash, at: Date.now() };
+  pendingOps.set(key, operation);
+  try { if (crypto.subtle) sessionStorage.setItem(key, JSON.stringify(operation)); } catch { /* Memory only. */ }
+  const clear = () => {
+    pendingOps.delete(key);
+    try { sessionStorage.removeItem(key); } catch { /* Memory only. */ }
+  };
+  try {
+    const data = await requestJson<T>('/api/pet/' + action, {
+      method: 'POST', body, headers: { ...roomHeaders(ctx), 'X-Pet-Operation': operation.id },
+    }, ctx.token);
+    if (!data.pet) throw new ApiError('未能确认小窝状态，请重试', 0);
+    clear();
+    return data;
+  } catch (error) {
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) clear();
+    throw error;
+  }
+}
+
+export function adoptPetApi(name: string, partnerDailyBudget: number, ctx: PetContext) {
+  return petWrite<PetStateResponse>('adopt', ctx, { name, partnerDailyBudget });
 }
 
 export function claimYesterdayCoinsApi(
-  payload: { yesterdayKey: string; todayKey: string; audToCnyRate: number },
-  token?: string | null,
-): Promise<PetClaimResponse> {
-  return requestJson<PetClaimResponse>(
-    '/api/pet/claim',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    token,
-  );
+  payload: { yesterdayKey: string; todayKey: string; audToCnyRate: number }, ctx: PetContext,
+) {
+  return petWrite<PetClaimResponse>('claim', ctx, payload);
 }
 
-export function feedPetApi(
-  payload: { mode?: 'once' | 'all' } = {},
-  token?: string | null,
-): Promise<PetFeedResponse> {
-  return requestJson<PetFeedResponse>(
-    '/api/pet/feed',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    token,
-  );
+export function feedPetApi(payload: { mode: 'once' | 'all'; expectedCoins?: number }, ctx: PetContext) {
+  return petWrite<PetFeedResponse>('feed', ctx, payload);
 }
 
-export function setPartnerBudgetApi(
-  payload: { targetUserId: string; dailyBudget: number },
-  token?: string | null,
-): Promise<PetStateResponse> {
-  return requestJson<PetStateResponse>(
-    '/api/pet/budget',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    token,
-  );
+export function setPartnerBudgetApi(payload: { targetUserId: string; dailyBudget: number }, ctx: PetContext) {
+  return petWrite<PetStateResponse>('budget', ctx, payload);
 }
 
-export function updatePetApi(
-  payload: { name?: string; itemId?: string; equip?: boolean },
-  token?: string | null,
-): Promise<PetStateResponse> {
-  return requestJson<PetStateResponse>(
-    '/api/pet/update',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    token,
-  );
+export function updatePetApi(payload: { name?: string; itemId?: string; equip?: boolean }, ctx: PetContext) {
+  return petWrite<PetStateResponse>('update', ctx, payload);
 }
 
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs: number): Promise<T> {

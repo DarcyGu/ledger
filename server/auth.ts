@@ -1,3 +1,4 @@
+import { SESSION_TTL_SECONDS } from '../edge-functions/_lib/sessionPolicy.ts';
 import crypto from 'node:crypto';
 import type { LedgerDatabase } from './db.ts';
 
@@ -6,7 +7,6 @@ export interface SessionPayload {
   username: string;
 }
 
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const USERNAME_PATTERN = /^[a-zA-Z0-9_\-\u4e00-\u9fa5]{2,32}$/;
 
 const SESSION_SECRET: Buffer = (() => {
@@ -101,7 +101,7 @@ export async function createSession(
 export async function verifySessionToken(
   db: LedgerDatabase,
   token: string,
-): Promise<{ session: SessionPayload; tokenHash: string } | null> {
+): Promise<{ session: SessionPayload; tokenHash: string; expiresAt: Date } | null> {
   const dotIdx = token.indexOf('.');
   if (dotIdx <= 0) return null;
 
@@ -124,6 +124,7 @@ export async function verifySessionToken(
   if (!record) return null;
 
   return {
+    expiresAt: record.expiresAt,
     session: {
       userId: record.userId,
       username: record.username,

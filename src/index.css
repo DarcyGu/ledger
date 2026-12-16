@@ -1,3 +1,6 @@
+@import "./components/PetShop.css";
+@import "./components/PetRoom.css";
+@import "./components/PetPage.css";
 @import "tailwindcss";
 
 @layer base {

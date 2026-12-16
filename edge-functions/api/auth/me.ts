@@ -3,6 +3,7 @@ import {
   getPartnerInfo,
   getUpstashConfig,
   jsonResponse,
+  recordVerifiedVisit,
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 
@@ -19,6 +20,7 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
     }
 
     const partner = await getPartnerInfo(cfg, auth.user);
+    recordVerifiedVisit(context, cfg, auth.user.id);
     return jsonResponse({
       user: {
         id: auth.user.id,

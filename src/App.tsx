@@ -16,9 +16,10 @@ import {
   feedPetApi,
   fetchAudCnyRateApi,
   fetchChatMessagesApi,
-  fetchCurrentUser,
+  fetchBootstrap,
+  ApiError,
+  type BootstrapResponse,
   fetchExpenses,
-  fetchPetStateApi,
   fetchRealtimeConfigApi,
   joinPairCodeApi,
   loginAccount,
@@ -27,6 +28,7 @@ import {
   registerAccount,
   sendChatMessageApi,
   setPartnerBudgetApi,
+  setRequestAccount,
   syncLocalExpensesApi,
   unpairPartnerApi,
   updateAvatarApi,
@@ -55,7 +57,8 @@ import type {
   OwnerFilter,
   PartnerInfo,
 } from './types/expense';
-import type { PetFeedResponse, SharedPetState } from './types/pet';
+import { usePetRoom } from './hooks/usePetRoom';
+import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
 import { NO_SPEND_TITLE, computePartnerStreak, isNoSpendExpense } from './utils/streak';
@@ -203,7 +206,11 @@ export default function App({ onInitialReady }: AppProps) {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
-  const [isInitialBootstrapDone, setIsInitialBootstrapDone] = useState(false);
+  const [bootPhase, setBootPhase] = useState<'pending' | 'ready' | 'failed'>('pending');
+  const [awaitingSnapshot, setAwaitingSnapshot] = useState(false);
+  const [loadingLedger, setLoadingLedger] = useState(false);
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const sessionEpoch = useRef(0);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
   const onInitialReadyRef = useRef(onInitialReady);
   onInitialReadyRef.current = onInitialReady;
@@ -223,8 +230,8 @@ export default function App({ onInitialReady }: AppProps) {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
-  const [petState, setPetState] = useState<SharedPetState | null>(null);
-  const [isLoadingPet, setIsLoadingPet] = useState(false);
+  const { petState, isLoadingPet, petLoadFailed, refreshPet, acceptPet, commitPet } =
+    usePetRoom(authUser?.id, partner?.id, authToken, awaitingSnapshot);
 
   // Undo Delete Toast + Saved Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
@@ -247,7 +254,7 @@ export default function App({ onInitialReady }: AppProps) {
   const tempIdMapRef = useRef<Map<string, string>>(new Map());
   const cancelledTempIdsRef = useRef<Set<string>>(new Set());
   const supabaseClientRef = useRef<{ key: string; client: SupabaseClient } | null>(null);
-  const lastCloudSyncAtRef = useRef<number>(0);
+  const lastVerifiedAtRef = useRef<number>(0);
   const isChatOpenRef = useRef(isChatOpen);
   isChatOpenRef.current = isChatOpen;
   const authUserRef = useRef(authUser);
@@ -366,43 +373,7 @@ export default function App({ onInitialReady }: AppProps) {
     [authToken, isCloudMode],
   );
 
-  // Silent session restoration via HttpOnly cookie on mount
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const me = await fetchCurrentUser();
-        if (cancelled) return;
-        let initialExpenses: Expense[] = [];
-        let resolvedPartner = me.partner;
-        try {
-          const listRes = await fetchExpenses();
-          if (cancelled) return;
-          initialExpenses = listRes.expenses;
-          resolvedPartner = listRes.partner;
-        } catch {
-          // Keep authenticated session; background sync will retry expenses
-        }
-        if (cancelled) return;
-        setAuthUser(me.user);
-        setCloudExpenses(initialExpenses);
-        setPartner(resolvedPartner);
-        lastCloudSyncAtRef.current = Date.now();
-      } catch {
-        // Guest mode by default; ignore 401/503 silently
-      } finally {
-        if (!cancelled) {
-          setIsInitialBootstrapDone(true);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isInitialBootstrapDone) return;
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
@@ -413,7 +384,7 @@ export default function App({ onInitialReady }: AppProps) {
       window.cancelAnimationFrame(raf1);
       if (raf2) window.cancelAnimationFrame(raf2);
     };
-  }, [isInitialBootstrapDone]);
+  }, []);
 
   const activeExpenses = isCloudMode ? cloudExpenses : localExpenses;
 
@@ -449,12 +420,117 @@ export default function App({ onInitialReady }: AppProps) {
       });
       return [...mergedRemote, ...inFlightTemps];
     });
-    lastCloudSyncAtRef.current = Date.now();
   }, []);
+
+  const clearAccount = useCallback(() => {
+    sessionEpoch.current++;
+    const previousId = authUserRef.current?.id;
+    if (previousId) void writeLedgerCache(previousId, null);
+    for (const entry of pendingPatchRef.current.values()) window.clearTimeout(entry.timer);
+    pendingPatchRef.current.clear();
+    tempIdMapRef.current.clear();
+    cancelledTempIdsRef.current.clear();
+    if (supabaseClientRef.current) {
+      void supabaseClientRef.current.client.removeAllChannels();
+      supabaseClientRef.current = null;
+    }
+    setRequestAccount(null);
+    setLoadingLedger(false);
+    setAwaitingSnapshot(false);
+    setAuthUser(null);
+    setAuthToken(null);
+    setPartner(null);
+    setCloudExpenses([]);
+    setChatMessages([]);
+    setIsChatOpen(false);
+    setActivePage(prev => prev === 'pet' ? 'calendar' : prev);
+    setOwnerFilter('mine');
+    setDeletedUndo(null);
+    setBootPhase('ready');
+  }, []);
+
+  const applyBootstrap = useCallback((snapshot: BootstrapResponse) => {
+    const { user, partner, expenses, pet } = snapshot;
+    if (authUserRef.current && authUserRef.current.id !== user.id) {
+      // Another tab switched accounts. Discard all outstanding work from the previous one.
+      clearAccount();
+    }
+    setRequestAccount(user.id);
+    setAwaitingSnapshot(false);
+    setLoadingLedger(false);
+    setAuthUser(user);
+    setPartner(partner);
+    if (!partner) setOwnerFilter('mine');
+    if (partner && pet !== undefined) acceptPet(user.id, partner.id, pet);
+    applyRemoteExpensesSnapshot(expenses);
+    setBootPhase('ready');
+    void writeLedgerCache(user.id, snapshot);
+  }, [acceptPet, applyRemoteExpensesSnapshot, clearAccount]);
+
+  // Never infer a logout from a transport failure. A second tab or a new
+  // login invalidates old responses before they can touch the current account.
+  useEffect(() => {
+    const epoch = sessionEpoch.current;
+    let stopped = false;
+    let running = false;
+    let failures = 0;
+    let retry: number | undefined;
+    const current = () => !stopped && sessionEpoch.current === epoch;
+    const restore = async () => {
+      if (!current() || running || document.visibilityState === 'hidden') return;
+      running = true;
+      window.clearTimeout(retry);
+      let received = false;
+      try {
+        const snapshot = await fetchBootstrap((uid, pid) => {
+          void readLedgerCache(uid, pid).then(cache => {
+            if (!current() || received || !cache || authUserRef.current) return;
+            setRequestAccount(uid);
+            setAwaitingSnapshot(true);
+            setAuthUser(cache.user);
+            setPartner(cache.partner);
+            setCloudExpenses(cache.expenses);
+            setBootPhase('ready');
+          });
+        });
+        if (!current()) return;
+        received = true;
+        lastVerifiedAtRef.current = Date.now();
+        applyBootstrap(snapshot);
+        stopped = true;
+      } catch (error) {
+        if (!current()) return;
+        if (error instanceof ApiError && error.status === 401) {
+          clearAccount();
+          stopped = true;
+          return;
+        }
+        setAwaitingSnapshot(false);
+        if (!authUserRef.current) setBootPhase(prev => prev === 'ready' ? prev : 'failed');
+        retry = window.setTimeout(restore, Math.min(30000, 1500 * 2 ** failures++));
+      } finally {
+        received = true;
+        running = false;
+      }
+    };
+    window.addEventListener('online', restore);
+    document.addEventListener('visibilitychange', restore);
+    void restore();
+    return () => {
+      stopped = true;
+      window.clearTimeout(retry);
+      window.removeEventListener('online', restore);
+      document.removeEventListener('visibilitychange', restore);
+    };
+  }, [applyBootstrap, bootAttempt, clearAccount]);
 
   const refreshCloudExpenses = useCallback(
     async (tokenOverride?: string | null) => {
+      const epoch = sessionEpoch.current;
       const res = await fetchExpenses(tokenOverride ?? authToken);
+      const user = authUserRef.current;
+      if (!user || sessionEpoch.current !== epoch) return;
+      void writeLedgerCache(user.id, { user, ...res });
       applyRemoteExpensesSnapshot(res.expenses);
       setPartner(res.partner);
       if (!res.partner) {
@@ -522,8 +598,7 @@ export default function App({ onInitialReady }: AppProps) {
       setIsChatOpen(false);
       setIsLoadingChat(false);
       setLastReadChatAt(0);
-      setPetState(null);
-      setIsLoadingPet(false);
+
       setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
       return;
     }
@@ -533,7 +608,7 @@ export default function App({ onInitialReady }: AppProps) {
 
     let cancelled = false;
     setIsLoadingChat(true);
-    setIsLoadingPet(true);
+
     fetchChatMessagesApi(authToken)
       .then((res) => {
         if (cancelled) return;
@@ -548,20 +623,6 @@ export default function App({ onInitialReady }: AppProps) {
       .finally(() => {
         if (!cancelled) {
           setIsLoadingChat(false);
-        }
-      });
-
-    fetchPetStateApi(authToken)
-      .then((res) => {
-        if (cancelled) return;
-        setPetState(res.pet);
-      })
-      .catch(() => {
-        // Silent load error; PetPage or background sync will retry
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoadingPet(false);
         }
       });
 
@@ -588,57 +649,38 @@ export default function App({ onInitialReady }: AppProps) {
     }).length;
   }, [chatMessages, isChatOpen, isCloudMode, lastReadChatAt, partner?.id]);
 
+  const syncing = useRef(false);
   const syncCloudQuietly = useCallback(
-    async (includeProfile: boolean) => {
+    async (includeProfile: boolean, foreground = false) => {
       if (!isCloudMode) return;
+      if (!includeProfile) {
+        await refreshCloudExpenses().catch(() => {});
+        return;
+      }
+      if (syncing.current) return;
+      syncing.current = true;
+      const epoch = sessionEpoch.current;
+      const pid = partnerRef.current?.id;
       try {
-        let activePartnerId: string | undefined = partnerRef.current?.id;
-        if (includeProfile) {
-          const [me, listRes] = await Promise.all([
-            fetchCurrentUser(authToken),
-            fetchExpenses(authToken),
-          ]);
-          setAuthUser(me.user);
-          applyRemoteExpensesSnapshot(listRes.expenses);
-          const resolvedPartner = listRes.partner ?? me.partner;
-          setPartner(resolvedPartner);
-          activePartnerId = resolvedPartner?.id;
-          if (!resolvedPartner) {
-            setOwnerFilter('mine');
-          }
-        } else {
-          const listRes = await fetchExpenses(authToken);
-          applyRemoteExpensesSnapshot(listRes.expenses);
-          setPartner(listRes.partner);
-          activePartnerId = listRes.partner?.id;
-          if (!listRes.partner) {
-            setOwnerFilter('mine');
-          }
+        const snapshot = await fetchBootstrap(undefined, !foreground);
+        if (sessionEpoch.current !== epoch) return;
+        if (foreground) lastVerifiedAtRef.current = Date.now();
+        applyBootstrap(snapshot);
+        if (pid && pid === snapshot.partner?.id && sessionEpoch.current === epoch) {
+          if (snapshot.pet === undefined) void refreshPet();
+          void fetchChatMessagesApi(authToken).then(res => {
+            if (sessionEpoch.current !== epoch || partnerRef.current?.id !== pid) return;
+            setChatMessages(prev => mergeChatMessages(prev, res.messages));
+            applyServerReadAt(res.lastReadAt);
+          }).catch(() => {});
         }
-
-        if (activePartnerId) {
-          const [chatRes, petRes] = await Promise.all([
-            fetchChatMessagesApi(authToken).catch(() => null),
-            fetchPetStateApi(authToken).catch(() => null),
-          ]);
-          if (chatRes) {
-            setChatMessages((prev) => mergeChatMessages(prev, chatRes.messages));
-            if (typeof chatRes.lastReadAt === 'number' && chatRes.lastReadAt > 0) {
-              applyServerReadAt(chatRes.lastReadAt);
-            }
-          }
-          if (petRes) {
-            setPetState(petRes.pet);
-          }
-        } else {
-          setPetState(null);
-          setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
-        }
-      } catch {
-        // Silent background sync; keep current state on transient failure
+      } catch (error) {
+        if (sessionEpoch.current === epoch && error instanceof ApiError && error.status === 401) clearAccount();
+      } finally {
+        syncing.current = false;
       }
     },
-    [applyRemoteExpensesSnapshot, applyServerReadAt, authToken, isCloudMode],
+    [applyBootstrap, applyServerReadAt, authToken, clearAccount, isCloudMode, refreshCloudExpenses, refreshPet],
   );
 
   useEffect(() => {
@@ -649,7 +691,7 @@ export default function App({ onInitialReady }: AppProps) {
     const channels: RealtimeChannel[] = [];
     let debounceTimer: number | null = null;
     let pendingIncludeProfile = false;
-    let hasSubscribedOnce = false;
+    const subscribed = new Set<string>();
 
     const scheduleSync = (includeProfile: boolean) => {
       pendingIncludeProfile = pendingIncludeProfile || includeProfile;
@@ -793,18 +835,12 @@ export default function App({ onInitialReady }: AppProps) {
             const payload = msg?.payload as { clientId?: string | null } | undefined;
             if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
             if (!partnerRef.current?.id) return;
-            void fetchPetStateApi(authTokenRef.current)
-              .then((res) => {
-                setPetState(res.pet);
-              })
-              .catch(() => null);
+            void refreshPet();
           })
           .subscribe((status) => {
             if (status === 'SUBSCRIBED') {
-              if (hasSubscribedOnce || Date.now() - lastCloudSyncAtRef.current > 2000) {
-                scheduleSync(true);
-              }
-              hasSubscribedOnce = true;
+              if (subscribed.has(topic)) scheduleSync(true);
+              subscribed.add(topic);
             }
           });
         channels.push(channel);
@@ -813,8 +849,8 @@ export default function App({ onInitialReady }: AppProps) {
 
     const handleResumeSync = () => {
       if (document.visibilityState === 'hidden') return;
-      if (Date.now() - lastCloudSyncAtRef.current < 2000) return;
-      scheduleSync(true);
+      if (Date.now() - lastVerifiedAtRef.current < 2000) return;
+      void syncCloudQuietly(true, true);
     };
 
     document.addEventListener('visibilitychange', handleResumeSync);
@@ -841,27 +877,54 @@ export default function App({ onInitialReady }: AppProps) {
     markChatRead,
     partner?.id,
     syncCloudQuietly,
+    refreshPet,
   ]);
 
   const completeAuthTransition = useCallback(
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
-      setAuthToken(auth.token);
+      const epoch = ++sessionEpoch.current;
+      setRequestAccount(auth.user.id);
+      setLoadingLedger(true);
+      setAuthToken(auth.token ?? null);
       setAuthUser(auth.user);
       setPartner(auth.partner);
       setOwnerFilter('mine');
-
-      if (shouldSyncLocal && localExpenses.length > 0) {
-        const syncRes = await syncLocalExpensesApi(localExpenses, auth.token);
-        setCloudExpenses(syncRes.expenses);
-        setPartner(syncRes.partner);
-      } else {
-        const listRes = await fetchExpenses(auth.token);
-        setCloudExpenses(listRes.expenses);
-        setPartner(listRes.partner);
+      lastVerifiedAtRef.current = Date.now();
+      const syncLocal = shouldSyncLocal && localExpenses.length > 0;
+      let received = false;
+      if (!syncLocal) {
+        void readLedgerCache(auth.user.id, auth.partner?.id ?? null).then(cache => {
+          if (cache && !received && sessionEpoch.current === epoch) {
+            applyRemoteExpensesSnapshot(cache.expenses);
+            setLoadingLedger(false);
+          }
+        });
       }
-      lastCloudSyncAtRef.current = Date.now();
+      const sync = async () => {
+        const list = syncLocal ? await syncLocalExpensesApi(localExpenses, auth.token) : await fetchExpenses(auth.token);
+        received = true;
+        if (sessionEpoch.current !== epoch) return;
+        applyRemoteExpensesSnapshot(list.expenses);
+        setLoadingLedger(false);
+        setPartner(list.partner);
+        void writeLedgerCache(auth.user.id, { user: auth.user, partner: list.partner, expenses: list.expenses });
+      };
+      if (syncLocal) {
+        try { await sync(); }
+        catch (error) {
+          if (sessionEpoch.current === epoch) setBootAttempt(n => n + 1);
+          throw error;
+        }
+      } else void sync().catch(error => {
+        if (sessionEpoch.current !== epoch) return;
+        if (error instanceof ApiError && error.status === 401) clearAccount();
+        else {
+          showCloudNotice('已登录，账本正在重新同步');
+          setBootAttempt(n => n + 1);
+        }
+      });
     },
-    [localExpenses],
+    [applyRemoteExpensesSnapshot, clearAccount, localExpenses, showCloudNotice],
   );
 
   const handleLogin = useCallback(
@@ -896,11 +959,13 @@ export default function App({ onInitialReady }: AppProps) {
 
   const handleUnpairPartner = useCallback(async () => {
     await unpairPartnerApi(authToken);
+    const uid = authUserRef.current?.id;
+    if (uid) void writeLedgerCache(uid, null);
     setPartner(null);
     setOwnerFilter('mine');
     setChatMessages([]);
     setIsChatOpen(false);
-    setPetState(null);
+
     setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
     await refreshCloudExpenses(authToken);
   }, [authToken, refreshCloudExpenses]);
@@ -917,51 +982,35 @@ export default function App({ onInitialReady }: AppProps) {
 
   const handleAdoptPet = useCallback(
     async (name: string, partnerDailyBudget: number) => {
-      const res = await adoptPetApi(name, partnerDailyBudget, authToken);
-      setPetState(res.pet);
-    },
-    [authToken],
+      await commitPet(ctx => adoptPetApi(name, partnerDailyBudget, ctx));
+    }, [commitPet],
   );
 
   const handleClaimYesterdayCoins = useCallback(
-    async (yesterdayKey: string): Promise<number> => {
-      const res = await claimYesterdayCoinsApi(
-        { yesterdayKey, todayKey, audToCnyRate: audRateInfo.rate },
-        authToken,
-      );
-      setPetState(res.pet);
+    async (yesterdayKey: string) => {
+      const res = await commitPet(ctx => claimYesterdayCoinsApi(
+        { yesterdayKey, todayKey, audToCnyRate: audRateInfo.rate }, ctx,
+      ));
       return res.earnedCoins;
-    },
-    [audRateInfo.rate, authToken, todayKey],
+    }, [audRateInfo.rate, commitPet, todayKey],
   );
 
   const handleFeedPet = useCallback(
-    async (mode: 'once' | 'all' = 'once'): Promise<PetFeedResponse> => {
-      const res = await feedPetApi({ mode }, authToken);
-      setPetState(res.pet);
-      return res;
-    },
-    [authToken],
+    (mode: 'once' | 'all' = 'once') => commitPet(ctx =>
+      feedPetApi({ mode, expectedCoins: mode === 'all' ? petState?.coins : undefined }, ctx)),
+    [commitPet, petState?.coins],
   );
 
   const handleSetPartnerBudget = useCallback(
     async (dailyBudget: number) => {
-      if (!partner?.id) return;
-      const res = await setPartnerBudgetApi(
-        { targetUserId: partner.id, dailyBudget },
-        authToken,
-      );
-      setPetState(res.pet);
-    },
-    [authToken, partner?.id],
+      await commitPet(ctx => setPartnerBudgetApi({ targetUserId: ctx.partnerId, dailyBudget }, ctx));
+    }, [commitPet],
   );
 
   const handleUpdatePet = useCallback(
     async (payload: { name?: string; itemId?: string; equip?: boolean }) => {
-      const res = await updatePetApi(payload, authToken);
-      setPetState(res.pet);
-    },
-    [authToken],
+      await commitPet(ctx => updatePetApi(payload, ctx));
+    }, [commitPet],
   );
 
   const handleGoToDateFromPet = useCallback((dateKey: string) => {
@@ -976,29 +1025,9 @@ export default function App({ onInitialReady }: AppProps) {
   }, []);
 
   const handleLogout = useCallback(async () => {
-    for (const entry of pendingPatchRef.current.values()) {
-      window.clearTimeout(entry.timer);
-    }
-    pendingPatchRef.current.clear();
-    tempIdMapRef.current.clear();
-    cancelledTempIdsRef.current.clear();
-
-    if (supabaseClientRef.current) {
-      void supabaseClientRef.current.client.removeAllChannels();
-      supabaseClientRef.current = null;
-    }
-    await logoutAccount(authToken).catch(() => null);
-    setAuthUser(null);
-    setAuthToken(null);
-    setPartner(null);
-    setCloudExpenses([]);
-    setChatMessages([]);
-    setIsChatOpen(false);
-    setPetState(null);
-    setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
-    setOwnerFilter('mine');
-    setDeletedUndo(null);
-  }, [authToken]);
+    await logoutAccount(authToken);
+    clearAccount();
+  }, [authToken, clearAccount]);
 
   const handleChangeMonth = useCallback(
     (delta: number) => {
@@ -1404,6 +1433,34 @@ export default function App({ onInitialReady }: AppProps) {
     return () => window.clearTimeout(timer);
   }, [savedNotice]);
 
+  if (bootPhase !== 'ready') {
+    return (
+      <main className="min-h-dvh bg-[#1a1a22] text-[#fbfbfa] px-5 pt-[calc(env(safe-area-inset-top,0px)+24px)]" aria-busy={bootPhase === 'pending'}>
+        <div className="mx-auto max-w-xl space-y-6" aria-hidden>
+          <div className="flex items-center justify-between">
+            <div className="h-8 w-28 rounded-xl bg-white/10" />
+            <div className="size-9 rounded-full bg-white/10" />
+          </div>
+          <div className="grid grid-cols-7 gap-1.5 motion-safe:animate-pulse">
+            {Array.from({ length: 35 }, (_, i) => <div key={i} className="aspect-[3/4] rounded-xl bg-white/5" />)}
+          </div>
+        </div>
+        <div role="status" className="mt-8 text-center text-sm text-white/60">
+          {bootPhase === 'failed' ? <>
+            <p>暂时连不上账本，正在自动重试</p>
+            <button className="mt-4 rounded-full bg-white/10 px-6 py-3 text-white" onClick={() => {
+              setBootPhase('pending');
+              setBootAttempt(n => n + 1);
+            }}>重新连接</button>
+            <button className="block mx-auto mt-2 px-6 py-3" onClick={() => setBootPhase('ready')}>
+              暂时使用本地账本
+            </button>
+          </> : '正在同步账本…'}
+        </div>
+      </main>
+    );
+  }
+
   const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
 
   return (
@@ -1443,6 +1500,7 @@ export default function App({ onInitialReady }: AppProps) {
             partner={partner}
             pet={petState}
             isLoading={isLoadingPet}
+            onRetry={petLoadFailed ? refreshPet : undefined}
             expenses={cloudExpenses}
             todayKey={todayKey}
             audToCnyRate={audRateInfo.rate}
@@ -1453,6 +1511,8 @@ export default function App({ onInitialReady }: AppProps) {
             onUpdatePet={handleUpdatePet}
             onGoToDate={handleGoToDateFromPet}
           />
+        ) : loadingLedger ? (
+          <div role="status" className="my-16 text-center text-sm text-white/60">正在同步账本…</div>
         ) : (
           <MonthCalendar
             year={activeYm.year}

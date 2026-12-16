@@ -4,9 +4,8 @@ import {
   MAX_ACTION_HISTORY, MAX_COIN_LEDGER_PAGE_SIZE, sanitizePetCoinLedgerEntry, shiftUtcDateKey,
 } from '../edge-functions/_lib/petConfig.ts';
 import { assertPetCoinChange } from '../edge-functions/_lib/petLogic.ts';
-import {
-  claimUpstashYesterdayCoins, feedUpstashPet, listUpstashPetCoinLedger, updateUpstashPet,
-} from '../edge-functions/_lib/upstashLedger.ts';
+import { listUpstashPetCoinLedger } from '../edge-functions/_lib/upstashLedger.ts';
+import { petRequest } from './petRequestFixture.ts';
 import { MemoryLedgerDatabase } from '../server/db.ts';
 
 const owner = { id: 'a', username: '阿青' };
@@ -95,31 +94,33 @@ test('Upstash requests append all coin changes to the pair ledger alongside the 
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const cmd = JSON.parse(String(init.body));
     if (cmd[0] === 'GET') {
-      return Response.json({ result: cmd[1] === roomKey ? room : JSON.stringify(partner) });
+      return Response.json({ result: cmd[1] === roomKey ? room : JSON.stringify({ ...partner, partnerId: owner.id }) });
     }
     if (url === cfg.url + '/pipeline') {
-      if (cmd[0][0] === 'GET') {
-        assert.deepEqual(cmd, [['GET', roomKey], ['HGETALL', 'ledger:expenses:a']]);
-        return Response.json([{ result: room }, { result: ['lunch', expense] }]);
-      }
       assert.deepEqual(cmd, [['LRANGE', ledgerKey, 0, 9], ['LLEN', ledgerKey]]);
       return Response.json([{ result: receipts }, { result: receipts.length }]);
     }
     assert.equal(cmd[0], 'EVAL');
-    assert.deepEqual(cmd.slice(2, 6), [2, roomKey, ledgerKey, room]);
-    assert.match(cmd[1], /'LPUSH', KEYS\[2\], ARGV\[3\]/);
+    if (cmd[1].includes('HGETALL')) {
+      if (cmd[2] === 6) assert.equal(cmd[8], 'ledger:expenses:a');
+      return Response.json({ result: ['ok', owner.username, partner.username, room, '', ['lunch', expense]] });
+    }
+    assert.equal(cmd[6], roomKey);
+    assert.equal(cmd[8], ledgerKey);
+    assert.equal(cmd[11], room);
+    assert.match(cmd[1], /'LPUSH', KEYS\[6\], ARGV\[5\]/);
     assert.doesNotMatch(cmd[1], /LTRIM|EXPIRE|LPOP|RPOP/i);
-    room = cmd[6];
-    if (cmd[7]) receipts.unshift(cmd[7]);
-    return Response.json({ result: 1 });
+    room = cmd[12];
+    if (cmd[13]) receipts.unshift(cmd[13]);
+    return Response.json({ result: ['ok'] });
   });
 
-  assert.ok((await claimUpstashYesterdayCoins(cfg, actor, { yesterdayKey, todayKey })).ok);
-  assert.ok((await feedUpstashPet(cfg, actor, { mode: 'once' })).ok);
+  assert.ok((await petRequest('claim', { yesterdayKey, todayKey })).ok);
+  assert.ok((await petRequest('feed', { mode: 'once' })).ok);
   for (const equip of [true, false, true]) {
-    assert.ok((await updateUpstashPet(cfg, actor, { itemId: 'toy_yarn', equip })).ok);
+    assert.ok((await petRequest('update', { itemId: 'toy_yarn', equip })).ok);
   }
-  assert.ok((await feedUpstashPet(cfg, actor, { mode: 'all' })).ok);
+  assert.ok((await petRequest('feed', { mode: 'all' })).ok);
   const { entries, total } = await listUpstashPetCoinLedger(cfg, actor, { limit: 10 });
   assert.equal(total, 4);
   assert.deepEqual(entries.map(e => [e.type, e.balanceBefore, e.delta, e.balanceAfter]), [

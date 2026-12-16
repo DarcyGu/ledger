@@ -5,6 +5,7 @@ import {
   getUpstashConfig,
   getUserByUsername,
   jsonResponse,
+  recordVerifiedVisit,
   readJsonBody,
   validateCredentials,
   verifyMutationOrigin,
@@ -54,9 +55,9 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       getPartnerInfo(cfg, user),
     ]);
 
+    recordVerifiedVisit(context, cfg, user.id);
     return jsonResponse(
       {
-        token,
         user: {
           id: user.id,
           username: user.username,
@@ -65,7 +66,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
         partner,
       },
       200,
-      { 'Set-Cookie': buildSetSessionCookie(context.request, token) },
+      { 'Set-Cookie': buildSetSessionCookie(context.request, token, false, user.id) },
     );
   } catch (err) {
     console.error('[Edge Auth Login] Error:', err);
