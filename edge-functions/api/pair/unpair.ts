@@ -7,9 +7,8 @@ import {
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 import {
-  broadcastSupabaseEvents,
+  broadcastSupabaseEventsInBackground,
   extractClientId,
-  getTopicsForUserAndPartner,
 } from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
@@ -30,15 +29,10 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
 
     const oldPartnerId = auth.user.partnerId;
     await unpairUser(cfg, auth.user);
-    const topics = await getTopicsForUserAndPartner(
-      auth.user.id,
-      oldPartnerId,
-      context.env,
-    );
-    await broadcastSupabaseEvents(context.env, {
-      topics,
+    broadcastSupabaseEventsInBackground(context, {
+      userId: auth.user.id,
+      partnerId: oldPartnerId,
       event: 'pair:changed',
-      actorId: auth.user.id,
       clientId: extractClientId(context.request),
       reason: 'pair:unpair',
     });

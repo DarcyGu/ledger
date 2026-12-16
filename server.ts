@@ -181,6 +181,9 @@ async function runEdgeHandler(
       SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     },
     params,
+    waitUntil: (promise: Promise<unknown>) => {
+      void promise.catch(() => {});
+    },
   });
 
   res.status(webResponse.status);
@@ -272,29 +275,32 @@ function getExpressClientId(req: ExpressRequest): string | null {
   return trimmed ? trimmed.slice(0, 64) : null;
 }
 
-async function notifyLocalRealtime(
+function notifyLocalRealtime(
   req: ExpressRequest,
   userId: string,
   event: RealtimeBroadcastEvent,
   reason: string,
   partnerIdOverride?: string | null,
   extraPayload?: Record<string, unknown>,
-): Promise<void> {
+): void {
   if (!getSupabaseRealtimeConfig()) return;
-  let partnerId = partnerIdOverride;
-  if (partnerId === undefined) {
-    const partner = await db.getPartnerInfo(userId).catch(() => null);
-    partnerId = partner?.id ?? null;
-  }
-  const topics = await getTopicsForUserAndPartner(userId, partnerId);
-  await broadcastSupabaseEvents(undefined, {
-    topics,
-    event,
-    actorId: userId,
-    clientId: getExpressClientId(req),
-    reason,
-    extraPayload,
-  });
+  const clientId = getExpressClientId(req);
+  void (async () => {
+    let partnerId = partnerIdOverride;
+    if (partnerId === undefined) {
+      const partner = await db.getPartnerInfo(userId).catch(() => null);
+      partnerId = partner?.id ?? null;
+    }
+    const topics = await getTopicsForUserAndPartner(userId, partnerId);
+    await broadcastSupabaseEvents(undefined, {
+      topics,
+      event,
+      actorId: userId,
+      clientId,
+      reason,
+      extraPayload,
+    });
+  })().catch(() => {});
 }
 
 async function startServer() {
@@ -687,7 +693,7 @@ async function startServer() {
         return;
       }
 
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'profile:changed',
@@ -766,7 +772,7 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pair:changed',
@@ -788,7 +794,7 @@ async function startServer() {
     try {
       const prevPartner = await db.getPartnerInfo(req.authUser!.id);
       await db.unpairUser(req.authUser!.id);
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pair:changed',
@@ -842,18 +848,22 @@ async function startServer() {
         requestedReadAt,
       );
       if (getSupabaseRealtimeConfig()) {
-        const userTopic = await getUserRealtimeTopic(req.authUser!.id);
-        await broadcastSupabaseEvents(undefined, {
-          topics: [userTopic],
-          event: 'chat:read',
-          actorId: req.authUser!.id,
-          clientId: getExpressClientId(req),
-          reason: 'chat:read',
-          extraPayload: {
-            partnerId: partner.id,
-            lastReadAt,
-          },
-        });
+        const clientId = getExpressClientId(req);
+        const actorId = req.authUser!.id;
+        void (async () => {
+          const userTopic = await getUserRealtimeTopic(actorId);
+          await broadcastSupabaseEvents(undefined, {
+            topics: [userTopic],
+            event: 'chat:read',
+            actorId,
+            clientId,
+            reason: 'chat:read',
+            extraPayload: {
+              partnerId: partner.id,
+              lastReadAt,
+            },
+          });
+        })().catch(() => {});
       }
       res.json({ lastReadAt });
     } catch (err) {
@@ -888,7 +898,7 @@ async function startServer() {
         text: parsed.text,
         share: parsed.share,
       });
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'chat:message',
@@ -906,19 +916,23 @@ async function startServer() {
         },
       );
       if (getSupabaseRealtimeConfig()) {
-        const senderTopic = await getUserRealtimeTopic(req.authUser!.id);
+        const clientId = getExpressClientId(req);
+        const actorId = req.authUser!.id;
         const msgTs = Date.parse(message.createdAt);
-        await broadcastSupabaseEvents(undefined, {
-          topics: [senderTopic],
-          event: 'chat:read',
-          actorId: req.authUser!.id,
-          clientId: getExpressClientId(req),
-          reason: 'chat:send',
-          extraPayload: {
-            partnerId: partner.id,
-            lastReadAt: Number.isFinite(msgTs) ? msgTs : Date.now(),
-          },
-        });
+        void (async () => {
+          const senderTopic = await getUserRealtimeTopic(actorId);
+          await broadcastSupabaseEvents(undefined, {
+            topics: [senderTopic],
+            event: 'chat:read',
+            actorId,
+            clientId,
+            reason: 'chat:send',
+            extraPayload: {
+              partnerId: partner.id,
+              lastReadAt: Number.isFinite(msgTs) ? msgTs : Date.now(),
+            },
+          });
+        })().catch(() => {});
       }
       res.status(201).json({ message });
     } catch (err) {
@@ -961,7 +975,7 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pet:changed',
@@ -998,7 +1012,7 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pet:changed',
@@ -1036,7 +1050,7 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pet:changed',
@@ -1072,7 +1086,7 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pet:changed',
@@ -1101,7 +1115,7 @@ async function startServer() {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      await notifyLocalRealtime(
+      notifyLocalRealtime(
         req,
         req.authUser!.id,
         'pet:changed',
@@ -1198,7 +1212,7 @@ async function startServer() {
         username: req.authUser!.username,
       });
       if (syncedCount > 0) {
-        await notifyLocalRealtime(
+        notifyLocalRealtime(
           req,
           req.authUser!.id,
           'ledger:changed',
@@ -1234,7 +1248,7 @@ async function startServer() {
         amount: parsed.amount,
         currency: parsed.currency,
       });
-      await notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:create');
+      notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:create');
       res.status(201).json({ expense: created });
     } catch (err) {
       console.error('[Expenses POST] Error:', err);
@@ -1327,7 +1341,7 @@ async function startServer() {
           return;
         }
 
-        await notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:update');
+        notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:update');
         res.json({ expense: updated });
       } catch (err) {
         console.error('[Expenses PATCH] Error:', err);
@@ -1358,7 +1372,7 @@ async function startServer() {
           return;
         }
 
-        await notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:delete');
+        notifyLocalRealtime(req, req.authUser!.id, 'ledger:changed', 'expense:delete');
         res.json({ deleted });
       } catch (err) {
         console.error('[Expenses DELETE] Error:', err);

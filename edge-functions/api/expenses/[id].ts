@@ -9,9 +9,8 @@ import {
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 import {
-  broadcastSupabaseEvents,
+  broadcastSupabaseEventsInBackground,
   extractClientId,
-  getTopicsForUserAndPartner,
 } from '../../_lib/supabaseRealtime.ts';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -108,15 +107,10 @@ export async function onRequestPatch(context: EdgeRequestContext): Promise<Respo
       return jsonResponse({ error: '记录不存在或无权操作' }, 404);
     }
 
-    const topics = await getTopicsForUserAndPartner(
-      auth.user.id,
-      auth.user.partnerId,
-      context.env,
-    );
-    await broadcastSupabaseEvents(context.env, {
-      topics,
+    broadcastSupabaseEventsInBackground(context, {
+      userId: auth.user.id,
+      partnerId: auth.user.partnerId,
       event: 'ledger:changed',
-      actorId: auth.user.id,
       clientId: extractClientId(context.request),
       reason: 'expense:update',
     });
@@ -154,15 +148,10 @@ export async function onRequestDelete(context: EdgeRequestContext): Promise<Resp
       return jsonResponse({ error: '记录不存在或无权操作' }, 404);
     }
 
-    const topics = await getTopicsForUserAndPartner(
-      auth.user.id,
-      auth.user.partnerId,
-      context.env,
-    );
-    await broadcastSupabaseEvents(context.env, {
-      topics,
+    broadcastSupabaseEventsInBackground(context, {
+      userId: auth.user.id,
+      partnerId: auth.user.partnerId,
       event: 'ledger:changed',
-      actorId: auth.user.id,
       clientId: extractClientId(context.request),
       reason: 'expense:delete',
     });

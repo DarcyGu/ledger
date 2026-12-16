@@ -13,8 +13,10 @@ import {
 import {
   broadcastSupabaseEvents,
   extractClientId,
+  getSupabaseRealtimeConfig,
   getTopicsForUserAndPartner,
   getUserRealtimeTopic,
+  runInBackground,
 } from '../_lib/supabaseRealtime.ts';
 
 export async function onRequestGet(context: EdgeRequestContext): Promise<Response> {
@@ -82,45 +84,46 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       share: parsed.share,
     });
 
-    const topics = await getTopicsForUserAndPartner(
-      auth.user.id,
-      partner.id,
-      context.env,
-    );
-    const senderTopic = await getUserRealtimeTopic(auth.user.id, context.env);
-    const clientId = extractClientId(context.request);
-    const msgTs = Date.parse(message.createdAt);
-
-    await Promise.all([
-      broadcastSupabaseEvents(context.env, {
-        topics,
-        event: 'chat:message',
-        actorId: auth.user.id,
-        clientId,
-        reason: 'chat:send',
-        extraPayload: {
-          message: {
-            id: message.id,
-            senderId: message.senderId,
-            senderName: message.senderName,
-            text: message.text,
-            share: message.share ?? null,
-            createdAt: message.createdAt,
-          },
-        },
-      }),
-      broadcastSupabaseEvents(context.env, {
-        topics: [senderTopic],
-        event: 'chat:read',
-        actorId: auth.user.id,
-        clientId,
-        reason: 'chat:send',
-        extraPayload: {
-          partnerId: partner.id,
-          lastReadAt: Number.isFinite(msgTs) ? msgTs : Date.now(),
-        },
-      }),
-    ]);
+    if (getSupabaseRealtimeConfig(context.env)) {
+      const clientId = extractClientId(context.request);
+      const msgTs = Date.parse(message.createdAt);
+      runInBackground(context, async () => {
+        const [topics, senderTopic] = await Promise.all([
+          getTopicsForUserAndPartner(auth.user.id, partner.id, context.env),
+          getUserRealtimeTopic(auth.user.id, context.env),
+        ]);
+        await Promise.all([
+          broadcastSupabaseEvents(context.env, {
+            topics,
+            event: 'chat:message',
+            actorId: auth.user.id,
+            clientId,
+            reason: 'chat:send',
+            extraPayload: {
+              message: {
+                id: message.id,
+                senderId: message.senderId,
+                senderName: message.senderName,
+                text: message.text,
+                share: message.share ?? null,
+                createdAt: message.createdAt,
+              },
+            },
+          }),
+          broadcastSupabaseEvents(context.env, {
+            topics: [senderTopic],
+            event: 'chat:read',
+            actorId: auth.user.id,
+            clientId,
+            reason: 'chat:send',
+            extraPayload: {
+              partnerId: partner.id,
+              lastReadAt: Number.isFinite(msgTs) ? msgTs : Date.now(),
+            },
+          }),
+        ]);
+      });
+    }
 
     return jsonResponse({ message }, 201);
   } catch (err) {

@@ -9,9 +9,8 @@ import {
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 import {
-  broadcastSupabaseEvents,
+  broadcastSupabaseEventsInBackground,
   extractClientId,
-  getTopicsForUserAndPartner,
 } from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
@@ -44,15 +43,10 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     }
 
     const updated = await updateUpstashUserAvatar(cfg, auth.user, checked.avatar);
-    const topics = await getTopicsForUserAndPartner(
-      auth.user.id,
-      updated.partnerId,
-      context.env,
-    );
-    await broadcastSupabaseEvents(context.env, {
-      topics,
+    broadcastSupabaseEventsInBackground(context, {
+      userId: auth.user.id,
+      partnerId: updated.partnerId,
       event: 'profile:changed',
-      actorId: auth.user.id,
       clientId: extractClientId(context.request),
       reason: 'avatar:update',
     });

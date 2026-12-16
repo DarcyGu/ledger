@@ -30,6 +30,7 @@ export interface EdgeRequestContext {
   request: Request;
   env?: UpstashEnv;
   params?: Record<string, string>;
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export interface StoredUserRecord {
