@@ -14,7 +14,7 @@ export interface SupabaseRealtimeConfig {
   broadcastKey: string;
 }
 
-const BROADCAST_TIMEOUT_MS = 1200;
+const BROADCAST_TIMEOUT_MS = 2500;
 
 function readEnvValue(
   contextEnv: UpstashEnv | undefined,
@@ -161,4 +161,66 @@ export async function broadcastSupabaseEvents(
       clearTimeout(timer);
     }
   }
+}
+
+export function runInBackground(
+  context: { waitUntil?: (promise: Promise<unknown>) => void } | undefined,
+  task: () => Promise<unknown>,
+): void {
+  const promise = Promise.resolve()
+    .then(task)
+    .catch(() => {
+      // Non-blocking best-effort background task; never reject unhandled
+    });
+
+  if (context && typeof context.waitUntil === 'function') {
+    try {
+      context.waitUntil(promise);
+    } catch {
+      // Ignore runtimes where waitUntil throws or is unavailable
+    }
+  }
+}
+
+export function broadcastSupabaseEventsInBackground(
+  context:
+    | {
+        env?: UpstashEnv;
+        waitUntil?: (promise: Promise<unknown>) => void;
+      }
+    | undefined,
+  params: {
+    userId: string;
+    partnerId?: string | null;
+    topics?: string[];
+    event: RealtimeBroadcastEvent;
+    actorId?: string;
+    clientId?: string | null;
+    reason?: string;
+    extraPayload?: Record<string, unknown>;
+  },
+): void {
+  if (!getSupabaseRealtimeConfig(context?.env)) {
+    return;
+  }
+
+  runInBackground(context, async () => {
+    const topics =
+      params.topics ??
+      (await getTopicsForUserAndPartner(
+        params.userId,
+        params.partnerId,
+        context?.env,
+      ));
+    if (topics.length === 0) return;
+
+    await broadcastSupabaseEvents(context?.env, {
+      topics,
+      event: params.event,
+      actorId: params.actorId ?? params.userId,
+      clientId: params.clientId,
+      reason: params.reason,
+      extraPayload: params.extraPayload,
+    });
+  });
 }

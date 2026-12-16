@@ -9,9 +9,8 @@ import {
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 import {
-  broadcastSupabaseEvents,
+  broadcastSupabaseEventsInBackground,
   extractClientId,
-  getUserRealtimeTopic,
 } from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
@@ -58,11 +57,10 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       requestedReadAt,
     );
 
-    const userTopic = await getUserRealtimeTopic(auth.user.id, context.env);
-    await broadcastSupabaseEvents(context.env, {
-      topics: [userTopic],
+    broadcastSupabaseEventsInBackground(context, {
+      userId: auth.user.id,
+      partnerId: null,
       event: 'chat:read',
-      actorId: auth.user.id,
       clientId: extractClientId(context.request),
       reason: 'chat:read',
       extraPayload: {

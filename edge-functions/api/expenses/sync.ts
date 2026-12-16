@@ -9,9 +9,8 @@ import {
   type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 import {
-  broadcastSupabaseEvents,
+  broadcastSupabaseEventsInBackground,
   extractClientId,
-  getTopicsForUserAndPartner,
 } from '../../_lib/supabaseRealtime.ts';
 
 export async function onRequestPost(context: EdgeRequestContext): Promise<Response> {
@@ -45,15 +44,10 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     const { syncedCount } = await syncUpstashLocalExpenses(cfg, auth.user, obj.expenses);
     const { expenses, partner } = await listExpensesWithPartner(cfg, auth.user);
     if (syncedCount > 0) {
-      const topics = await getTopicsForUserAndPartner(
-        auth.user.id,
-        partner?.id ?? auth.user.partnerId,
-        context.env,
-      );
-      await broadcastSupabaseEvents(context.env, {
-        topics,
+      broadcastSupabaseEventsInBackground(context, {
+        userId: auth.user.id,
+        partnerId: partner?.id ?? auth.user.partnerId,
         event: 'ledger:changed',
-        actorId: auth.user.id,
         clientId: extractClientId(context.request),
         reason: 'expense:sync',
       });
