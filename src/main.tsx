@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
@@ -66,23 +66,33 @@ class AppErrorBoundary extends React.Component<
 }
 
 const BootstrapApp: React.FC = () => {
+  const fallbackTimerRef = useRef<number | null>(null);
+
+  const handleInitialReady = useCallback(() => {
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+    dismissAppSplash();
+  }, []);
+
   useEffect(() => {
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        dismissAppSplash();
-      });
-    });
+    fallbackTimerRef.current = window.setTimeout(() => {
+      fallbackTimerRef.current = null;
+      dismissAppSplash();
+    }, 5000);
     return () => {
-      window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
     };
   }, []);
 
   return (
     <AppErrorBoundary>
       <ToastProvider>
-        <App />
+        <App onInitialReady={handleInitialReady} />
       </ToastProvider>
     </AppErrorBoundary>
   );

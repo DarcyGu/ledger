@@ -171,7 +171,11 @@ function loadInitialExpenses(): Expense[] {
   return SEED_EXPENSES;
 }
 
-export default function App() {
+interface AppProps {
+  onInitialReady?: () => void;
+}
+
+export default function App({ onInitialReady }: AppProps) {
   const [todayKey, setTodayKey] = useState(() => formatDateKey(new Date()));
   const todayDate = parseDateKey(todayKey);
 
@@ -199,7 +203,10 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
+  const [isInitialBootstrapDone, setIsInitialBootstrapDone] = useState(false);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
+  const onInitialReadyRef = useRef(onInitialReady);
+  onInitialReadyRef.current = onInitialReady;
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
@@ -366,21 +373,47 @@ export default function App() {
       try {
         const me = await fetchCurrentUser();
         if (cancelled) return;
-        setAuthUser(me.user);
-        setPartner(me.partner);
-        const listRes = await fetchExpenses();
+        let initialExpenses: Expense[] = [];
+        let resolvedPartner = me.partner;
+        try {
+          const listRes = await fetchExpenses();
+          if (cancelled) return;
+          initialExpenses = listRes.expenses;
+          resolvedPartner = listRes.partner;
+        } catch {
+          // Keep authenticated session; background sync will retry expenses
+        }
         if (cancelled) return;
-        setCloudExpenses(listRes.expenses);
-        setPartner(listRes.partner);
+        setAuthUser(me.user);
+        setCloudExpenses(initialExpenses);
+        setPartner(resolvedPartner);
         lastCloudSyncAtRef.current = Date.now();
       } catch {
         // Guest mode by default; ignore 401/503 silently
+      } finally {
+        if (!cancelled) {
+          setIsInitialBootstrapDone(true);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isInitialBootstrapDone) return;
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        onInitialReadyRef.current?.();
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [isInitialBootstrapDone]);
 
   const activeExpenses = isCloudMode ? cloudExpenses : localExpenses;
 
