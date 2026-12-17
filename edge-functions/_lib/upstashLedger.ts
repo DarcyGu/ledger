@@ -2,6 +2,7 @@ import { runInBackground } from './supabaseRealtime.ts';
 import { RENEW_BELOW_SECONDS, SESSION_TTL_SECONDS } from './sessionPolicy.ts';
 import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
+  petSenderId,
   MAX_COIN_LEDGER_PAGE_SIZE,
   sanitizePetCoinLedgerEntry,
   sanitizeSharedPetState,
@@ -9,6 +10,8 @@ import {
 } from './petConfig.ts';
 
 export interface UpstashEnv {
+  GEMINI_API_KEY?: string;
+  PET_GEMINI_API_KEY?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
   SESSION_SECRET?: string;
@@ -93,7 +96,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PAIR_CODE_RE = /^[A-Z0-9]{6}$/;
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-function readEnv(contextEnv: UpstashEnv | undefined, key: keyof UpstashEnv): string {
+export function readEnv(contextEnv: UpstashEnv | undefined, key: keyof UpstashEnv): string {
   const fromContext = contextEnv?.[key];
   if (typeof fromContext === 'string' && fromContext.trim()) {
     return fromContext.trim();
@@ -981,7 +984,7 @@ export async function deleteUpstashExpense(
   };
 }
 
-function chatRoomKey(userIdA: string, userIdB: string): string {
+export function chatRoomKey(userIdA: string, userIdB: string): string {
   const [a, b] = [userIdA, userIdB].sort();
   return `ledger:chat:${a}:${b}`;
 }
@@ -1003,6 +1006,7 @@ function parseReadAtValue(raw: unknown): number {
 
 interface StoredChatMessage {
   id: string;
+  senderName?: string;
   senderId: string;
   text?: string;
   share?: ChatSharePayload | null;
@@ -1201,11 +1205,13 @@ export async function listUpstashChatMessages(
         continue;
       }
       const isMine = parsed.senderId === user.id;
+      const isPet = parsed.senderId === petSenderId(user.id, partner.id);
+      if (!isMine && !isPet && parsed.senderId !== partner.id) continue;
       messages.push({
         id: parsed.id,
         senderId: parsed.senderId,
-        senderName: isMine ? user.username : partner.username,
-        senderAvatar: isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
+        senderName: isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
+        senderAvatar: isPet ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
         text: parsed.text,
         share: parsed.share ?? null,

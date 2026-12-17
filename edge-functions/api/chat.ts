@@ -1,3 +1,4 @@
+import { canPreviewDaily } from '../_lib/digestPreview.ts';
 import {
   authenticateUpstashRequest,
   createUpstashChatMessage,
@@ -36,7 +37,8 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
       return jsonResponse({ error: '请先绑定双人共享账号' }, 400);
     }
 
-    return jsonResponse({ messages, partner, lastReadAt }, 200);
+    const canPreviewDigest = canPreviewDaily(context.request, auth.user.username, partner.username);
+    return jsonResponse({ messages, partner, lastReadAt, canPreviewDigest }, 200);
   } catch (err) {
     console.error('[Edge Chat GET] Error:', err);
     return jsonResponse({ error: '读取聊天记录失败，请稍后重试' }, 500);

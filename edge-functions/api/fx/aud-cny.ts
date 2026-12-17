@@ -108,7 +108,7 @@ async function fetchFromFrankfurter(): Promise<FxPayload> {
   };
 }
 
-async function fetchLiveFxRate(): Promise<FxPayload | null> {
+export async function fetchLiveFxRate(): Promise<FxPayload | null> {
   try {
     return await Promise.any([
       fetchFromJsDelivr(),

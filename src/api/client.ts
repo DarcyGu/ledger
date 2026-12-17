@@ -103,7 +103,8 @@ async function requestJson<T>(
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
   const bounded = pet || !options.method || url.startsWith('/api/auth/');
-  const timer = bounded ? setTimeout(() => controller.abort(), pet ? 9000 : 15000) : undefined;
+  const timeoutMs = url === '/api/chat/daily-preview' ? 45000 : bounded ? (pet ? 9000 : 15000) : 0;
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
     const uid = res.headers.get('X-Ledger-User');
@@ -289,6 +290,45 @@ export interface ChatMessagesResponse {
   messages: ChatMessage[];
   partner: PartnerInfo;
   lastReadAt?: number;
+  canPreviewDigest?: boolean;
+}
+
+export interface DailyPreview {
+  day: string;
+  source: 'gemini';
+  message: ChatMessage;
+}
+
+export async function previewDailyApi(token?: string | null): Promise<DailyPreview | null> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'fetch',
+    'X-Client-Id': TAB_CLIENT_ID,
+  };
+  if (verifiedUserId) {
+    headers['X-Ledger-User'] = verifiedUserId;
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const res = await fetch('/api/chat/daily-preview', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      signal: controller.signal,
+    });
+    if (res.status === 204 || !res.ok) return null;
+    const data = await res.json();
+    if (!data || typeof data !== 'object') return null;
+    return data as DailyPreview;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function fetchChatMessagesApi(

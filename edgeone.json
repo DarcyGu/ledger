@@ -1,4 +1,21 @@
 {
   "buildCommand": "npm run build",
-  "outputDirectory": "./dist"
+  "outputDirectory": "./dist",
+  "cloudFunctions": { "nodejs": { "maxDuration": 120 } },
+  "schedules": [
+    {
+      "name": "pet-daily",
+      "cron": "0 0 * * *",
+      "timezone": "Asia/Shanghai",
+      "method": "POST",
+      "path": "/api/cron/pet-daily"
+    },
+    {
+      "name": "pet-daily-recovery",
+      "cron": "5 0 * * *",
+      "timezone": "Asia/Shanghai",
+      "method": "POST",
+      "path": "/api/cron/pet-daily"
+    }
+  ]
 }
