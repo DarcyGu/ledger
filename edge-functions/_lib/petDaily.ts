@@ -1,15 +1,13 @@
 import {
-  expensesHashKey, petRoomKey, redisCmd, userKeyById,
+  expensesHashKey, petRoomKey, readEnv, redisCmd, userKeyById,
   type UpstashConfig, type UpstashEnv,
-} from '../../edge-functions/_lib/upstashLedger.ts';
-import { petSenderId, sanitizeSharedPetState, shiftUtcDateKey } from '../../edge-functions/_lib/petConfig.ts';
-import { fetchLiveFxRate } from '../../edge-functions/api/fx/aud-cny.ts';
+} from './upstashLedger.ts';
+import { petSenderId, sanitizeSharedPetState, shiftUtcDateKey } from './petConfig.ts';
+import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
 import { catComment, summarize } from './petComment.ts';
 
 export type DigestEnv = UpstashEnv & {
-  GEMINI_API_KEY?: string;
-  PET_GEMINI_API_KEY?: string;
   PET_DAILY_CRON_ENABLED?: string;
 };
 
@@ -76,8 +74,8 @@ export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string
   const rate = bills.some(rows => rows.some(item => item.currency === 'AUD')) ? await getRate() : 1;
   const senderId = petSenderId(a, b);
   // Older deployments sometimes use GEMINI_API_KEY for an Ark token.
-  const shared = env.GEMINI_API_KEY || process.env.GEMINI_API_KEY;
-  const key = env.PET_GEMINI_API_KEY || process.env.PET_GEMINI_API_KEY ||
+  const shared = readEnv(env, 'GEMINI_API_KEY');
+  const key = readEnv(env, 'PET_GEMINI_API_KEY') ||
     (shared && /^(AIza|AQ\.)/.test(shared) ? shared : undefined);
   const days: [ReturnType<typeof summarize>, ReturnType<typeof summarize>] = [
     summarize(day, bills[0], pet.budgetsByUser[a], rate),

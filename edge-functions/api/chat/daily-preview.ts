@@ -1,15 +1,16 @@
 import {
-  authenticateUpstashRequest, getUpstashConfig, jsonResponse, redisCmd,
-} from '../../../edge-functions/_lib/upstashLedger.ts';
-import { isPreviewSite, testPair } from '../../../edge-functions/_lib/digestPreview.ts';
+  authenticateUpstashRequest, getUpstashConfig, jsonResponse, redisCmd, verifyMutationOrigin,
+} from '../../_lib/upstashLedger.ts';
+import { isPreviewSite, testPair } from '../../_lib/digestPreview.ts';
 import { beijingDay, buildDaily, type DigestEnv } from '../../_lib/petDaily.ts';
 
 // No schedule lease, scan, sent marker, chat write, or realtime broadcast.
 export async function onRequestPost({ request, env = {} }: { request: Request; env?: DigestEnv }) {
   const denied = () => jsonResponse({ error: '当前账号不支持日报预览' }, 403);
-  if (request.method !== 'POST' || !isPreviewSite(request) ||
-      request.headers.get('origin') !== new URL(request.url).origin ||
-      request.headers.get('x-requested-with') !== 'fetch') return denied();
+  // Check the public hostname at the same edge boundary as GET /api/chat.
+  const origin = request.headers.get('origin');
+  if (request.method !== 'POST' || !isPreviewSite(request) || !verifyMutationOrigin(request) ||
+      (origin && origin !== new URL(request.url).origin)) return denied();
   const cfg = getUpstashConfig(env);
   if (!cfg) return jsonResponse({ error: '云端存储尚未配置' }, 503);
   try {

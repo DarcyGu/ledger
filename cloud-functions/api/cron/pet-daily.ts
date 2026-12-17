@@ -1,7 +1,7 @@
 import { chatRoomKey, getUpstashConfig, redisCmd, type UpstashConfig } from '../../../edge-functions/_lib/upstashLedger.ts';
 import { broadcastSupabaseEvents, getTopicsForUserAndPartner } from '../../../edge-functions/_lib/supabaseRealtime.ts';
 import { isPreviewSite } from '../../../edge-functions/_lib/digestPreview.ts';
-import { beijingDay, buildDaily, checkRoom, dailyKeys, dailyRate, type DigestEnv } from '../../_lib/petDaily.ts';
+import { beijingDay, buildDaily, checkRoom, dailyKeys, dailyRate, type DigestEnv } from '../../../edge-functions/_lib/petDaily.ts';
 
 type Context = { request: Request; env?: DigestEnv };
 

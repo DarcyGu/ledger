@@ -1,5 +1,5 @@
 import { convertToCny } from '../../src/utils/currency.ts';
-import { parsePetBudget } from '../../edge-functions/_lib/petConfig.ts';
+import { parsePetBudget } from './petConfig.ts';
 
 type Bill = { date: string; title: string; amount: number; currency?: 'AUD' | 'CNY' };
 export type Day = ReturnType<typeof summarize>;
@@ -123,7 +123,7 @@ export async function catComment(key: string | undefined, date: string, pair: st
     const controller = new AbortController();
     // This runs in a scheduled job, away from the interactive request path.
     const timeout = setTimeout(() => controller.abort(), 30000);
-    const start = performance.now();
+    const start = Date.now();
     let reason = 'invalid_output';
     try {
       const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
@@ -153,7 +153,7 @@ export async function catComment(key: string | undefined, date: string, pair: st
       reason = controller.signal.aborted ? 'timeout' : 'request_failed';
     }
     finally { clearTimeout(timeout); }
-    console.warn('[pet-daily] Using local commentary', reason, Math.round(performance.now() - start), 'ms');
+    console.warn('[pet-daily] Using local commentary', reason, Date.now() - start, 'ms');
   }
   return { text: fallback(names, days, date), source: days.some(d => d.hasRecord) ? 'fallback' as const : 'empty' as const };
 }

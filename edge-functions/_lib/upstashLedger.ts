@@ -10,6 +10,8 @@ import {
 } from './petConfig.ts';
 
 export interface UpstashEnv {
+  GEMINI_API_KEY?: string;
+  PET_GEMINI_API_KEY?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
   SESSION_SECRET?: string;
@@ -94,7 +96,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PAIR_CODE_RE = /^[A-Z0-9]{6}$/;
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-function readEnv(contextEnv: UpstashEnv | undefined, key: keyof UpstashEnv): string {
+export function readEnv(contextEnv: UpstashEnv | undefined, key: keyof UpstashEnv): string {
   const fromContext = contextEnv?.[key];
   if (typeof fromContext === 'string' && fromContext.trim()) {
     return fromContext.trim();
