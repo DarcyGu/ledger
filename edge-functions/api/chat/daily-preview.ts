@@ -29,6 +29,7 @@ export async function onRequestPost({ request, env = {} }: { request: Request; e
     const message = { ...digest.message, id: 'preview:' + digest.message.id, isMine: false };
     return jsonResponse({ day: yesterday, message, source: digest.source });
   } catch {
-    return jsonResponse({ error: '日报预览生成失败，请稍后重试' }, 503);
+    console.error('[pet-daily] Preview generation failed');
+    return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
   }
 }

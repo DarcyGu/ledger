@@ -54,25 +54,33 @@ test('only the angle rotates, including across a year boundary', () => {
   assert.deepEqual(days[0], days[8]);
   for (const { style } of days) {
     assert.match(style.guide, /简短抓重点/);
-    assert.deepEqual([style.min, style.max], [25, 45]);
+    assert.deepEqual([style.min, style.max], [18, 70]);
   }
 });
 
-test('too long or rambling responses produce a short two-person fallback', async t => {
+test('invalid replies trigger automatic retries and succeed without requiring 本喵 or a 45-char cap', async t => {
   const replies = [
-    '阿甲阿乙本喵' + '喵'.repeat(42),
-    '阿甲的咖啡超了预算。阿乙昨天没花钱。本喵蹭蹭你的好运！',
-    '阿甲阿乙，本喵来啦。',
-    '本喵觉得阿甲超预算啦，阿乙昨天没花钱，爪子借朕踩踩。',
+    '阿甲阿乙' + '喵'.repeat(67),
+    '阿甲阿乙，喵。',
+    '阿甲今天买了咖啡超预算了，阿乙没花钱。',
+    '阿甲咖啡稍微花超了一点点，阿乙倒是很省一分没花，今晚谁多给我加半勺冻干呀？',
   ];
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
-    candidates: [{ finishReason: 'STOP', content: { parts: [{ text: replies.shift() }] } }],
-  }));
-  while (replies.length) {
-    const { text } = await catComment('mock', date, pair, names, [spent, none]);
-    assert.match(text, /阿青.*超预算.*小满没花钱/);
-    assert.ok(Array.from(text).length >= 25 && Array.from(text).length <= 45);
-  }
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: replies.shift() }] } }],
+    });
+  });
+  const result = await catComment('test-key', date, pair, names, [spent, none], {
+    maxAttempts: 4,
+    retryDelayMs: 0,
+  });
+  assert.equal(calls, 4);
+  assert.equal(result.source, 'gemini');
+  assert.ok(Array.from(result.text).length > 35 && Array.from(result.text).length <= 70);
+  assert.doesNotMatch(result.text, /本喵/);
+  assert.match(result.text, /^阿青.*小满/);
 });
 
 test('Gemini gets pseudonyms only, aliases are restored after cleaning the single reply', async t => {
@@ -80,52 +88,68 @@ test('Gemini gets pseudonyms only, aliases are restored after cleaning the singl
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     request = JSON.parse(String(init.body));
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
-      { text: '「阿甲的咖啡把预算挤爆了，\n阿乙没花钱，本喵蹭蹭你的好运！」' },
+      { text: '「阿甲的咖啡把预算挤爆了，\n阿乙没花钱，蹭蹭你的好运！」' },
     ] } }] });
   });
-  const result = await catComment('test', date, pair, names, [spent, none]);
+  const result = await catComment('test', date, pair, names, [spent, none], { retryDelayMs: 0 });
   assert.doesNotMatch(JSON.stringify(request), /阿青|小满|pet:a:b/);
-  assert.equal(request.generationConfig.maxOutputTokens, 160);
+  assert.equal(request.generationConfig.maxOutputTokens, 220);
   assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
   assert.equal(result.source, 'gemini');
-  assert.equal(result.text, '阿青的咖啡把预算挤爆了， 小满没花钱，本喵蹭蹭你的好运！');
+  assert.equal(result.text, '阿青的咖啡把预算挤爆了， 小满没花钱，蹭蹭你的好运！');
 });
 
-test('timeouts and ungrounded comments fall back to verified facts', async t => {
+test('missing or unauthorized keys fail fast without fallback or extra retries', async t => {
+  await assert.rejects(() => catComment(undefined, date, pair, names, [missing, spent]), /API Key/);
+  await assert.rejects(() => catComment('MY_GEMINI_API_KEY', date, pair, names, [missing, spent]), /API Key/);
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => {
-    if (!calls++) throw new Error('timeout');
-    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '昨晚阿甲和阿乙完美过关！' }] } }] });
+    calls++;
+    return new Response('bad key', { status: 403 });
   });
-  for (let i = 0; i < 2; i++) {
-    const { text: comment } = await catComment('mock', date, pair, names, [missing, spent]);
-    assert.match(comment, /阿青还没记账/);
-    assert.match(comment, /小满.*超预算/);
-    assert.doesNotMatch(comment, /昨晚|完美过关/);
-  }
+  await assert.rejects(
+    () => catComment('bad-key', date, pair, names, [spent, none], { maxAttempts: 3, retryDelayMs: 0 }),
+    /http_403/,
+  );
+  assert.equal(calls, 1);
 });
 
-test('rate limits and local timeouts are distinct, without retries or logging private details', async t => {
+test('rate limits, timeouts and invalid outputs retry up to maxAttempts then throw without logging private details', async t => {
   const warnings: unknown[][] = [];
   t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args));
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    if (++calls === 1) return new Response('private details', { status: 429 });
+    calls++;
+    if (calls === 1) return new Response('private details', { status: 429 });
+    if (calls === 2) {
+      return Response.json({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '昨晚阿甲和阿乙完美过关！' }] } }],
+      });
+    }
     return new Promise<Response>((_, reject) => {
       init.signal!.addEventListener('abort', () => reject(new Error('timeout')));
     });
   });
-  const over = summarize(date, [{date, title: '火锅', amount: 136}], 120, 1);
-  const under = summarize(date, [{date, title: '煲仔饭', amount: 60}], 80, 1);
-  const run = () => catComment('mock', date, pair, names, [over, under]);
-  const first = await run();
-  assert.match(first.text, /阿青超预算16块，小满预算还剩20块/);
-  const second = run();
-  t.mock.timers.tick(30000);
-  assert.deepEqual(await second, first);
-  assert.equal(calls, 2);
-  assert.deepEqual(warnings.map(row => row[1]), ['http_429', 'timeout']);
+  const over = summarize(date, [{ date, title: '火锅', amount: 136 }], 120, 1);
+  const under = summarize(date, [{ date, title: '煲仔饭', amount: 60 }], 80, 1);
+  const promise = catComment('mock', date, pair, names, [over, under], {
+    maxAttempts: 3,
+    retryDelayMs: 100,
+    timeoutMs: 2000,
+  });
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  await flush();
+  t.mock.timers.tick(100);
+  await flush();
+  t.mock.timers.tick(200);
+  await flush();
+  t.mock.timers.tick(2000);
+  await assert.rejects(promise, /timeout/);
+  assert.equal(calls, 3);
+  assert.deepEqual(warnings.map(row => row[2]), ['http_429', 'invalid_output', 'timeout']);
   assert.doesNotMatch(JSON.stringify(warnings), /private details|阿青|小满|火锅|煲仔饭/);
 });
 
@@ -252,4 +276,35 @@ test('manual preview is restricted to the test site, test login and paired test 
       assert.doesNotMatch(call[1], /RPUSH|LTRIM|\bSET\b|SCAN|ledger:digest/);
     }
   }
+});
+
+test('preview generation failures stay on the server without returning error payloads to the frontend', async t => {
+  const origin = 'https://ledger-45ghsawf.edgeone.dev';
+  const env = { UPSTASH_REDIS_REST_URL: 'https://redis.invalid', UPSTASH_REDIS_REST_TOKEN: 'mock', PET_GEMINI_API_KEY: 'mock' };
+  const serverErrors: unknown[][] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => serverErrors.push(args));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T18:00:00Z') });
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const data = JSON.parse(String(init.body));
+    if (url.endsWith('/pipeline')) {
+      return Response.json([{ result: JSON.stringify({ userId: 'b' }) },
+        { result: JSON.stringify({ id: 'b', username: 'test', partnerId: 'a' }) }]);
+    }
+    if (url === env.UPSTASH_REDIS_REST_URL) {
+      if (data[0] === 'SET') return Response.json({ result: 'OK' });
+      return Response.json({ result: [JSON.stringify({ name: '小瑶' }), 'test1', 'test', [], []] });
+    }
+    return new Response('invalid api key', { status: 403 });
+  });
+  const response = await preview({
+    request: new Request(origin + '/api/chat/daily-preview', {
+      method: 'POST',
+      headers: { origin, 'x-requested-with': 'fetch', cookie: 'daxi_session=b.' + 'z'.repeat(43) },
+    }),
+    env,
+  });
+  assert.equal(response.status, 204);
+  assert.equal(await response.text(), '');
+  assert.equal(serverErrors.length, 1);
+  assert.match(String(serverErrors[0][0]), /Preview generation failed/);
 });

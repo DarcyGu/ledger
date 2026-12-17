@@ -14,7 +14,7 @@ interface ChatModalProps {
   isLoading: boolean;
   myAvatar: string | null;
   partner: PartnerInfo;
-  onPreviewDaily?: () => Promise<DailyPreview>;
+  onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: { text: string }) => Promise<void>;
 }
 
@@ -61,12 +61,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!onPreviewDaily || previewing) return;
     const run = ++previewRun.current;
     setPreviewing(true);
-    setSendError(null);
     try {
       const result = await onPreviewDaily();
-      if (previewRun.current === run) setPreview(result);
-    } catch (error) {
-      if (previewRun.current === run) setSendError(error instanceof Error ? error.message : '日报预览失败');
+      if (previewRun.current === run && result) setPreview(result);
+    } catch {
+      // Errors stay in server logs; never display preview failures in the UI.
     } finally {
       if (previewRun.current === run) setPreviewing(false);
     }
@@ -217,9 +216,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     <div key={msg.id} className="space-y-2">
                       {preview?.message === msg ? (
                         <div role="status" className="text-center text-xs text-emerald-300 py-1">
-                          {preview.day.slice(5).replace('-', '/')} · 仅自己可见 · {
-                            preview.source === 'gemini' ? 'Gemini' : preview.source === 'empty' ? '双方未记账' : '备用文案'
-                          }
+                          {preview.day.slice(5).replace('-', '/')} · 仅自己可见 · Gemini
                         </div>
                       ) : showTimestamp && (
                         <div className="text-center text-[11px] font-num text-slate-400 py-1">

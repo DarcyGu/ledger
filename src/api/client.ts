@@ -295,12 +295,40 @@ export interface ChatMessagesResponse {
 
 export interface DailyPreview {
   day: string;
-  source: 'gemini' | 'fallback' | 'empty';
+  source: 'gemini';
   message: ChatMessage;
 }
 
-export function previewDailyApi(token?: string | null) {
-  return requestJson<DailyPreview>('/api/chat/daily-preview', { method: 'POST' }, token);
+export async function previewDailyApi(token?: string | null): Promise<DailyPreview | null> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'fetch',
+    'X-Client-Id': TAB_CLIENT_ID,
+  };
+  if (verifiedUserId) {
+    headers['X-Ledger-User'] = verifiedUserId;
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const res = await fetch('/api/chat/daily-preview', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      signal: controller.signal,
+    });
+    if (res.status === 204 || !res.ok) return null;
+    const data = await res.json();
+    if (!data || typeof data !== 'object') return null;
+    return data as DailyPreview;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function fetchChatMessagesApi(
