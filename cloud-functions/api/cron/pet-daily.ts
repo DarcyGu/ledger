@@ -26,14 +26,42 @@ async function postRoom(cfg: UpstashConfig, env: DigestEnv, day: string, a: stri
   });
 }
 
+function safeEqual(a: string, b: string) {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
 // The HTTP request cannot choose a time, pair, message or prompt. Only the
 // server clock and the single shared Redis lease can authorize a due run.
 export async function onRequestPost({ request, env = {} }: Context) {
   const { yesterday: day, time } = beijingDay(new Date());
   const empty = (status = 204) => new Response(null, { status, headers: { 'Cache-Control': 'no-store' } });
   // Test deployments can share a database with production. Posting is opt-in.
-  const enabled = env.PET_DAILY_CRON_ENABLED ?? process.env.PET_DAILY_CRON_ENABLED;
-  if (enabled !== '1' || isPreviewSite(request) || !/^00:0[0156]$/.test(time) || request.method !== 'POST') return empty(404);
+  const enabled = (env.PET_DAILY_CRON_ENABLED ?? process.env.PET_DAILY_CRON_ENABLED)?.trim();
+  const manualSecret = (env.PET_DAILY_MANUAL_SECRET ?? process.env.PET_DAILY_MANUAL_SECRET)?.trim();
+  const authHeader = request.headers.get('authorization')?.trim() ?? '';
+  const bearerToken = /^Bearer\s+(.+)$/i.test(authHeader)
+    ? authHeader.replace(/^Bearer\s+/i, '').trim()
+    : '';
+  const providedSecret = request.headers.get('x-cron-secret')?.trim() || bearerToken;
+  const isManualTrigger = Boolean(
+    manualSecret && !manualSecret.startsWith('MY_') && providedSecret && safeEqual(providedSecret, manualSecret),
+  );
+  if (
+    enabled !== '1' ||
+    isPreviewSite(request) ||
+    request.method !== 'POST' ||
+    (!/^00:0[0156]$/.test(time) && !isManualTrigger)
+  ) {
+    return empty(404);
+  }
   const cfg = getUpstashConfig(env);
   if (!cfg) return empty(503);
   const lease = 'ledger:digest:run:' + day;

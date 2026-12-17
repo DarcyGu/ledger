@@ -9,6 +9,7 @@ import { catComment, summarize } from './petComment.ts';
 
 export type DigestEnv = UpstashEnv & {
   PET_DAILY_CRON_ENABLED?: string;
+  PET_DAILY_MANUAL_SECRET?: string;
 };
 
 export function beijingDay(now: Date) {

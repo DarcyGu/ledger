@@ -181,6 +181,57 @@ test('Shanghai midnight and recovery target the previous ledger date; outside ca
   assert.deepEqual(calls[1], calls[0]);
 });
 
+test('manual recovery trigger works outside midnight window only with a valid secret on production', async t => {
+  const env = {
+    PET_DAILY_CRON_ENABLED: '1',
+    PET_DAILY_MANUAL_SECRET: 'super-secret-recovery-token',
+    UPSTASH_REDIS_REST_URL: 'https://redis.invalid',
+    UPSTASH_REDIS_REST_TOKEN: 'mock',
+  };
+  const calls: string[][] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json({ result: null });
+  });
+  // 00:10 Asia/Shanghai on 2027-01-01 -> targets 2026-12-31
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T16:10:00Z') });
+  const prodUrl = 'https://example.invalid/api/cron/pet-daily?date=2000-01-01';
+  assert.equal((await onRequestPost({ env, request: new Request(prodUrl, { method: 'POST' }) })).status, 404);
+  assert.equal((await onRequestPost({
+    env,
+    request: new Request(prodUrl, { method: 'POST', headers: { authorization: 'Bearer wrong-token' } }),
+  })).status, 404);
+  assert.equal((await onRequestPost({
+    env: { ...env, PET_DAILY_MANUAL_SECRET: 'MY_SECRET' },
+    request: new Request(prodUrl, { method: 'POST', headers: { authorization: 'Bearer MY_SECRET' } }),
+  })).status, 404);
+  assert.equal((await onRequestPost({
+    env,
+    request: new Request('https://ledger-45ghsawf.edgeone.dev/api/cron/pet-daily', {
+      method: 'POST',
+      headers: { authorization: 'Bearer super-secret-recovery-token' },
+    }),
+  })).status, 404);
+  assert.equal(calls.length, 0);
+
+  assert.equal((await onRequestPost({
+    env,
+    request: new Request(prodUrl, {
+      method: 'POST',
+      headers: { authorization: 'Bearer super-secret-recovery-token' },
+    }),
+  })).status, 204);
+  assert.equal((await onRequestPost({
+    env,
+    request: new Request(prodUrl, {
+      method: 'POST',
+      headers: { 'x-cron-secret': 'super-secret-recovery-token' },
+    }),
+  })).status, 204);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], ['SET', 'ledger:digest:run:2026-12-31', 'busy', 'NX', 'EX', 150]);
+});
+
 test('the cat has a separate name and portrait for both readers, unrelated senders are ignored', async t => {
   const stored = { id: 'pet:a:b:daily:' + date, senderId: pair, senderName: '麻薯', text: '本喵来啦', createdAt: new Date().toISOString() };
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
