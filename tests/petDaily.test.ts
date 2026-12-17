@@ -60,7 +60,7 @@ test('only the angle rotates, including across a year boundary', () => {
 
 test('invalid replies trigger automatic retries and succeed without requiring 本喵 or a 45-char cap', async t => {
   const replies = [
-    '阿甲阿乙' + '喵'.repeat(67),
+    '阿甲买了咖啡超了，阿乙没花钱，他俩谁来给我喂冻干？',
     '阿甲阿乙，喵。',
     '阿甲今天买了咖啡超预算了，阿乙没花钱。',
     '阿甲咖啡稍微花超了一点点，阿乙倒是很省一分没花，今晚谁多给我加半勺冻干呀？',

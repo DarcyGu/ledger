@@ -5,7 +5,20 @@ import App from './App.tsx';
 import { ToastProvider } from './components/BottomToast';
 
 if (import.meta.env.PROD) {
-  registerSW({ immediate: true });
+  const updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      void updateSW(true);
+    },
+    onRegisteredSW(_swUrl, r) {
+      if (!r) return;
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          void r.update();
+        }
+      });
+    },
+  });
 } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   void navigator.serviceWorker
     .getRegistrations()
