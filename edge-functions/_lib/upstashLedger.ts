@@ -2,6 +2,7 @@ import { runInBackground } from './supabaseRealtime.ts';
 import { RENEW_BELOW_SECONDS, SESSION_TTL_SECONDS } from './sessionPolicy.ts';
 import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
+  petSenderId,
   MAX_COIN_LEDGER_PAGE_SIZE,
   sanitizePetCoinLedgerEntry,
   sanitizeSharedPetState,
@@ -981,7 +982,7 @@ export async function deleteUpstashExpense(
   };
 }
 
-function chatRoomKey(userIdA: string, userIdB: string): string {
+export function chatRoomKey(userIdA: string, userIdB: string): string {
   const [a, b] = [userIdA, userIdB].sort();
   return `ledger:chat:${a}:${b}`;
 }
@@ -1003,6 +1004,7 @@ function parseReadAtValue(raw: unknown): number {
 
 interface StoredChatMessage {
   id: string;
+  senderName?: string;
   senderId: string;
   text?: string;
   share?: ChatSharePayload | null;
@@ -1201,11 +1203,13 @@ export async function listUpstashChatMessages(
         continue;
       }
       const isMine = parsed.senderId === user.id;
+      const isPet = parsed.senderId === petSenderId(user.id, partner.id);
+      if (!isMine && !isPet && parsed.senderId !== partner.id) continue;
       messages.push({
         id: parsed.id,
         senderId: parsed.senderId,
-        senderName: isMine ? user.username : partner.username,
-        senderAvatar: isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
+        senderName: isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
+        senderAvatar: isPet ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
         text: parsed.text,
         share: parsed.share ?? null,

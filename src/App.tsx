@@ -25,6 +25,7 @@ import {
   loginAccount,
   logoutAccount,
   markChatReadApi,
+  previewDailyApi,
   registerAccount,
   sendChatMessageApi,
   setPartnerBudgetApi,
@@ -57,6 +58,7 @@ import type {
   OwnerFilter,
   PartnerInfo,
 } from './types/expense';
+import { petSenderId } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
@@ -231,6 +233,7 @@ export default function App({ onInitialReady }: AppProps) {
   const [isStreakOpen, setIsStreakOpen] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [canPreviewDigest, setCanPreviewDigest] = useState(false);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
   const { petState, isLoadingPet, petLoadFailed, refreshPet, acceptPet, commitPet } =
@@ -601,6 +604,7 @@ export default function App({ onInitialReady }: AppProps) {
 
   useEffect(() => {
     lastSyncedReadAtRef.current = 0;
+    setCanPreviewDigest(false);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
       setChatMessages([]);
       setIsChatOpen(false);
@@ -620,6 +624,7 @@ export default function App({ onInitialReady }: AppProps) {
     fetchChatMessagesApi(authToken)
       .then((res) => {
         if (cancelled) return;
+        setCanPreviewDigest(res.canPreviewDigest === true);
         setChatMessages((prev) => mergeChatMessages(prev, res.messages));
         if (typeof res.lastReadAt === 'number' && res.lastReadAt > 0) {
           applyServerReadAt(res.lastReadAt);
@@ -682,6 +687,7 @@ export default function App({ onInitialReady }: AppProps) {
           if (snapshot.pet === undefined) void refreshPet();
           void fetchChatMessagesApi(authToken).then(res => {
             if (sessionEpoch.current !== epoch || partnerRef.current?.id !== pid) return;
+            setCanPreviewDigest(res.canPreviewDigest === true);
             setChatMessages(prev => mergeChatMessages(prev, res.messages));
             applyServerReadAt(res.lastReadAt);
           }).catch(() => {});
@@ -798,19 +804,15 @@ export default function App({ onInitialReady }: AppProps) {
             ) {
               return;
             }
-            if (
-              incoming.senderId !== me.id &&
-              incoming.senderId !== currentPartner.id
-            ) {
+            const isPet = incoming.senderId === petSenderId(me.id, currentPartner.id);
+            if (!isPet && incoming.senderId !== me.id && incoming.senderId !== currentPartner.id) {
               return;
             }
             const isMine = incoming.senderId === me.id;
             const normalized: ChatMessage = {
               ...incoming,
               isMine,
-              senderAvatar: isMine
-                ? (me.avatar ?? null)
-                : (currentPartner.avatar ?? null),
+              senderAvatar: isPet ? null : isMine ? (me.avatar ?? null) : (currentPartner.avatar ?? null),
             };
             setChatMessages((prev) => {
               if (prev.some((item) => item.id === normalized.id)) {
@@ -1572,12 +1574,14 @@ export default function App({ onInitialReady }: AppProps) {
 
       {!inPetRoom && isCloudMode && authUser && partner && (
         <ChatModal
+          key={authUser.id + ':' + partner.id}
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
           messages={chatMessages}
           isLoading={isLoadingChat}
           myAvatar={authUser.avatar ?? null}
           partner={partner}
+          onPreviewDaily={canPreviewDigest ? () => previewDailyApi(authToken) : undefined}
           onSendMessage={handleSendChatMessage}
         />
       )}

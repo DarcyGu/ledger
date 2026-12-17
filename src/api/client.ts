@@ -103,7 +103,8 @@ async function requestJson<T>(
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
   const bounded = pet || !options.method || url.startsWith('/api/auth/');
-  const timer = bounded ? setTimeout(() => controller.abort(), pet ? 9000 : 15000) : undefined;
+  const timeoutMs = url === '/api/chat/daily-preview' ? 45000 : bounded ? (pet ? 9000 : 15000) : 0;
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
     const uid = res.headers.get('X-Ledger-User');
@@ -289,6 +290,17 @@ export interface ChatMessagesResponse {
   messages: ChatMessage[];
   partner: PartnerInfo;
   lastReadAt?: number;
+  canPreviewDigest?: boolean;
+}
+
+export interface DailyPreview {
+  day: string;
+  source: 'gemini' | 'fallback' | 'empty';
+  message: ChatMessage;
+}
+
+export function previewDailyApi(token?: string | null) {
+  return requestJson<DailyPreview>('/api/chat/daily-preview', { method: 'POST' }, token);
 }
 
 export function fetchChatMessagesApi(

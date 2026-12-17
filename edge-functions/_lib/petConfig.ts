@@ -49,6 +49,11 @@ export interface PetCoinLedgerEntry {
   createdAt: string;
 }
 
+// Reserved sender identity for pet-authored chat, stable across renames.
+export function petSenderId(a: string, b: string) {
+  return 'pet:' + [a, b].sort().join(':');
+}
+
 export interface SharedPetState {
   revision?: number;
   name: string;

@@ -14,6 +14,7 @@ export {
   PET_CATALOG,
   PET_CATALOG_MAP,
   PET_SPECIES,
+  petSenderId,
   computePetLevel,
   getExpRequiredForLevel,
   normalizePetName,

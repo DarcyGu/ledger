@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Send, X } from 'lucide-react';
+import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
@@ -13,6 +14,7 @@ interface ChatModalProps {
   isLoading: boolean;
   myAvatar: string | null;
   partner: PartnerInfo;
+  onPreviewDaily?: () => Promise<DailyPreview>;
   onSendMessage: (payload: { text: string }) => Promise<void>;
 }
 
@@ -39,6 +41,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   isLoading,
   myAvatar,
   partner,
+  onPreviewDaily,
   onSendMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -48,11 +51,34 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [draftText, setDraftText] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<DailyPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const previewRun = useRef(0);
+  // Keep the temporary bubble out of the app's chat history and read receipts.
+  const visibleMessages = preview ? [...messages, preview.message] : messages;
+
+  const previewDaily = async () => {
+    if (!onPreviewDaily || previewing) return;
+    const run = ++previewRun.current;
+    setPreviewing(true);
+    setSendError(null);
+    try {
+      const result = await onPreviewDaily();
+      if (previewRun.current === run) setPreview(result);
+    } catch (error) {
+      if (previewRun.current === run) setSendError(error instanceof Error ? error.message : '日报预览失败');
+    } finally {
+      if (previewRun.current === run) setPreviewing(false);
+    }
+  };
 
   useBodyScrollLock(isOpen);
 
   useEffect(() => {
     if (!isOpen) {
+      previewRun.current++;
+      setPreview(null);
+      setPreviewing(false);
       setSendError(null);
       return;
     }
@@ -73,7 +99,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       el.scrollTop = el.scrollHeight;
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [isOpen, messages.length]);
+  }, [isOpen, messages.length, preview]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -151,6 +177,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 </div>
               </div>
 
+              {onPreviewDaily && (
+                <button type="button" onClick={previewDaily} disabled={previewing}
+                  className="ml-auto shrink-0 min-h-[44px] px-2 text-sm font-medium text-emerald-300 disabled:opacity-60">
+                  {previewing ? '生成中…' : preview ? '重新预览' : '预览日报'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -166,23 +198,30 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               ref={scrollRef}
               className="flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4 py-4 space-y-3"
             >
-              {isLoading && messages.length === 0 ? (
+              {isLoading && visibleMessages.length === 0 ? (
                 <div className="py-16 text-center text-xs text-slate-400">
                   正在加载消息...
                 </div>
               ) : (
-                messages.map((msg, idx) => {
-                  const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                visibleMessages.map((msg, idx) => {
+                  const prevMsg = idx > 0 ? visibleMessages[idx - 1] : null;
                   const showTimestamp =
                     !prevMsg ||
                     new Date(msg.createdAt).getTime() -
                       new Date(prevMsg.createdAt).getTime() >
                       5 * 60 * 1000;
+                  const isPet = msg.senderId.startsWith('pet:');
                   const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
 
                   return (
                     <div key={msg.id} className="space-y-2">
-                      {showTimestamp && (
+                      {preview?.message === msg ? (
+                        <div role="status" className="text-center text-xs text-emerald-300 py-1">
+                          {preview.day.slice(5).replace('-', '/')} · 仅自己可见 · {
+                            preview.source === 'gemini' ? 'Gemini' : preview.source === 'empty' ? '双方未记账' : '备用文案'
+                          }
+                        </div>
+                      ) : showTimestamp && (
                         <div className="text-center text-[11px] font-num text-slate-400 py-1">
                           {formatMessageTime(msg.createdAt)}
                         </div>
@@ -193,7 +232,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                           msg.isMine ? 'flex-row-reverse' : 'flex-row'
                         }`}
                       >
-                        {avatarSrc ? (
+                        {isPet ? (
+                          <svg
+                            role="img"
+                            aria-label="暹罗猫"
+                            viewBox="2 -48 486 486"
+                            className="w-8 h-8 shrink-0 mt-0.5 rounded-full bg-[#fff0dd] overflow-hidden"
+                          >
+                            <image href="/assets/siamese/seal-point.png" width="512" height="768" />
+                          </svg>
+                        ) : avatarSrc ? (
                           <img
                             src={avatarSrc}
                             alt={msg.senderName}
@@ -209,6 +257,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                             msg.isMine ? 'items-end' : 'items-start'
                           }`}
                         >
+                          {isPet && <span className="text-xs text-slate-400 break-all">{msg.senderName}</span>}
                           {msg.share && <LedgerShareCard share={msg.share} />}
 
                           {msg.text && (
