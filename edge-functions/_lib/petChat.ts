@@ -1,7 +1,7 @@
 import {
   authenticateUpstashRequest, authorizeRoom, chatReadKey, chatRoomKey, expensesHashKey,
-  jsonResponse, petRoomKey, redisCmd, sessionKey, sessionLookup, sha256Hex, userKeyById,
-  validateChatMessagePayload, validateExpensePayload, type ChatMessageRecord, type EdgeRequestContext, type UpstashConfig,
+  jsonResponse, petRoomKey, readEnv, redisCmd, sessionKey, sessionLookup, sha256Hex, userKeyById,
+  validateChatMessagePayload, validateExpensePayload, type ChatMessageRecord, type EdgeRequestContext, type UpstashConfig, type UpstashEnv,
 } from './upstashLedger.ts';
 import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, getUserRealtimeTopic, runInBackground } from './supabaseRealtime.ts';
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
@@ -560,22 +560,15 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
       ]);
     });
     if (sent.petPending) runInBackground(ctx, async () => {
-      try {
-        await generate(cfg, ctx, [...base, room, pending], me, partner, sent, address.body, day ?? createdAt.slice(0, 10));
-      } catch (error) {
-        const code = error instanceof Error ? error.message : '';
-        const safeCode = /^(http_\d+|missing_key|location_unsupported|invalid_output|incomplete|timeout|network_error|quota_exhausted|rate_limited)$/.test(code)
-          ? code
-          : 'request_failed';
-        console.warn('[pet-chat]', safeCode);
-        const failValue = safeCode === 'http_429' ? `failed:${sent.id}` : `failed:${sent.id}:${safeCode}`;
-        await redisCmd(cfg, 'EVAL', `
-          if redis.call('GET', KEYS[1]) == ARGV[1] then
-            redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)
-          end
-          return 1
-        `, 1, pending, sent.id, failValue);
-      }
+      const job: PetReplyJobPayload = {
+        tokenHash: lookup.tokenHash,
+        me,
+        partner,
+        input: sent,
+        question: address.body,
+        day: day ?? createdAt.slice(0, 10),
+      };
+      await dispatchPetReply(cfg, ctx, job);
     });
   }
   const recorded = result.expenses?.map(item => ({ ...item, ownerName: name, userId: uid, isMine: true }));
@@ -585,4 +578,196 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
     expense: recorded?.length === 1 ? recorded[0] : undefined,
     expenses: recorded && recorded.length > 1 ? recorded : undefined,
   }, 201);
+}
+
+export interface PetReplyJobPayload {
+  tokenHash: string;
+  me: Person;
+  partner: Person;
+  input: ChatMessageRecord;
+  question: string;
+  day: string;
+}
+
+const PET_REPLY_TS_HEADER = 'x-pet-reply-ts';
+const PET_REPLY_SIG_HEADER = 'x-pet-reply-sig';
+const PET_REPLY_MAX_SKEW_MS = 2 * 60 * 1000;
+const PET_REPLY_DISPATCH_TIMEOUT_MS = 40_000;
+const SAFE_ERROR_CODE_RE = /^(http_\d+|missing_key|location_unsupported|invalid_output|incomplete|timeout|network_error|quota_exhausted|rate_limited)$/;
+
+function petReplySigningSecret(env?: UpstashEnv): string {
+  return readEnv(env, 'SESSION_SECRET') || readEnv(env, 'UPSTASH_REDIS_REST_TOKEN');
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function safeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function canonicalPetReplyMessage(ts: string, job: Pick<PetReplyJobPayload, 'me' | 'partner' | 'input' | 'tokenHash'>): string {
+  return `${ts}:${job.me.id}:${job.partner.id}:${job.input.id}:${job.tokenHash}`;
+}
+
+export async function signPetReplyRequest(
+  env: UpstashEnv | undefined,
+  job: Pick<PetReplyJobPayload, 'me' | 'partner' | 'input' | 'tokenHash'>,
+  ts = String(Date.now()),
+): Promise<{ ts: string; sig: string } | null> {
+  const secret = petReplySigningSecret(env);
+  if (!secret) return null;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const digest = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(canonicalPetReplyMessage(ts, job)));
+  return { ts, sig: bytesToHex(new Uint8Array(digest)) };
+}
+
+export async function verifyPetReplyRequest(
+  env: UpstashEnv | undefined,
+  headers: Headers,
+  job: Pick<PetReplyJobPayload, 'me' | 'partner' | 'input' | 'tokenHash'>,
+  nowMs = Date.now(),
+): Promise<boolean> {
+  const ts = headers.get(PET_REPLY_TS_HEADER)?.trim() ?? '';
+  const sig = headers.get(PET_REPLY_SIG_HEADER)?.trim() ?? '';
+  if (!/^\d{13}$/.test(ts) || !/^[0-9a-f]{64}$/.test(sig)) return false;
+  const tsNum = Number(ts);
+  if (!Number.isFinite(tsNum) || Math.abs(nowMs - tsNum) > PET_REPLY_MAX_SKEW_MS) return false;
+  const expected = await signPetReplyRequest(env, job, ts);
+  return Boolean(expected && safeEqualString(sig, expected.sig));
+}
+
+export function validatePetReplyJobPayload(raw: unknown): PetReplyJobPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const tokenHash = typeof obj.tokenHash === 'string' && /^[0-9a-f]{64}$/.test(obj.tokenHash) ? obj.tokenHash : '';
+  const me = obj.me as Record<string, unknown> | undefined;
+  const partner = obj.partner as Record<string, unknown> | undefined;
+  const input = obj.input as Record<string, unknown> | undefined;
+  const question = typeof obj.question === 'string' ? obj.question.slice(0, 500) : null;
+  const day = typeof obj.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.day) ? obj.day : '';
+  if (!tokenHash || !day || question === null || !me || !partner || !input) return null;
+  const meId = typeof me.id === 'string' && /^[\w-]{1,64}$/.test(me.id) ? me.id : '';
+  const meName = typeof me.username === 'string' && me.username.trim() ? me.username.slice(0, 64) : '';
+  const pId = typeof partner.id === 'string' && /^[\w-]{1,64}$/.test(partner.id) ? partner.id : '';
+  const pName = typeof partner.username === 'string' && partner.username.trim() ? partner.username.slice(0, 64) : '';
+  const msgId = typeof input.id === 'string' && /^msg-[\da-f-]{36}$/.test(input.id) ? input.id : '';
+  const createdAt = typeof input.createdAt === 'string' && Number.isFinite(Date.parse(input.createdAt)) ? input.createdAt : '';
+  if (!meId || !meName || !pId || !pName || meId === pId || !msgId || !createdAt) return null;
+  return {
+    tokenHash,
+    me: { id: meId, username: meName },
+    partner: { id: pId, username: pName },
+    input: {
+      id: msgId,
+      senderId: meId,
+      senderName: meName,
+      isMine: false,
+      text: typeof input.text === 'string' ? input.text.slice(0, 500) : undefined,
+      createdAt,
+    },
+    question,
+    day,
+  };
+}
+
+async function markPetReplyFailed(cfg: UpstashConfig, pendingKey: string, messageId: string, safeCode: string) {
+  const failValue = safeCode === 'http_429' ? `failed:${messageId}` : `failed:${messageId}:${safeCode}`;
+  await redisCmd(cfg, 'EVAL', `
+    if redis.call('GET', KEYS[1]) == ARGV[1] then
+      redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)
+    end
+    return 1
+  `, 1, pendingKey, messageId, failValue);
+}
+
+export async function runPetReplyJob(
+  cfg: UpstashConfig,
+  ctx: EdgeRequestContext,
+  job: PetReplyJobPayload,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const room = chatRoomKey(job.me.id, job.partner.id);
+  const pending = room + ':pending';
+  const keys = [
+    sessionKey(job.tokenHash),
+    userKeyById(job.me.id),
+    userKeyById(job.partner.id),
+    petRoomKey(job.me.id, job.partner.id),
+    room,
+    pending,
+  ];
+  try {
+    await generate(cfg, ctx, keys, job.me, job.partner, job.input, job.question, job.day);
+    return { ok: true };
+  } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    const safeCode = SAFE_ERROR_CODE_RE.test(code) ? code : 'request_failed';
+    console.warn('[pet-chat]', safeCode);
+    await markPetReplyFailed(cfg, pending, job.input.id, safeCode);
+    return { ok: false, reason: safeCode };
+  }
+}
+
+function shouldRunPetReplyLocally(url: URL): boolean {
+  return url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname.endsWith('.invalid');
+}
+
+async function dispatchPetReply(cfg: UpstashConfig, ctx: EdgeRequestContext, job: PetReplyJobPayload): Promise<void> {
+  const cloudUrl = new URL('/api/internal/pet-reply', ctx.request.url);
+  if (shouldRunPetReplyLocally(cloudUrl)) {
+    await runPetReplyJob(cfg, ctx, job);
+    return;
+  }
+  const signed = await signPetReplyRequest(ctx.env, job);
+  if (!signed) {
+    await runPetReplyJob(cfg, ctx, job);
+    return;
+  }
+  const pendingKey = chatRoomKey(job.me.id, job.partner.id) + ':pending';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PET_REPLY_DISPATCH_TIMEOUT_MS);
+  try {
+    const resp = await fetch(cloudUrl.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-requested-with': 'fetch',
+        [PET_REPLY_TS_HEADER]: signed.ts,
+        [PET_REPLY_SIG_HEADER]: signed.sig,
+      },
+      body: JSON.stringify(job),
+      signal: controller.signal,
+    });
+    if (resp.status === 404 || resp.status === 405) {
+      console.warn('[pet-chat] cloud function unavailable, falling back', resp.status);
+      await runPetReplyJob(cfg, ctx, job);
+      return;
+    }
+    if (!resp.ok) {
+      const safeCode = `http_${resp.status}`;
+      console.warn('[pet-chat] cloud dispatch failed', safeCode);
+      await markPetReplyFailed(cfg, pendingKey, job.input.id, safeCode);
+    }
+  } catch (err) {
+    const safeCode = controller.signal.aborted ? 'timeout' : 'network_error';
+    console.warn('[pet-chat] cloud dispatch error', safeCode, err instanceof Error ? err.name : '');
+    await markPetReplyFailed(cfg, pendingKey, job.input.id, safeCode);
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -11,6 +11,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import { ChatModal, computeUnreadChatState, petExitNotices, petReplyStaggerMs } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
+import {
+  sendRoomMessage,
+  signPetReplyRequest,
+  validatePetReplyJobPayload,
+  verifyPetReplyRequest,
+} from '../edge-functions/_lib/petChat.ts';
+import { onRequestPost as internalPetReply } from '../cloud-functions/api/internal/pet-reply.ts';
+import type { UpstashConfig } from '../edge-functions/_lib/upstashLedger.ts';
 
 function parsePetExpense(body: string, mentioned: boolean, audMode: boolean) {
   const items = parsePetBooking(body, mentioned, audMode)?.items;
@@ -768,6 +776,229 @@ test('summarizeGeminiError extracts status/reason/message, redacts keys, and ask
   await assert.rejects(() => askPet('AQ.testkey1234567890', baseCtx, Date.now()), { message: 'location_unsupported' });
   assert.ok(warns.some(args => args[0] === '[pet-chat] Gemini error' && args[1] === 400 && /FAILED_PRECONDITION/.test(String(args[3]))));
 });
+
+test('pet reply HMAC signing, verification, and payload validation enforce integrity and freshness', async () => {
+  const env = { SESSION_SECRET: 'super-secret-signing-key' };
+  const tokenHash = 'a'.repeat(64);
+  const msgId = 'msg-12345678-1234-4234-8234-123456789012';
+  const rawJob = {
+    tokenHash,
+    me: { id: 'u1', username: '阿青' },
+    partner: { id: 'u2', username: '小满' },
+    input: {
+      id: msgId,
+      senderId: 'evil-spoof',
+      senderName: 'Spoof',
+      isMine: true,
+      text: '@麻薯 在吗',
+      createdAt: '2026-12-18T12:00:00.000Z',
+    },
+    question: '在吗',
+    day: '2026-12-18',
+  };
+
+  const validated = validatePetReplyJobPayload(rawJob);
+  assert.ok(validated);
+  assert.equal(validated.input.senderId, 'u1');
+  assert.equal(validated.input.senderName, '阿青');
+  assert.equal(validated.input.isMine, false);
+
+  assert.equal(validatePetReplyJobPayload({ ...rawJob, tokenHash: 'short' }), null);
+  assert.equal(validatePetReplyJobPayload({ ...rawJob, partner: { id: 'u1', username: '阿青' } }), null);
+  assert.equal(validatePetReplyJobPayload({ ...rawJob, day: '2026/12/18' }), null);
+  assert.equal(validatePetReplyJobPayload({ ...rawJob, input: { ...rawJob.input, id: 'bad-id' } }), null);
+  assert.equal(validatePetReplyJobPayload({ ...rawJob, input: { ...rawJob.input, createdAt: 'not-a-date' } }), null);
+
+  const nowMs = 1_766_059_200_000;
+  assert.equal(await signPetReplyRequest({}, validated, String(nowMs)), null);
+  const signed = await signPetReplyRequest(env, validated, String(nowMs));
+  assert.ok(signed);
+
+  const goodHeaders = new Headers({
+    'x-pet-reply-ts': signed.ts,
+    'x-pet-reply-sig': signed.sig,
+  });
+  assert.equal(await verifyPetReplyRequest(env, goodHeaders, validated, nowMs), true);
+
+  // Tampered signature, tokenHash, user id, or expired timestamp must fail.
+  const flippedChar = signed.sig[0] === '0' ? '1' : '0';
+  const badSigHeaders = new Headers({
+    'x-pet-reply-ts': signed.ts,
+    'x-pet-reply-sig': flippedChar + signed.sig.slice(1),
+  });
+  assert.equal(await verifyPetReplyRequest(env, badSigHeaders, validated, nowMs), false);
+  assert.equal(await verifyPetReplyRequest(env, goodHeaders, { ...validated, tokenHash: 'b'.repeat(64) }, nowMs), false);
+  assert.equal(await verifyPetReplyRequest(env, goodHeaders, { ...validated, me: { id: 'u3', username: '陌生人' } }, nowMs), false);
+  assert.equal(await verifyPetReplyRequest(env, goodHeaders, validated, nowMs + 121_000), false);
+  assert.equal(await verifyPetReplyRequest({}, goodHeaders, validated, nowMs), false);
+});
+
+test('internal pet-reply Cloud Function rejects wrong method, missing config, bad payload, and bad signature', async () => {
+  const env = {
+    UPSTASH_REDIS_REST_URL: 'https://redis.invalid',
+    UPSTASH_REDIS_REST_TOKEN: 'redis-token',
+    SESSION_SECRET: 'cloud-secret',
+  };
+  const validBody = {
+    tokenHash: 'c'.repeat(64),
+    me: { id: 'u1', username: '阿青' },
+    partner: { id: 'u2', username: '小满' },
+    input: { id: 'msg-12345678-1234-4234-8234-123456789012', text: '在吗', createdAt: '2026-12-18T12:00:00.000Z' },
+    question: '在吗',
+    day: '2026-12-18',
+  };
+
+  const getRes = await internalPetReply({
+    request: new Request('https://app.example.com/api/internal/pet-reply', { method: 'GET' }),
+    env,
+  });
+  assert.equal(getRes.status, 405);
+
+  const noCfgRes = await internalPetReply({
+    request: new Request('https://app.example.com/api/internal/pet-reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(validBody),
+    }),
+    env: {},
+  });
+  assert.equal(noCfgRes.status, 503);
+
+  const badJsonRes = await internalPetReply({
+    request: new Request('https://app.example.com/api/internal/pet-reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid',
+    }),
+    env,
+  });
+  assert.equal(badJsonRes.status, 400);
+
+  const badPayloadRes = await internalPetReply({
+    request: new Request('https://app.example.com/api/internal/pet-reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...validBody, tokenHash: 'bad' }),
+    }),
+    env,
+  });
+  assert.equal(badPayloadRes.status, 400);
+
+  const badSigRes = await internalPetReply({
+    request: new Request('https://app.example.com/api/internal/pet-reply', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-pet-reply-ts': String(Date.now()),
+        'x-pet-reply-sig': '0'.repeat(64),
+      },
+      body: JSON.stringify(validBody),
+    }),
+    env,
+  });
+  assert.equal(badSigRes.status, 403);
+});
+
+test('sendRoomMessage keeps ordinary sends on edge and dispatches signed petPending jobs without cookies', async t => {
+  const cfg: UpstashConfig = { url: 'https://redis.invalid', token: 'redis-token' };
+  const env = {
+    UPSTASH_REDIS_REST_URL: cfg.url,
+    UPSTASH_REDIS_REST_TOKEN: cfg.token,
+    SESSION_SECRET: 'edge-cloud-secret',
+  };
+  const petState = createInitialSharedPetState({
+    name: '麻薯',
+    actorId: 'u1',
+    actorName: '阿青',
+    partnerId: 'u2',
+    partnerDailyBudget: 50,
+  });
+  const pendingCalls: Array<{ url: string; headers: Headers; body: string }> = [];
+  let redisEvalCount = 0;
+
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.startsWith(cfg.url)) {
+      redisEvalCount++;
+      const cmd = JSON.parse(String(init?.body ?? '[]')) as unknown[];
+      if (cmd[0] === 'EVAL') {
+        const script = String(cmd[1]);
+        if (script.includes("return {'ok', me.username, partner.username, room}")) {
+          return Response.json({ result: ['ok', '阿青', '小满', JSON.stringify(petState)] });
+        }
+        if (script.includes("redis.call('RPUSH', KEYS[5], cjson.encode(item))")) {
+          const payload = JSON.parse(String(cmd[cmd.length - 1]));
+          const message = {
+            ...payload.message,
+            ...(payload.mentioned ? { petPending: true, petUntil: payload.untilMs } : {}),
+          };
+          return Response.json({
+            result: ['ok', JSON.stringify({ digest: payload.digest, message })],
+          });
+        }
+      }
+      return Response.json({ result: 1 });
+    }
+    if (url === 'https://app.example.com/api/internal/pet-reply') {
+      pendingCalls.push({
+        url,
+        headers: new Headers(init?.headers),
+        body: String(init?.body ?? ''),
+      });
+      return Response.json({ ok: true });
+    }
+    throw new Error('Unexpected fetch URL: ' + url);
+  });
+
+  const rawSecret = 'S'.repeat(43);
+  const makeCtx = () => {
+    const tasks: Promise<unknown>[] = [];
+    const req = new Request('https://app.example.com/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        cookie: `daxi_session=u1.${rawSecret}`,
+        'x-ledger-user': 'u1',
+      },
+    });
+    return {
+      ctx: { request: req, env, waitUntil: (p: Promise<unknown>) => { tasks.push(p); } },
+      flush: async () => { await Promise.all(tasks); },
+    };
+  };
+
+  // Ordinary chat message must not invoke the internal Cloud Function.
+  const plain = makeCtx();
+  const plainRes = await sendRoomMessage(cfg, plain.ctx, {
+    partnerId: 'u2',
+    text: '晚上吃什么？',
+    sentAt: Date.now(),
+    timezoneOffset: -480,
+  });
+  assert.equal(plainRes.status, 201);
+  await plain.flush();
+  assert.equal(pendingCalls.length, 0);
+  assert.ok(redisEvalCount >= 2);
+
+  // @pet message dispatches a signed POST to /api/internal/pet-reply with no raw cookie.
+  const petMsg = makeCtx();
+  const petRes = await sendRoomMessage(cfg, petMsg.ctx, {
+    partnerId: 'u2',
+    text: '@麻薯 你好呀',
+    sentAt: Date.now(),
+    timezoneOffset: -480,
+  });
+  assert.equal(petRes.status, 201);
+  await petMsg.flush();
+  assert.equal(pendingCalls.length, 1);
+  assert.equal(pendingCalls[0].headers.get('cookie'), null);
+  assert.ok(!pendingCalls[0].body.includes(rawSecret));
+
+  const dispatchedJob = validatePetReplyJobPayload(JSON.parse(pendingCalls[0].body));
+  assert.ok(dispatchedJob);
+  assert.equal(await verifyPetReplyRequest(env, pendingCalls[0].headers, dispatchedJob), true);
+});
+
 
 
 
