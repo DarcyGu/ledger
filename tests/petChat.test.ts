@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addressPet, localDay, parsePetBooking, petCurrencyTotals, PET_IDLE_MS } from '../edge-functions/_lib/petChatIntent.ts';
 import {
   explicitMemory, formatPeriodStat, getPeriodBounds, petChatPrompt,
-  recall, askPet, renderWearStatus, summarizeBillsFromList, type ChatContext,
+  recall, askPet, renderWearStatus, summarizeBillsFromList, summarizeGeminiError, type ChatContext,
 } from '../edge-functions/_lib/petChatAI.ts';
 import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts';
 import { createElement } from 'react';
@@ -727,5 +727,47 @@ test('ChatModal renders unread divider and correct unread count above first unre
   }));
   assert.doesNotMatch(htmlAllRead, /以下为新消息/);
 });
+
+test('summarizeGeminiError extracts status/reason/message, redacts keys, and askPet maps region 400 to location_unsupported', async t => {
+  const sample = JSON.stringify({
+    error: {
+      code: 400,
+      status: 'INVALID_ARGUMENT',
+      message: 'API key AQ.Abcdef1234567890.xyz and AIzaSyD1234567890abc are invalid',
+      details: [{ reason: 'API_KEY_INVALID' }],
+    },
+  });
+  const summary = summarizeGeminiError(sample);
+  assert.match(summary, /INVALID_ARGUMENT/);
+  assert.match(summary, /\[API_KEY_INVALID\]/);
+  assert.doesNotMatch(summary, /AQ\.Abcdef/);
+  assert.doesNotMatch(summary, /AIzaSyD/);
+  assert.match(summary, /\[REDACTED\]/);
+
+  const warns: unknown[][] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => { warns.push(args); });
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    error: {
+      code: 400,
+      status: 'FAILED_PRECONDITION',
+      message: 'User location is not supported for the API use.',
+    },
+  }), { status: 400, headers: { 'Content-Type': 'application/json' } }));
+
+  const baseCtx: ChatContext = {
+    pet: createInitialSharedPetState({ name: '麻薯', actorId: 'u1', actorName: '阿青', partnerId: 'u2', partnerDailyBudget: 50 }),
+    day: '2026-12-18',
+    question: '在吗',
+    names: ['阿青', '小满'],
+    ids: ['u1', 'u2'],
+    bills: [[], []],
+    chat: [],
+    memories: [[], []],
+  };
+
+  await assert.rejects(() => askPet('AQ.testkey1234567890', baseCtx, Date.now()), { message: 'location_unsupported' });
+  assert.ok(warns.some(args => args[0] === '[pet-chat] Gemini error' && args[1] === 400 && /FAILED_PRECONDITION/.test(String(args[3]))));
+});
+
 
 

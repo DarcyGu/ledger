@@ -556,6 +556,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   <div role="status" className="text-center text-xs text-slate-400">
                     {petName}暂时没能回复
                     {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
+                      : petFailReason === 'location_unsupported' ? '（AI 服务不支持当前服务器地区）'
                       : petFailReason === 'http_400' || petFailReason === 'http_403' ? `（AI 密钥或访问受限：${petFailReason}）`
                       : petFailReason === 'http_500' || petFailReason === 'http_502' || petFailReason === 'http_503' || petFailReason === 'http_504' ? '（AI 服务暂时繁忙）'
                       : petFailReason === 'rate_limited' ? '（请求太频繁，稍后再试）'

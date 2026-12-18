@@ -564,7 +564,7 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
         await generate(cfg, ctx, [...base, room, pending], me, partner, sent, address.body, day ?? createdAt.slice(0, 10));
       } catch (error) {
         const code = error instanceof Error ? error.message : '';
-        const safeCode = /^(http_\d+|missing_key|invalid_output|incomplete|timeout|network_error|quota_exhausted|rate_limited)$/.test(code)
+        const safeCode = /^(http_\d+|missing_key|location_unsupported|invalid_output|incomplete|timeout|network_error|quota_exhausted|rate_limited)$/.test(code)
           ? code
           : 'request_failed';
         console.warn('[pet-chat]', safeCode);

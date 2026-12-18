@@ -493,6 +493,35 @@ function parseModelJson(raw: string) {
   return JSON.parse(cleaned);
 }
 
+export function summarizeGeminiError(raw: string): string {
+  const redact = (text: string) => text
+    .replace(/\b(?:AIza[\w-]{10,}|AQ\.[\w.-]{10,})/g, '[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: {
+        status?: unknown;
+        message?: unknown;
+        details?: Array<{ reason?: unknown }>;
+      };
+    };
+    const status = typeof parsed?.error?.status === 'string' ? parsed.error.status : '';
+    const reasons = Array.isArray(parsed?.error?.details)
+      ? parsed.error.details
+          .map(d => (typeof d?.reason === 'string' ? d.reason : ''))
+          .filter(Boolean)
+          .join(',')
+      : '';
+    const message = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
+    const parts = [status, reasons ? `[${reasons}]` : '', message].filter(Boolean).join(' ');
+    return redact(parts).slice(0, 220);
+  } catch {
+    return 'non_json_error';
+  }
+}
+
 export async function askPet(key: string | undefined, c: ChatContext, at: number) {
   if (!key || key.startsWith('MY_')) throw Error('missing_key');
   const controller = new AbortController();
@@ -552,9 +581,12 @@ export async function askPet(key: string | undefined, c: ChatContext, at: number
             };
           }
           lastStatus = response.status;
-          const errText = response.status === 429 || response.status === 403
-            ? await response.text().catch(() => '')
-            : '';
+          const errText = await response.text().catch(() => '');
+          const errSummary = summarizeGeminiError(errText);
+          console.warn('[pet-chat] Gemini error', response.status, model, errSummary || '(empty)');
+          if (response.status === 400 && /user location is not supported/i.test(errText)) {
+            throw Error('location_unsupported');
+          }
           const isHardQuota = /exceeded your current quota|plan and billing|per[_ ]?day|daily|limit:\s*0\b/i.test(errText);
           const isQuotaOrRate = /quota|RESOURCE_EXHAUSTED|rate[_ ]?limit/i.test(errText);
           if (isHardQuota || (response.status === 403 && isQuotaOrRate)) throw Error('quota_exhausted');
@@ -567,7 +599,7 @@ export async function askPet(key: string | undefined, c: ChatContext, at: number
           if (attemptController.signal.aborted) {
             if (attempt >= models.length - 1) throw Error('timeout');
           } else {
-            if (err instanceof Error && (err.message === 'quota_exhausted' || err.message === 'rate_limited')) {
+            if (err instanceof Error && (err.message === 'quota_exhausted' || err.message === 'rate_limited' || err.message === 'location_unsupported')) {
               throw err;
             }
             if (err instanceof Error && /^http_\d+$/.test(err.message) &&
