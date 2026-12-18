@@ -155,8 +155,20 @@ test('login keeps the secret in the HttpOnly cookie, logout revokes only that ke
   const res = await login(ctx);
   assert.equal(res.status, 200);
   assert.equal('token' in await res.json(), false);
-  const cookie = res.headers.get('set-cookie')!.split(';')[0];
+  const setCookie = res.headers.get('set-cookie')!;
+  const cookie = setCookie.split(';')[0];
   assert.match(cookie, /^daxi_session=a\.[\w-]{43}$/);
+  assert.match(setCookie, /HttpOnly; Max-Age=31536000; Secure; SameSite=None; Partitioned/);
+  const proxiedCookie = buildSetSessionCookie(
+    new Request('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: { 'x-forwarded-proto': 'https, http', origin: 'https://ais-dev.example.invalid' },
+    }),
+    token,
+    false,
+    'a',
+  );
+  assert.match(proxiedCookie, /Secure; SameSite=None; Partitioned/);
   assert.equal(seen[2][4], SESSION_TTL_SECONDS);
   assert.equal(seen[3][3], visit);
   const out = await logout({
@@ -164,6 +176,6 @@ test('login keeps the secret in the HttpOnly cookie, logout revokes only that ke
       method: 'POST', headers: { cookie, 'x-requested-with': 'fetch' },
     }),
   });
-  assert.match(out.headers.get('set-cookie')!, /Max-Age=0/);
+  assert.match(out.headers.get('set-cookie')!, /Max-Age=0; Secure; SameSite=None; Partitioned/);
   assert.deepEqual(seen.at(-1), ['DEL', seen[2][1]]);
 });

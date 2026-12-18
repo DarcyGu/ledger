@@ -270,8 +270,28 @@ export default function App({ onInitialReady }: AppProps) {
   const partnerRef = useRef(partner);
   partnerRef.current = partner;
   const lastSyncedReadAtRef = useRef<number>(0);
+  const identifiedUidRef = useRef<string | null>(null);
 
   const isCloudMode = Boolean(authUser);
+
+  // Sync authenticated account identity with FullStory
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const fs = (window as Window & { FS?: (command: string, payload?: Record<string, unknown>) => void }).FS;
+    if (authUser?.id) {
+      identifiedUidRef.current = authUser.id;
+      fs?.('setIdentity', {
+        uid: authUser.id,
+        properties: {
+          displayName: authUser.username,
+          isPaired: Boolean(partner?.id),
+        },
+      });
+    } else if (identifiedUidRef.current) {
+      identifiedUidRef.current = null;
+      fs?.('setIdentity', { anonymous: true });
+    }
+  }, [authUser?.id, authUser?.username, partner?.id]);
 
   // Persist local expenses when in guest mode
   useEffect(() => {

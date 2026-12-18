@@ -105,8 +105,15 @@ function buildLocalSessionCookie(
   token: string,
   clear = false,
 ): string {
+  const rawProto = Array.isArray(req.headers['x-forwarded-proto'])
+    ? req.headers['x-forwarded-proto'][0]
+    : req.headers['x-forwarded-proto'];
+  const forwardedProto = rawProto?.split(',')[0]?.trim().toLowerCase() ?? '';
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
   const isHttps =
-    req.protocol === 'https' || req.headers['x-forwarded-proto'] === 'https';
+    req.protocol === 'https' ||
+    forwardedProto === 'https' ||
+    originHeader.startsWith('https://');
   const maxAge = clear ? 0 : SESSION_TTL_SECONDS;
   const val = clear ? '' : encodeURIComponent(token);
   const parts = [
@@ -116,7 +123,7 @@ function buildLocalSessionCookie(
     `Max-Age=${maxAge}`,
   ];
   if (isHttps) {
-    parts.push('Secure', 'SameSite=Lax', 'Partitioned');
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
   } else {
     parts.push('SameSite=Lax');
   }
@@ -148,9 +155,14 @@ async function runEdgeHandler(
   handler: (context: EdgeRequestContext) => Promise<globalThis.Response>,
   params?: Record<string, string>,
 ): Promise<void> {
-  const proto =
-    (req.headers['x-forwarded-proto'] as string | undefined) || req.protocol || 'http';
-  const host = req.headers.host || 'localhost:3000';
+  const rawProto = Array.isArray(req.headers['x-forwarded-proto'])
+    ? req.headers['x-forwarded-proto'][0]
+    : req.headers['x-forwarded-proto'];
+  const proto = rawProto?.split(',')[0]?.trim() || req.protocol || 'http';
+  const rawHost = Array.isArray(req.headers['x-forwarded-host'])
+    ? req.headers['x-forwarded-host'][0]
+    : req.headers['x-forwarded-host'];
+  const host = rawHost?.split(',')[0]?.trim() || req.headers.host || 'localhost:3000';
   const fullUrl = `${proto}://${host}${req.originalUrl}`;
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) {
