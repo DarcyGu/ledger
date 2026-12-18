@@ -110,7 +110,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [viewport, setViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
 
   const [sessionUnreadCutoff, setSessionUnreadCutoff] = useState<number | null>(() =>
     isOpen && typeof lastReadAt === 'number' && lastReadAt > 0 ? lastReadAt : null,
@@ -314,6 +316,56 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      setViewport(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    let maxHeight = window.innerHeight;
+    const syncViewport = () => {
+      if (vv.height > maxHeight) maxHeight = vv.height;
+      // Avoid stale maxHeight after orientation change.
+      if (window.innerHeight > maxHeight || Math.abs(window.innerWidth - vv.width) > 120) {
+        maxHeight = Math.max(window.innerHeight, vv.height);
+      }
+      const keyboardOpen = maxHeight - vv.height > 120;
+      setViewport({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.round(vv.height),
+        keyboardOpen,
+      });
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+    };
+  }, [isOpen]);
+
+  // Keep the latest message visible above the composer when the iOS keyboard opens or images finish loading.
+  useEffect(() => {
+    if (!isOpen) return;
+    const scrollEl = scrollRef.current;
+    const contentEl = contentRef.current;
+    if (!scrollEl || !contentEl || typeof ResizeObserver === 'undefined') return;
+    const keepPinned = () => {
+      if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
+        scrollToBottom(false);
+        handleScroll();
+      }
+    };
+    const ro = new ResizeObserver(keepPinned);
+    ro.observe(scrollEl);
+    ro.observe(contentEl);
+    return () => ro.disconnect();
+  }, [isOpen, unreadCount, hasReachedUnread]);
+
+  React.useLayoutEffect(() => {
+    if (!isOpen) {
       hasInitiallyScrolledRef.current = false;
       setShowJumpToUnread(false);
       setHasReachedUnread(false);
@@ -324,25 +376,49 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     if (!hasInitiallyScrolledRef.current) {
       if (visibleMessages.length === 0 && isLoading) return;
-      const timer = window.setTimeout(() => {
-        // 打开聊天时默认处于最底部
+      // Scroll immediately before paint so reopening never flashes the top of history.
+      scrollToBottom(false);
+      hasInitiallyScrolledRef.current = true;
+      handleScroll();
+      const raf = window.requestAnimationFrame(() => {
         scrollToBottom(false);
-        hasInitiallyScrolledRef.current = true;
         handleScroll();
-      }, 40);
-      return () => window.clearTimeout(timer);
+      });
+      const timer = window.setTimeout(() => {
+        if (isNearBottomRef.current) {
+          scrollToBottom(false);
+          handleScroll();
+        }
+      }, 120);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.clearTimeout(timer);
+      };
     }
 
     if (isNearBottomRef.current) {
+      scrollToBottom(false);
+      handleScroll();
       const timer = window.setTimeout(() => {
-        scrollToBottom(false);
-        handleScroll();
+        if (isNearBottomRef.current) {
+          scrollToBottom(false);
+          handleScroll();
+        }
       }, 40);
       return () => window.clearTimeout(timer);
     } else {
       handleScroll();
     }
   }, [isOpen, firstUnreadId, visibleMessages.length, isLoading, preview, typing, notices.size]);
+
+  useEffect(() => {
+    if (!isOpen || !viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
+    const raf = window.requestAnimationFrame(() => {
+      scrollToBottom(false);
+      handleScroll();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isOpen, viewport?.height, viewport?.top]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -379,7 +455,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     <AnimatePresence>
       {isOpen && (
         <div
-          className="fs-exclude fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+          className="fs-exclude fixed inset-x-0 top-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
+          style={
+            viewport
+              ? { top: `${viewport.top}px`, height: `${viewport.height}px` }
+              : { bottom: 0 }
+          }
           data-private="chat"
           role="dialog"
           aria-modal="true"
@@ -405,7 +486,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 ? { duration: 0 }
                 : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
             }
-            className="relative z-10 w-full sm:max-w-lg h-[88vh] sm:h-[680px] sm:max-h-[86vh] bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col"
+            className={`relative z-10 w-full sm:max-w-lg ${
+              viewport?.keyboardOpen
+                ? 'h-[calc(100%-6px)] sm:h-[680px]'
+                : 'h-[88dvh] max-h-full sm:h-[680px]'
+            } sm:max-h-[86dvh] bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col`}
           >
             {/* Mobile Drag Handle */}
             <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-[#1a1a22] shrink-0 touch-none">
@@ -451,8 +536,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               <div
                 ref={scrollRef}
                 onScroll={handleScroll}
-                className="no-scrollbar h-full overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4 py-4 space-y-3"
+                className="no-scrollbar h-full overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4"
               >
+                <div ref={contentRef} className="pt-4 pb-5 space-y-3">
                 {isLoading && visibleMessages.length === 0 ? (
                   <div className="py-16 text-center text-xs text-slate-400">
                     正在加载消息...
@@ -570,6 +656,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     ，可以再喊我一次
                   </div>
                 )}
+                </div>
               </div>
 
               {/* Floating Quick Navigation Pill */}
@@ -596,7 +683,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             </div>
 
             {/* Composer */}
-            <div className="bg-[#1a1a22] border-t border-white/10 px-3 sm:px-4 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3 space-y-2 shrink-0 touch-none">
+            <div className={`bg-[#1a1a22] border-t border-white/10 px-3 sm:px-4 pt-2.5 ${
+              viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
+            } sm:pb-3 space-y-2 shrink-0 touch-none`}>
               {sendError && (
                 <div className="text-xs text-rose-400 px-1">{sendError}</div>
               )}
