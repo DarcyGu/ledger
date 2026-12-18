@@ -86,37 +86,6 @@ export function resolveVisibleUnreadState(
   };
 }
 
-export function shouldLockChatSwipe(dx: number, dy: number): 'swipe' | 'scroll' | 'undecided' {
-  if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return 'undecided';
-  if (dx > 8 && dx > Math.abs(dy) * 1.35) return 'swipe';
-  if (Math.abs(dy) >= 8 || dx < -8) return 'scroll';
-  return 'undecided';
-}
-
-export function isChatSwipeDismissTrigger(
-  distanceX: number,
-  velocityPxPerMs: number,
-  containerWidth: number,
-): boolean {
-  if (distanceX <= 0) return false;
-  const width = Math.max(containerWidth, 320);
-  const distanceThreshold = Math.min(140, Math.max(84, width * 0.3));
-  if (distanceX >= distanceThreshold) return true;
-  return distanceX >= 48 && velocityPxPerMs >= 0.45;
-}
-
-export function computeChatSwipeVisuals(offsetX: number, containerWidth: number) {
-  const safeOffset = Math.max(0, offsetX);
-  const width = Math.max(containerWidth, 320);
-  const progress = Math.min(1, safeOffset / width);
-  return {
-    progress,
-    opacity: Number((1 - progress * 0.28).toFixed(4)),
-    scale: Number((1 - progress * 0.025).toFixed(4)),
-    shadowOpacity: safeOffset > 0 ? Number((0.45 * (1 - progress * 0.4)).toFixed(4)) : 0,
-  };
-}
-
 export function shouldForceScrollForKeyboard(
   prevKeyboardOpen: boolean,
   nextKeyboardOpen: boolean,
@@ -247,10 +216,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
   prefersReducedMotionRef.current = prefersReducedMotion;
   const isClosingRef = useRef(false);
-  const isSwipingRef = useRef(false);
   const viewportTopRef = useRef(0);
   const closeTimerRef = useRef<number | null>(null);
-  const snapTimerRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState<{
     top: number;
     height: number;
@@ -260,11 +227,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
 
-  const clearSwipeInlineStyles = (el: HTMLElement) => {
+  const clearEnterInlineStyles = (el: HTMLElement) => {
     const top = viewportTopRef.current;
     el.style.transform = top > 0 ? `translate3d(0, ${top}px, 0)` : '';
     el.style.opacity = '';
-    el.style.boxShadow = '';
     el.style.transition = '';
     el.style.willChange = '';
   };
@@ -278,10 +244,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       return;
     }
     isClosingRef.current = true;
-    if (snapTimerRef.current !== null) {
-      window.clearTimeout(snapTimerRef.current);
-      snapTimerRef.current = null;
-    }
     const activeEl = document.activeElement;
     if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
       activeEl.blur();
@@ -302,10 +264,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
-      }
-      if (snapTimerRef.current !== null) {
-        window.clearTimeout(snapTimerRef.current);
-        snapTimerRef.current = null;
       }
       return;
     }
@@ -328,149 +286,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           el.style.transform = 'translate3d(0, 0, 0)';
           el.style.opacity = '1';
           enterTimer = window.setTimeout(() => {
-            if (!isClosingRef.current) clearSwipeInlineStyles(el);
+            if (!isClosingRef.current) clearEnterInlineStyles(el);
           }, 230);
         });
       });
     }
-
-    type SwipeSession = {
-      startX: number;
-      startY: number;
-      lastX: number;
-      lastTime: number;
-      currentX: number;
-      velocity: number;
-      width: number;
-      mode: 'undecided' | 'swipe' | 'scroll';
-    };
-    let swipe: SwipeSession | null = null;
-
-    const resetSwipe = (animate: boolean) => {
-      if (snapTimerRef.current !== null) {
-        window.clearTimeout(snapTimerRef.current);
-        snapTimerRef.current = null;
-      }
-      if (!animate || prefersReducedMotionRef.current) {
-        clearSwipeInlineStyles(el);
-        return;
-      }
-      el.style.willChange = 'transform, opacity';
-      el.style.transition = 'transform 230ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 200ms ease-out, box-shadow 200ms ease-out';
-      const top = viewportTopRef.current;
-      el.style.transform = `translate3d(0, ${top}px, 0) scale(1)`;
-      el.style.opacity = '1';
-      el.style.boxShadow = 'none';
-      snapTimerRef.current = window.setTimeout(() => {
-        snapTimerRef.current = null;
-        if (!isClosingRef.current) clearSwipeInlineStyles(el);
-      }, 240);
-    };
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (isClosingRef.current || e.touches.length !== 1) {
-        if (swipe?.mode === 'swipe') resetSwipe(true);
-        swipe = null;
-        return;
-      }
-      const target = e.target;
-      if (target instanceof Element && target.closest('[data-no-swipe], textarea, input, select, a, button')) {
-        swipe = null;
-        return;
-      }
-      const selection = window.getSelection?.();
-      if (selection && selection.toString().length > 0) {
-        swipe = null;
-        return;
-      }
-      const t = e.touches[0];
-      swipe = {
-        startX: t.clientX,
-        startY: t.clientY,
-        lastX: t.clientX,
-        lastTime: performance.now(),
-        currentX: 0,
-        velocity: 0,
-        width: el.getBoundingClientRect().width || window.innerWidth || 375,
-        mode: 'undecided',
-      };
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (!swipe || isClosingRef.current) return;
-      if (e.touches.length !== 1) {
-        if (swipe.mode === 'swipe') resetSwipe(true);
-        swipe = null;
-        return;
-      }
-      const t = e.touches[0];
-      const dx = t.clientX - swipe.startX;
-      const dy = t.clientY - swipe.startY;
-      if (swipe.mode === 'undecided') {
-        const decision = shouldLockChatSwipe(dx, dy);
-        if (decision === 'scroll') {
-          swipe = null;
-          return;
-        }
-        if (decision === 'undecided') return;
-        swipe.mode = 'swipe';
-        isSwipingRef.current = true;
-        if (enterTimer !== null) {
-          window.clearTimeout(enterTimer);
-          enterTimer = null;
-        }
-        if (snapTimerRef.current !== null) {
-          window.clearTimeout(snapTimerRef.current);
-          snapTimerRef.current = null;
-        }
-        const activeEl = document.activeElement;
-        if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
-          activeEl.blur();
-        }
-        el.style.willChange = 'transform, opacity';
-        el.style.transition = 'none';
-      }
-
-      if (e.cancelable) e.preventDefault();
-      const nowMs = performance.now();
-      const dt = nowMs - swipe.lastTime;
-      const offsetX = Math.max(0, dx);
-      if (dt > 0) {
-        const instantVelocity = (t.clientX - swipe.lastX) / dt;
-        swipe.velocity = swipe.velocity * 0.4 + instantVelocity * 0.6;
-      }
-      swipe.lastX = t.clientX;
-      swipe.lastTime = nowMs;
-      swipe.currentX = offsetX;
-
-      const visuals = computeChatSwipeVisuals(offsetX, swipe.width);
-      el.style.transform = `translate3d(${offsetX}px, ${viewportTopRef.current}px, 0) scale(${visuals.scale})`;
-      el.style.opacity = String(visuals.opacity);
-      el.style.boxShadow = visuals.shadowOpacity > 0
-        ? `-16px 0 40px rgba(0, 0, 0, ${visuals.shadowOpacity})`
-        : 'none';
-    };
-
-    const finishTouch = (cancelled: boolean) => {
-      if (!swipe) return;
-      const finished = swipe;
-      swipe = null;
-      isSwipingRef.current = false;
-      if (finished.mode !== 'swipe' || isClosingRef.current) return;
-      if (!cancelled && isChatSwipeDismissTrigger(finished.currentX, finished.velocity, finished.width)) {
-        requestAnimatedClose();
-      } else {
-        resetSwipe(true);
-      }
-    };
-
-    const onTouchEnd = () => finishTouch(false);
-    const onTouchCancel = () => finishTouch(true);
-
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
       window.cancelAnimationFrame(enterRaf1);
@@ -480,16 +300,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
-      if (snapTimerRef.current !== null) {
-        window.clearTimeout(snapTimerRef.current);
-        snapTimerRef.current = null;
-      }
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchCancel);
     };
-  }, [isOpen, requestAnimatedClose]);
+  }, [isOpen]);
 
   const [entryUnread, setEntryUnread] = useState<EntryUnreadSnapshot>(() => {
     if (!isOpen) return EMPTY_ENTRY_UNREAD;
@@ -943,7 +755,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           el.style.height = '';
           el.style.maxHeight = '';
         }
-        if (!isSwipingRef.current && !isClosingRef.current) {
+        if (!isClosingRef.current) {
           if (top > 0) {
             el.style.transform = `translate3d(0, ${top}px, 0)`;
             appliedViewportTransform = true;
@@ -1504,7 +1316,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
             {/* Composer */}
             <div
-              data-no-swipe="true"
               className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
                 viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
               } sm:pb-4 shrink-0 touch-none`}

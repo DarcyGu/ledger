@@ -10,10 +10,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
-  ChatModal, computeAnchoredScrollTop, computeChatSwipeVisuals, computeManualDragScrollTop,
-  computeUnreadChatState, isChatSwipeDismissTrigger, isTapToDismissKeyboard, petExitNotices,
+  ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop,
+  computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
   petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
-  shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard, shouldLockChatSwipe,
+  shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
   shouldLockVerticalKeyboardDismiss,
 } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
@@ -1034,47 +1034,6 @@ test('sendRoomMessage keeps ordinary sends on edge and dispatches signed petPend
   const dispatchedJob = validatePetReplyJobPayload(JSON.parse(pendingCalls[0].body));
   assert.ok(dispatchedJob);
   assert.equal(await verifyPetReplyRequest(env, pendingCalls[0].headers, dispatchedJob), true);
-});
-
-test('chat page swipe-right-to-close helpers lock direction, gate dismissal, and clamp visuals', () => {
-  // Direction lock stays undecided within touch slop.
-  assert.equal(shouldLockChatSwipe(0, 0), 'undecided');
-  assert.equal(shouldLockChatSwipe(7, 7), 'undecided');
-  // Clear horizontal rightward drag locks to swipe.
-  assert.equal(shouldLockChatSwipe(20, 5), 'swipe');
-  // Vertical scrolling or leftward drag locks to scroll and never triggers close.
-  assert.equal(shouldLockChatSwipe(4, 12), 'scroll');
-  assert.equal(shouldLockChatSwipe(14, 12), 'scroll');
-  assert.equal(shouldLockChatSwipe(-12, 2), 'scroll');
-  assert.equal(shouldLockChatSwipe(10, -10), 'scroll');
-
-  // Dismiss threshold: 30% of width clamped to [84, 140], or fast flick >= 48px & >= 0.45px/ms.
-  assert.equal(isChatSwipeDismissTrigger(0, 1, 390), false);
-  assert.equal(isChatSwipeDismissTrigger(-50, 1, 390), false);
-  assert.equal(isChatSwipeDismissTrigger(40, 1.2, 390), false);
-  assert.equal(isChatSwipeDismissTrigger(100, 0.2, 390), false);
-  assert.equal(isChatSwipeDismissTrigger(117, 0.1, 390), true);
-  assert.equal(isChatSwipeDismissTrigger(95, 0.1, 200), false);
-  assert.equal(isChatSwipeDismissTrigger(96, 0.1, 200), true);
-  assert.equal(isChatSwipeDismissTrigger(140, 0.1, 800), true);
-  assert.equal(isChatSwipeDismissTrigger(48, 0.45, 390), true);
-  assert.equal(isChatSwipeDismissTrigger(48, 0.44, 390), false);
-
-  // Visual interpolation clamps cleanly at 0 and 1 and moves monotonically.
-  const start = computeChatSwipeVisuals(0, 400);
-  const mid = computeChatSwipeVisuals(200, 400);
-  const end = computeChatSwipeVisuals(600, 400);
-  const neg = computeChatSwipeVisuals(-30, 400);
-  assert.deepEqual(start, { progress: 0, opacity: 1, scale: 1, shadowOpacity: 0 });
-  assert.deepEqual(neg, start);
-  assert.equal(mid.progress, 0.5);
-  assert.ok(mid.opacity < start.opacity && mid.opacity > end.opacity);
-  assert.ok(mid.scale < start.scale && mid.scale > end.scale);
-  assert.ok(mid.shadowOpacity > 0 && mid.shadowOpacity < 0.45);
-  assert.equal(end.progress, 1);
-  assert.equal(end.opacity, 0.72);
-  assert.equal(end.scale, 0.975);
-  assert.equal(end.shadowOpacity, 0.27);
 });
 
 test('chat keyboard force-scroll only triggers on open transition and tap-dismiss excludes drags, selections and buttons', () => {
