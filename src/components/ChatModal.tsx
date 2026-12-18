@@ -116,6 +116,36 @@ export function computeChatSwipeVisuals(offsetX: number, containerWidth: number)
     shadowOpacity: safeOffset > 0 ? Number((0.45 * (1 - progress * 0.4)).toFixed(4)) : 0,
   };
 }
+
+export function shouldForceScrollForKeyboard(
+  prevKeyboardOpen: boolean,
+  nextKeyboardOpen: boolean,
+): boolean {
+  return !prevKeyboardOpen && nextKeyboardOpen;
+}
+
+export function isTapToDismissKeyboard(params: {
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  hasSelection: boolean;
+  isInteractiveTarget: boolean;
+}): boolean {
+  if (params.isInteractiveTarget || params.hasSelection) return false;
+  return Math.hypot(params.endX - params.startX, params.endY - params.startY) <= 10;
+}
+
+export function shouldDismissKeyboardOnDrag(params: {
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+  hasSelection: boolean;
+}): boolean {
+  if (params.hasSelection) return false;
+  return Math.hypot(params.currentX - params.startX, params.currentY - params.startY) > 8;
+}
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -547,9 +577,26 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const hasInitiallyScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const hasReachedUnreadRef = useRef(false);
+  const prevKeyboardOpenRef = useRef(false);
+  const feedTapStartRef = useRef<{ x: number; y: number } | null>(null);
+  const feedTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const forcePinTimersRef = useRef<number[]>([]);
+  const forcePinRafRef = useRef<number | null>(null);
+  const skipNextFocusSnapRef = useRef(false);
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
+
+  const clearForcePinTimers = React.useCallback(() => {
+    if (forcePinRafRef.current !== null) {
+      window.cancelAnimationFrame(forcePinRafRef.current);
+      forcePinRafRef.current = null;
+    }
+    if (forcePinTimersRef.current.length > 0) {
+      for (const id of forcePinTimersRef.current) window.clearTimeout(id);
+      forcePinTimersRef.current = [];
+    }
+  }, []);
 
   const dismissUnread = () => {
     const cleared: EntryUnreadSnapshot = { locked: true, unreadIds: [], firstUnreadId: undefined, unreadCount: 0 };
@@ -610,9 +657,113 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleJumpToFirstUnread = () => {
+    clearForcePinTimers();
     hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
     scrollToFirstUnread(true);
+  };
+
+  const forceScrollToBottom = () => {
+    clearForcePinTimers();
+    hasInitiallyScrolledRef.current = true;
+    isNearBottomRef.current = true;
+    scrollToBottom(false);
+    handleScroll();
+    // Re-pin across iOS/Android keyboard slide-up frames until the user scrolls or blurs.
+    forcePinRafRef.current = window.requestAnimationFrame(() => {
+      forcePinRafRef.current = null;
+      scrollToBottom(false);
+      handleScroll();
+    });
+    forcePinTimersRef.current = [80, 220, 380].map((delay) =>
+      window.setTimeout(() => {
+        if (!isNearBottomRef.current) return;
+        scrollToBottom(false);
+        handleScroll();
+      }, delay),
+    );
+  };
+
+  const handleInputFocus = () => {
+    if (skipNextFocusSnapRef.current) {
+      skipNextFocusSnapRef.current = false;
+      isNearBottomRef.current = true;
+      return;
+    }
+    forceScrollToBottom();
+  };
+
+  const handleInputBlur = () => {
+    clearForcePinTimers();
+  };
+
+  useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
+
+  const dismissComposerFocus = () => {
+    const input = inputRef.current;
+    if (!input || document.activeElement !== input) return;
+    setPicking(false);
+    input.blur();
+  };
+
+  const handleFeedTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    clearForcePinTimers();
+    if (e.touches.length !== 1) {
+      feedTouchStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    feedTouchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleFeedTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = feedTouchStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const hasSelection = Boolean(window.getSelection?.()?.toString().length);
+    if (shouldDismissKeyboardOnDrag({
+      startX: start.x,
+      startY: start.y,
+      currentX: t.clientX,
+      currentY: t.clientY,
+      hasSelection,
+    })) {
+      feedTouchStartRef.current = null;
+      dismissComposerFocus();
+    }
+  };
+
+  const handleFeedWheel = () => {
+    clearForcePinTimers();
+    dismissComposerFocus();
+  };
+
+  const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearForcePinTimers();
+    feedTapStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleFeedClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const start = feedTapStartRef.current;
+    feedTapStartRef.current = null;
+    const input = inputRef.current;
+    if (!input || document.activeElement !== input) return;
+    const target = e.target;
+    const isInteractiveTarget = target instanceof Element && Boolean(target.closest('button, a, input, textarea, select'));
+    const hasSelection = Boolean(window.getSelection?.()?.toString().length);
+    const endX = start && e.clientX === 0 && e.clientY === 0 ? start.x : e.clientX;
+    const endY = start && e.clientX === 0 && e.clientY === 0 ? start.y : e.clientY;
+    if (!start || isTapToDismissKeyboard({
+      startX: start.x,
+      startY: start.y,
+      endX,
+      endY,
+      hasSelection,
+      isInteractiveTarget,
+    })) {
+      if (isInteractiveTarget || hasSelection) return;
+      dismissComposerFocus();
+    }
   };
 
   const previewDaily = async () => {
@@ -749,13 +900,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   }, [isOpen, firstUnreadId, visibleMessages.length, isLoading, preview, typing, notices.size]);
 
   useEffect(() => {
-    if (!isOpen || !viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
+    if (!isOpen) {
+      prevKeyboardOpenRef.current = false;
+      feedTapStartRef.current = null;
+      feedTouchStartRef.current = null;
+      clearForcePinTimers();
+      return;
+    }
+    const keyboardOpen = Boolean(viewport?.keyboardOpen);
+    const keyboardJustOpened = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
+    prevKeyboardOpenRef.current = keyboardOpen;
+
+    if (keyboardJustOpened) {
+      forceScrollToBottom();
+      return;
+    }
+    if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
     const raf = window.requestAnimationFrame(() => {
       scrollToBottom(false);
       handleScroll();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [isOpen, viewport?.height, viewport?.top]);
+  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, clearForcePinTimers]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -778,7 +944,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       isNearBottomRef.current = true;
       hasInitiallyScrolledRef.current = true;
       scrollToBottom(true);
-      window.setTimeout(() => inputRef.current?.focus(), 20);
+      skipNextFocusSnapRef.current = true;
+      window.setTimeout(() => {
+        inputRef.current?.focus();
+        skipNextFocusSnapRef.current = false;
+      }, 20);
     } catch (err) {
       setDraftText(cleanText);
       setSendError(err instanceof Error ? err.message : '发送失败，请重试');
@@ -850,6 +1020,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             <div
               ref={scrollRef}
               onScroll={handleScroll}
+              onTouchStart={handleFeedTouchStart}
+              onTouchMove={handleFeedTouchMove}
+              onTouchEnd={() => { feedTouchStartRef.current = null; }}
+              onTouchCancel={() => { feedTouchStartRef.current = null; }}
+              onWheel={handleFeedWheel}
+              onPointerDown={handleFeedPointerDown}
+              onPointerCancel={() => { feedTapStartRef.current = null; }}
+              onClick={handleFeedClick}
               className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
             >
               <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
@@ -1055,6 +1233,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     setCaret(e.target.selectionStart ?? e.target.value.length);
                     setPicking(true);
                   }}
+                  onFocus={handleInputFocus}
+                  onBlur={handleInputBlur}
                   onSelect={e => setCaret(e.currentTarget.selectionStart ?? 0)}
                   onKeyDown={e => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {

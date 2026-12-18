@@ -11,8 +11,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
   ChatModal, computeChatSwipeVisuals, computeUnreadChatState,
-  isChatSwipeDismissTrigger, petExitNotices, petReplyStaggerMs,
-  resolveEntryUnreadSnapshot, resolveVisibleUnreadState, shouldLockChatSwipe,
+  isChatSwipeDismissTrigger, isTapToDismissKeyboard, petExitNotices, petReplyStaggerMs,
+  resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
+  shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard, shouldLockChatSwipe,
 } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
 import {
@@ -1073,6 +1074,23 @@ test('chat page swipe-right-to-close helpers lock direction, gate dismissal, and
   assert.equal(end.opacity, 0.72);
   assert.equal(end.scale, 0.975);
   assert.equal(end.shadowOpacity, 0.27);
+});
+
+test('chat keyboard force-scroll only triggers on open transition and tap-dismiss excludes drags, selections and buttons', () => {
+  assert.equal(shouldForceScrollForKeyboard(false, true), true);
+  assert.equal(shouldForceScrollForKeyboard(false, false), false);
+  assert.equal(shouldForceScrollForKeyboard(true, true), false);
+  assert.equal(shouldForceScrollForKeyboard(true, false), false);
+
+  assert.equal(isTapToDismissKeyboard({ startX: 100, startY: 200, endX: 100, endY: 200, hasSelection: false, isInteractiveTarget: false }), true);
+  assert.equal(isTapToDismissKeyboard({ startX: 100, startY: 200, endX: 106, endY: 208, hasSelection: false, isInteractiveTarget: false }), true);
+  assert.equal(isTapToDismissKeyboard({ startX: 100, startY: 200, endX: 100, endY: 215, hasSelection: false, isInteractiveTarget: false }), false);
+  assert.equal(isTapToDismissKeyboard({ startX: 100, startY: 200, endX: 100, endY: 200, hasSelection: true, isInteractiveTarget: false }), false);
+  assert.equal(isTapToDismissKeyboard({ startX: 100, startY: 200, endX: 100, endY: 200, hasSelection: false, isInteractiveTarget: true }), false);
+
+  assert.equal(shouldDismissKeyboardOnDrag({ startX: 100, startY: 200, currentX: 100, currentY: 208, hasSelection: false }), false);
+  assert.equal(shouldDismissKeyboardOnDrag({ startX: 100, startY: 200, currentX: 100, currentY: 209, hasSelection: false }), true);
+  assert.equal(shouldDismissKeyboardOnDrag({ startX: 100, startY: 200, currentX: 100, currentY: 230, hasSelection: true }), false);
 });
 
 
