@@ -215,6 +215,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const hasInitiallyScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
+  const [hasReachedUnread, setHasReachedUnread] = useState(false);
 
   const scrollToBottom = (smooth = false) => {
     const el = scrollRef.current;
@@ -250,19 +251,30 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     isNearBottomRef.current = distanceFromBottom < 80;
 
+    if (hasReachedUnread) {
+      setShowJumpToUnread(false);
+      return;
+    }
+
     if (firstUnreadRef.current && unreadCount > 0) {
       const containerRect = el.getBoundingClientRect();
       const unreadRect = firstUnreadRef.current.getBoundingClientRect();
-      const isAboveViewport = unreadRect.bottom < containerRect.top + 20;
-      setShowJumpToUnread(isAboveViewport);
+      if (unreadRect.top >= containerRect.top) {
+        setHasReachedUnread(true);
+        setShowJumpToUnread(false);
+      } else {
+        const isAboveViewport = unreadRect.bottom < containerRect.top + 20;
+        setShowJumpToUnread(isAboveViewport);
+      }
     } else {
       setShowJumpToUnread(false);
     }
   };
 
   const handleJumpToFirstUnread = () => {
-    scrollToFirstUnread(true);
+    setHasReachedUnread(true);
     setShowJumpToUnread(false);
+    scrollToFirstUnread(true);
   };
 
   const previewDaily = async () => {
@@ -304,6 +316,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!isOpen) {
       hasInitiallyScrolledRef.current = false;
       setShowJumpToUnread(false);
+      setHasReachedUnread(false);
       return;
     }
     const el = scrollRef.current;
