@@ -10,9 +10,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
-  ChatModal, computeAnchoredScrollTop, computeChatSwipeVisuals, computeUnreadChatState,
-  isChatSwipeDismissTrigger, isTapToDismissKeyboard, petExitNotices, petReplyStaggerMs,
-  resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
+  ChatModal, computeAnchoredScrollTop, computeChatSwipeVisuals, computeManualDragScrollTop,
+  computeUnreadChatState, isChatSwipeDismissTrigger, isTapToDismissKeyboard, petExitNotices,
+  petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
   shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard, shouldLockChatSwipe,
   shouldLockVerticalKeyboardDismiss,
 } from '../src/components/ChatModal.tsx';
@@ -1107,6 +1107,12 @@ test('chat keyboard force-scroll only triggers on open transition and tap-dismis
   assert.equal(computeAnchoredScrollTop(1500, 720, 250), 530);
   assert.equal(computeAnchoredScrollTop(500, 720, 100), 0);
   assert.equal(computeAnchoredScrollTop(1500, 720, 2000), 0);
+
+  // Continuous drag handoff scrolls 1:1 with finger and clamps to valid bounds.
+  assert.equal(computeManualDragScrollTop(500, 40, 1500, 720), 460);
+  assert.equal(computeManualDragScrollTop(500, -40, 1500, 720), 540);
+  assert.equal(computeManualDragScrollTop(20, 100, 1500, 720), 0);
+  assert.equal(computeManualDragScrollTop(750, -100, 1500, 720), 780);
 });
 
 

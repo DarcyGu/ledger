@@ -164,6 +164,16 @@ export function computeAnchoredScrollTop(
   const maxScroll = Math.max(0, scrollHeight - clientHeight);
   return Math.min(maxScroll, Math.max(0, maxScroll - Math.max(0, distanceFromBottom)));
 }
+
+export function computeManualDragScrollTop(
+  currentScrollTop: number,
+  deltaY: number,
+  scrollHeight: number,
+  clientHeight: number,
+): number {
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  return Math.min(maxScroll, Math.max(0, currentScrollTop - deltaY));
+}
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -617,10 +627,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   } | null>(null);
   const forcePinTimersRef = useRef<number[]>([]);
   const forcePinRafRef = useRef<number | null>(null);
+  const manualMomentumRafRef = useRef<number | null>(null);
   const skipNextFocusSnapRef = useRef(false);
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
+
+  const cancelManualMomentum = React.useCallback(() => {
+    if (manualMomentumRafRef.current !== null) {
+      window.cancelAnimationFrame(manualMomentumRafRef.current);
+      manualMomentumRafRef.current = null;
+    }
+  }, []);
 
   const clearForcePinTimers = React.useCallback(() => {
     if (forcePinRafRef.current !== null) {
@@ -724,12 +742,25 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
   };
 
+  const stopMomentumAndScrollBottom = () => {
+    cancelManualMomentum();
+    const el = scrollRef.current;
+    if (!el) return;
+    // Briefly toggling overflowY cancels in-flight iOS WebKit kinetic inertia immediately.
+    const prevOverflowY = el.style.overflowY;
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = el.scrollHeight;
+    el.style.overflowY = prevOverflowY;
+  };
+
   const forceScrollToBottom = () => {
     clearForcePinTimers();
+    cancelManualMomentum();
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
     isNearBottomRef.current = true;
-    scrollToBottom(false);
+    stopMomentumAndScrollBottom();
     handleScroll();
     // Re-pin across iOS/Android keyboard slide-up frames until the user scrolls or blurs.
     forcePinRafRef.current = window.requestAnimationFrame(() => {
@@ -900,11 +931,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         handleScroll();
       }
 
+      const nextViewport = { top, height, keyboardOpen, trackingCollapse };
+      viewportRef.current = nextViewport;
+
       // Only trigger a React render when boolean UI flags actually change (no per-frame re-render storm).
       if (keyboardOpen !== lastKeyboardOpen || trackingCollapse !== lastTrackingCollapse) {
         lastKeyboardOpen = keyboardOpen;
         lastTrackingCollapse = trackingCollapse;
-        setViewport({ top, height, keyboardOpen, trackingCollapse });
+        setViewport(nextViewport);
       }
     };
 
@@ -955,8 +989,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return () => ro.disconnect();
   }, [isOpen]);
 
-  // Non-passive scroll-area listeners: block finger-scroll during keyboard dismissal so messages
-  // glide down with the collapsing keyboard instead of following the finger (WeChat-style).
+  // Non-passive scroll-area listeners: block finger-scroll while the keyboard is closing so messages
+  // glide down with it, then seamlessly hand off to 1:1 manual scrolling if the finger stays down.
   useEffect(() => {
     if (!isOpen) return;
     const el = scrollRef.current;
@@ -965,12 +999,50 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     type DragState = {
       startX: number;
       startY: number;
-      mode: 'undecided' | 'dismiss-keyboard' | 'scroll' | 'horizontal';
+      lastY: number;
+      lastTime: number;
+      velocityY: number;
+      mode: 'undecided' | 'dismiss-keyboard' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
     let drag: DragState | null = null;
 
+    const isCollapseActive = () => {
+      const anchor = collapseAnchorRef.current;
+      if (anchor?.active && Date.now() > anchor.deadline) {
+        collapseAnchorRef.current = null;
+      }
+      return Boolean(
+        viewportRef.current?.keyboardOpen ||
+        viewportRef.current?.trackingCollapse ||
+        collapseAnchorRef.current?.active,
+      );
+    };
+
+    const startManualMomentum = (initialVelocityY: number) => {
+      cancelManualMomentum();
+      let velocityY = initialVelocityY;
+      let lastFrame = performance.now();
+      const step = (now: number) => {
+        const dt = Math.min(32, Math.max(1, now - lastFrame));
+        lastFrame = now;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        const nextTop = computeManualDragScrollTop(el.scrollTop, velocityY * dt, el.scrollHeight, el.clientHeight);
+        const moved = Math.abs(nextTop - el.scrollTop) > 0.25;
+        el.scrollTop = nextTop;
+        handleScroll();
+        velocityY *= Math.pow(0.94, dt / 16);
+        if (!moved || Math.abs(velocityY) < 0.02 || nextTop <= 0 || nextTop >= maxScroll) {
+          manualMomentumRafRef.current = null;
+          return;
+        }
+        manualMomentumRafRef.current = window.requestAnimationFrame(step);
+      };
+      manualMomentumRafRef.current = window.requestAnimationFrame(step);
+    };
+
     const onTouchStart = (e: TouchEvent) => {
       clearForcePinTimers();
+      cancelManualMomentum();
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
         collapseAnchorRef.current = null;
       }
@@ -979,14 +1051,25 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         return;
       }
       const t = e.touches[0];
-      drag = { startX: t.clientX, startY: t.clientY, mode: 'undecided' };
+      drag = {
+        startX: t.clientX,
+        startY: t.clientY,
+        lastY: t.clientY,
+        lastTime: performance.now(),
+        velocityY: 0,
+        mode: 'undecided',
+      };
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (!drag || e.touches.length !== 1) return;
       const t = e.touches[0];
+      const now = performance.now();
       const dx = t.clientX - drag.startX;
       const dy = t.clientY - drag.startY;
+      const deltaY = t.clientY - drag.lastY;
+      const dt = Math.max(1, now - drag.lastTime);
+
       if (drag.mode === 'undecided') {
         if (dx > 8 && dx > Math.abs(dy) * 1.35) {
           drag.mode = 'horizontal';
@@ -994,9 +1077,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
-        const isSoftKeyboardUp = Boolean(viewportRef.current?.keyboardOpen || viewportRef.current?.trackingCollapse);
-        if (isSoftKeyboardUp) {
+        if (isCollapseActive()) {
           drag.mode = 'dismiss-keyboard';
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
+          drag.velocityY = 0;
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
         } else {
@@ -1005,19 +1090,50 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         return;
       }
+
       if (drag.mode === 'dismiss-keyboard') {
         if (e.cancelable) e.preventDefault();
+        if (!isCollapseActive()) {
+          // Keyboard has finished collapsing while finger is still down: take over 1:1 scrolling seamlessly.
+          drag.mode = 'manual-scroll';
+          collapseAnchorRef.current = null;
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        } else {
+          drag.velocityY = 0;
+        }
+        drag.lastY = t.clientY;
+        drag.lastTime = now;
+        return;
+      }
+
+      if (drag.mode === 'manual-scroll') {
+        if (e.cancelable) e.preventDefault();
+        el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+        handleScroll();
+        const instantV = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        drag.velocityY = drag.velocityY * 0.4 + instantV * 0.6;
+        drag.lastY = t.clientY;
+        drag.lastTime = now;
       }
     };
 
-    const resetDrag = () => {
+    const finishDrag = (cancelled: boolean) => {
+      const finished = drag;
       drag = null;
+      if (!cancelled && finished?.mode === 'manual-scroll' && Math.abs(finished.velocityY) > 0.15) {
+        startManualMomentum(finished.velocityY);
+      }
     };
+
+    const onTouchEnd = () => finishDrag(false);
+    const onTouchCancel = () => finishDrag(true);
 
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
-      const isSoftKeyboardUp = Boolean(viewportRef.current?.keyboardOpen || viewportRef.current?.trackingCollapse);
-      if (isSoftKeyboardUp) {
+      cancelManualMomentum();
+      if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
       } else {
@@ -1027,18 +1143,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', resetDrag, { passive: true });
-    el.addEventListener('touchcancel', resetDrag, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
+      cancelManualMomentum();
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', resetDrag);
-      el.removeEventListener('touchcancel', resetDrag);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [isOpen, clearForcePinTimers]);
+  }, [isOpen, clearForcePinTimers, cancelManualMomentum]);
 
   React.useLayoutEffect(() => {
     if (!isOpen) {
