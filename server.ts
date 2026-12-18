@@ -62,6 +62,7 @@ import { onRequestPost as edgePetFeed } from './edge-functions/api/pet/feed.ts';
 import { onRequestPost as edgePetBudget } from './edge-functions/api/pet/budget.ts';
 import { onRequestPost as edgePetUpdate } from './edge-functions/api/pet/update.ts';
 import { onRequestGet as edgePetCoinsGet } from './edge-functions/api/pet/coins.ts';
+import { onRequestPost as internalPetReply } from './cloud-functions/api/internal/pet-reply.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -184,6 +185,8 @@ async function runEdgeHandler(
   const webResponse = await handler({
     request: webRequest,
     env: {
+      PET_GEMINI_API_KEY: process.env.PET_GEMINI_API_KEY,
+      GEMINI_API_KEY: process.env.GEMINI_API_KEY,
       UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
       UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
       SESSION_SECRET: process.env.SESSION_SECRET,
@@ -545,6 +548,10 @@ async function startServer() {
     }
     if (p === '/pet/coins' && m === 'GET') {
       void runEdgeHandler(req, res, edgePetCoinsGet);
+      return;
+    }
+    if (p === '/internal/pet-reply' && m === 'POST') {
+      void runEdgeHandler(req, res, internalPetReply);
       return;
     }
     if (p.startsWith('/expenses/')) {

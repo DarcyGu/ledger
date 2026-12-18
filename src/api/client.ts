@@ -103,7 +103,7 @@ async function requestJson<T>(
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
   const bounded = pet || !options.method || url.startsWith('/api/auth/');
-  const timeoutMs = url === '/api/chat/daily-preview' ? 45000 : bounded ? (pet ? 9000 : 15000) : 0;
+  const timeoutMs = url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
@@ -312,7 +312,7 @@ export async function previewDailyApi(token?: string | null): Promise<DailyPrevi
     headers.Authorization = `Bearer ${token}`;
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45000);
+  const timer = setTimeout(() => controller.abort(), 90000);
   try {
     const res = await fetch('/api/chat/daily-preview', {
       method: 'POST',
@@ -337,11 +337,18 @@ export function fetchChatMessagesApi(
   return requestJson<ChatMessagesResponse>('/api/chat', {}, token);
 }
 
+export function fetchPetReplyApi(replyTo: string, partnerId: string, token?: string | null) {
+  const query = new URLSearchParams({ replyTo, partnerId });
+  return requestJson<{ state: 'pending' | 'failed' | 'stale' | 'done'; reason?: string; reply: ChatMessage | null; replies?: ChatMessage[] }>(
+    '/api/chat?' + query, {}, token);
+}
+
 export function sendChatMessageApi(
-  payload: { text?: string; share?: ChatSharePayload | null },
+  payload: { text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
+    timezoneOffset: number; sentAt: number; operationId?: string },
   token?: string | null,
-): Promise<{ message: ChatMessage }> {
-  return requestJson<{ message: ChatMessage }>(
+) {
+  return requestJson<{ message: ChatMessage; reply?: ChatMessage; expense?: Expense; expenses?: Expense[] }>(
     '/api/chat',
     {
       method: 'POST',

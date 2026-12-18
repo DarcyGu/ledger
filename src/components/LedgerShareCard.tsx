@@ -2,6 +2,31 @@ import React from 'react';
 import { CalendarDays, Receipt } from 'lucide-react';
 import type { ChatSharePayload } from '../types/expense';
 import { formatChineseShortDate } from '../utils/date';
+import { petCurrencyTotals, type PetBatch } from '../../edge-functions/_lib/petChatIntent';
+
+export function PetBatchCard({ batch }: { batch: PetBatch }) {
+  return (
+    <div className="w-[264px] max-w-full rounded-2xl rounded-tl-sm bg-[#fbfbfa] text-slate-900 px-3.5 py-3">
+      <div className="flex items-center gap-1.5 text-xs">
+        <Receipt size={15} className="shrink-0 text-emerald-600" />
+        <span className="truncate font-medium">{batch.ownerName} · 已记 {batch.items.length} 笔</span>
+        <span className="ml-auto shrink-0 text-slate-500">{formatChineseShortDate(batch.date)}</span>
+      </div>
+      <div className="my-2.5 space-y-1.5 text-sm">
+        {batch.items.map((item, i) => (
+          <div key={i} className="flex justify-between gap-2">
+            <span className="break-all">{item.title}</span>
+            <span className="font-num">{item.currency === 'AUD' ? 'A$' : '¥'}{item.amount.toFixed(2)}</span>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap justify-between gap-x-1 border-t border-dashed border-slate-300 pt-2 text-sm">
+        <span className="text-slate-500">合计</span>
+        <span className="font-num font-semibold text-emerald-700">{petCurrencyTotals(batch.items)}</span>
+      </div>
+    </div>
+  );
+}
 
 interface LedgerShareCardProps {
   share: ChatSharePayload;

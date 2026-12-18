@@ -59,6 +59,13 @@ export function dailyKeys(a: string, b: string, day: string) {
 type Mode = { kind: 'scheduled'; getRate: () => Promise<number> }
   | { kind: 'preview'; expectedNames: [string, string] };
 
+export function petModelKey(env: UpstashEnv) {
+  // Older deployments sometimes use GEMINI_API_KEY for an Ark token.
+  const shared = readEnv(env, 'GEMINI_API_KEY');
+  return readEnv(env, 'PET_GEMINI_API_KEY') ||
+    (shared && (/^(AIza|AQ\.)/.test(shared) || shared.startsWith('__AISTUDIO')) ? shared : undefined);
+}
+
 export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string, a: string, b: string, mode: Mode) {
   const { room: roomKeys, sent } = dailyKeys(a, b, day);
   const keys = [...roomKeys, expensesHashKey(a), expensesHashKey(b)];
@@ -74,10 +81,7 @@ export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string
   const bills = [rawA, rawB].map(rows => rows.map(row => JSON.parse(row)));
   const rate = bills.some(rows => rows.some(item => item.currency === 'AUD')) ? await getRate() : 1;
   const senderId = petSenderId(a, b);
-  // Older deployments sometimes use GEMINI_API_KEY for an Ark token.
-  const shared = readEnv(env, 'GEMINI_API_KEY');
-  const key = readEnv(env, 'PET_GEMINI_API_KEY') ||
-    (shared && /^(AIza|AQ\.)/.test(shared) ? shared : undefined);
+  const key = petModelKey(env);
   const days: [ReturnType<typeof summarize>, ReturnType<typeof summarize>] = [
     summarize(day, bills[0], pet.budgetsByUser[a], rate),
     summarize(day, bills[1], pet.budgetsByUser[b], rate),

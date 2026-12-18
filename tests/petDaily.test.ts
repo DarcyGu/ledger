@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { catComment, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
+import { catComment, DAILY_MODEL, DAILY_THINKING, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
 import { onRequestPost } from '../cloud-functions/api/cron/pet-daily.ts';
 import { onRequestPost as preview } from '../edge-functions/api/chat/daily-preview.ts';
+import { onRequestPost as internalDailyPreview } from '../cloud-functions/api/internal/pet-daily-preview.ts';
 import { canPreviewDaily } from '../edge-functions/_lib/digestPreview.ts';
 import { petSenderId, shiftUtcDateKey } from '../edge-functions/_lib/petConfig.ts';
 import { listUpstashChatMessages } from '../edge-functions/_lib/upstashLedger.ts';
@@ -85,18 +86,65 @@ test('invalid replies trigger automatic retries and succeed without requiring �
 
 test('Gemini gets pseudonyms only, aliases are restored after cleaning the single reply', async t => {
   let request: any;
-  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+  let hitUrl = '';
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    hitUrl = url;
     request = JSON.parse(String(init.body));
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
       { text: '「阿甲的咖啡把预算挤爆了，\n阿乙没花钱，蹭蹭你的好运！」' },
     ] } }] });
   });
   const result = await catComment('test', date, pair, names, [spent, none], { retryDelayMs: 0 });
+  assert.match(hitUrl, new RegExp(`/models/${DAILY_MODEL}:generateContent$`));
   assert.doesNotMatch(JSON.stringify(request), /阿青|小满|pet:a:b/);
-  assert.equal(request.generationConfig.maxOutputTokens, 220);
-  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+  assert.equal(request.generationConfig.maxOutputTokens, 2048);
+  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, DAILY_THINKING);
+  assert.equal(DAILY_MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(DAILY_THINKING, 'low');
+  assert.equal(request.generationConfig.temperature, undefined);
   assert.equal(result.source, 'gemini');
   assert.equal(result.text, '阿青的咖啡把预算挤爆了， 小满没花钱，蹭蹭你的好运！');
+});
+
+test('catComment defaults to 30s timeout and retries invalid_output on gemini-3.5-flash-lite low', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hits: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    hits.push(url);
+    if (hits.length === 1) {
+      return new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('timeout')));
+      });
+    }
+    if (hits.length === 2) {
+      return Response.json({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '太短了。' }] } }],
+      });
+    }
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: { parts: [{ text: '阿甲的咖啡稍微超了一点，阿乙没花钱真稳，今晚谁先给我加餐呀？' }] },
+      }],
+    });
+  });
+
+  const promise = catComment('test-key', date, pair, names, [spent, none], { maxAttempts: 3, retryDelayMs: 0 });
+  const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  await flush();
+  // Still waiting before 30s elapses
+  t.mock.timers.tick(29999);
+  await flush();
+  assert.equal(hits.length, 1);
+  // Times out at 30s, retries invalid_output, succeeds on attempt 3
+  t.mock.timers.tick(1);
+  const result = await promise;
+  assert.equal(hits.length, 3);
+  for (const url of hits) {
+    assert.match(url, /\/models\/gemini-3\.5-flash-lite:generateContent$/);
+  }
+  assert.equal(result.source, 'gemini');
+  assert.match(result.text, /^阿青.*小满/);
 });
 
 test('missing or unauthorized keys fail fast without fallback or extra retries', async t => {
@@ -287,6 +335,17 @@ test('manual preview is restricted to the test site, test login and paired test 
       return Response.json({ result: [JSON.stringify({ name: '小瑶' }), partnerName, username,
         [], [JSON.stringify({ date, amount: 12, title: '面包' })]] });
     }
+    if (url === origin + '/api/internal/pet-daily-preview') {
+      assert.equal(new Headers(init.headers).get('cookie'), null);
+      return internalDailyPreview({
+        request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        }),
+        env,
+      });
+    }
     if (!url.startsWith('https://generativelanguage.googleapis.com/')) throw Error('unexpected external call');
     models++;
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
@@ -345,6 +404,16 @@ test('preview generation failures stay on the server without returning error pay
       if (data[0] === 'SET') return Response.json({ result: 'OK' });
       return Response.json({ result: [JSON.stringify({ name: '小瑶' }), 'test1', 'test', [], []] });
     }
+    if (url === origin + '/api/internal/pet-daily-preview') {
+      return internalDailyPreview({
+        request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        }),
+        env,
+      });
+    }
     return new Response('invalid api key', { status: 403 });
   });
   const response = await preview({
@@ -358,4 +427,42 @@ test('preview generation failures stay on the server without returning error pay
   assert.equal(await response.text(), '');
   assert.equal(serverErrors.length, 1);
   assert.match(String(serverErrors[0][0]), /Preview generation failed/);
+});
+
+test('internal pet-daily-preview Cloud Function rejects wrong method, invalid payload, and missing/bad HMAC even on internal host', async () => {
+  const env = {
+    UPSTASH_REDIS_REST_URL: 'https://redis.invalid',
+    UPSTASH_REDIS_REST_TOKEN: 'mock-secret',
+  };
+  const validJob = { a: 'a', b: 'b', day: '2026-12-31', expectedNames: ['test', 'test1'] };
+
+  const getRes = await internalDailyPreview({
+    request: new Request('http://internal.cloud/api/internal/pet-daily-preview', { method: 'GET' }),
+    env,
+  });
+  assert.equal(getRes.status, 405);
+
+  const badPayloadRes = await internalDailyPreview({
+    request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...validJob, expectedNames: ['alice', 'bob'] }),
+    }),
+    env,
+  });
+  assert.equal(badPayloadRes.status, 400);
+
+  const badSigRes = await internalDailyPreview({
+    request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-pet-preview-ts': String(Date.now()),
+        'x-pet-preview-sig': '0'.repeat(64),
+      },
+      body: JSON.stringify(validJob),
+    }),
+    env,
+  });
+  assert.equal(badSigRes.status, 403);
 });

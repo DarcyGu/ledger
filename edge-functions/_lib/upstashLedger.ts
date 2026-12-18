@@ -1,3 +1,4 @@
+import { ledgerSenderId } from './petChatIntent.ts';
 import { runInBackground } from './supabaseRealtime.ts';
 import { RENEW_BELOW_SECONDS, SESSION_TTL_SECONDS } from './sessionPolicy.ts';
 import {
@@ -78,7 +79,14 @@ export interface ChatSharePayload {
   previewItems?: ChatShareItemPreview[];
 }
 
-export interface ChatMessageRecord {
+export interface PetChatMetadata {
+  petBatch?: import('./petChatIntent.ts').PetBatch;
+  petUntil?: number;
+  petPending?: boolean;
+  replyTo?: string;
+}
+
+export interface ChatMessageRecord extends PetChatMetadata {
   id: string;
   senderId: string;
   senderName: string;
@@ -676,6 +684,8 @@ export async function unpairUser(
   commands.push(['SET', userKeyById(nextCurrent.id), JSON.stringify(nextCurrent)]);
 
   if (oldPartnerId) {
+    const room = chatRoomKey(currentUser.id, oldPartnerId);
+    commands.push(['DEL', room + ':active', room + ':pending', ...petQueueKeys(room)]);
     const partner = await getUserById(cfg, oldPartnerId);
     if (partner && partner.partnerId === currentUser.id) {
       const nextPartner: StoredUserRecord = { ...partner };
@@ -991,12 +1001,33 @@ export async function deleteUpstashExpense(
   };
 }
 
+// IDs supplied by a tab only name Redis keys. Check the current session and
+// both sides of the relationship before reading a room AND before committing.
+// Never send password hashes or base64 avatars across the pet hot path.
+export const authorizeRoom = `
+  local session = redis.call('GET', KEYS[1])
+  if not session or cjson.decode(session).userId ~= ARGV[1] then return {'unauthorized'} end
+  local me = redis.call('GET', KEYS[2])
+  if not me then return {'unauthorized'} end
+  me = cjson.decode(me)
+  if me.id ~= ARGV[1] or me.partnerId ~= ARGV[2] then return {'unpaired'} end
+  local partner = redis.call('GET', KEYS[3])
+  if not partner then return {'unpaired'} end
+  partner = cjson.decode(partner)
+  if partner.id ~= ARGV[2] or partner.partnerId ~= me.id then return {'unpaired'} end
+  local room = redis.call('GET', KEYS[4]) or ''
+`;
+
 export function chatRoomKey(userIdA: string, userIdB: string): string {
   const [a, b] = [userIdA, userIdB].sort();
   return `ledger:chat:${a}:${b}`;
 }
 
-function chatReadKey(userId: string, partnerId: string): string {
+export function petQueueKeys(room: string) {
+  return [room + ':pet-queue', room + ':pet-turns', room + ':pet-failed'] as const;
+}
+
+export function chatReadKey(userId: string, partnerId: string): string {
   return `ledger:chat:read:${userId}:${partnerId}`;
 }
 
@@ -1011,7 +1042,7 @@ function parseReadAtValue(raw: unknown): number {
   return 0;
 }
 
-interface StoredChatMessage {
+interface StoredChatMessage extends PetChatMetadata {
   id: string;
   senderName?: string;
   senderId: string;
@@ -1193,7 +1224,7 @@ export async function listUpstashChatMessages(
   }
 
   const results = await redisPipeline(cfg, [
-    ['LRANGE', chatRoomKey(user.id, partner.id), -100, -1],
+    ['LRANGE', chatRoomKey(user.id, partner.id), 0, -1],
     ['GET', chatReadKey(user.id, partner.id)],
   ]);
 
@@ -1204,6 +1235,8 @@ export async function listUpstashChatMessages(
   }
 
   const messages: ChatMessageRecord[] = [];
+  const petId = petSenderId(user.id, partner.id);
+  const ledgerId = ledgerSenderId(user.id, partner.id);
   for (const item of rawList) {
     if (typeof item !== 'string') continue;
     try {
@@ -1212,14 +1245,19 @@ export async function listUpstashChatMessages(
         continue;
       }
       const isMine = parsed.senderId === user.id;
-      const isPet = parsed.senderId === petSenderId(user.id, partner.id);
-      if (!isMine && !isPet && parsed.senderId !== partner.id) continue;
+      const isPet = parsed.senderId === petId;
+      const isLedger = parsed.senderId === ledgerId;
+      if (!isMine && !isPet && !isLedger && parsed.senderId !== partner.id) continue;
       messages.push({
         id: parsed.id,
         senderId: parsed.senderId,
-        senderName: isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
-        senderAvatar: isPet ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
+        senderName: isLedger ? '快捷记账' : isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
+        senderAvatar: isPet || isLedger ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
+        petUntil: parsed.petUntil,
+        petPending: parsed.petPending,
+        petBatch: isPet || isLedger ? parsed.petBatch : undefined,
+        replyTo: parsed.replyTo,
         text: parsed.text,
         share: parsed.share ?? null,
         createdAt: parsed.createdAt,
@@ -1230,43 +1268,6 @@ export async function listUpstashChatMessages(
   }
 
   return { messages, partner, lastReadAt };
-}
-
-export async function createUpstashChatMessage(
-  cfg: UpstashConfig,
-  user: StoredUserRecord,
-  partner: PublicPartnerInfo,
-  payload: { text?: string; share?: ChatSharePayload | null },
-): Promise<ChatMessageRecord> {
-  const id = `msg-${crypto.randomUUID()}`;
-  const nowMs = Date.now();
-  const createdAt = new Date(nowMs).toISOString();
-  const stored: StoredChatMessage = {
-    id,
-    senderId: user.id,
-    ...(payload.text ? { text: payload.text } : {}),
-    ...(payload.share ? { share: payload.share } : {}),
-    createdAt,
-  };
-
-  const key = chatRoomKey(user.id, partner.id);
-  const readKey = chatReadKey(user.id, partner.id);
-  await redisPipeline(cfg, [
-    ['RPUSH', key, JSON.stringify(stored)],
-    ['LTRIM', key, -200, -1],
-    ['SET', readKey, String(nowMs)],
-  ]);
-
-  return {
-    id,
-    senderId: user.id,
-    senderName: user.username,
-    senderAvatar: user.avatar ?? null,
-    isMine: true,
-    text: payload.text,
-    share: payload.share ?? null,
-    createdAt,
-  };
 }
 
 export function petRoomKey(userIdA: string, userIdB: string): string {

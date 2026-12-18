@@ -63,6 +63,9 @@ export function voice(date: string, pair: string) {
   return { angle: angles[i % angles.length], style };
 }
 
+export const DAILY_MODEL = 'gemini-3.5-flash-lite';
+export const DAILY_THINKING = 'low' as const;
+
 export function prompt(date: string, pair: string, days: [Day, Day]) {
   const { angle } = voice(date, pair);
   const system = [
@@ -87,8 +90,17 @@ export function prompt(date: string, pair: string, days: [Day, Day]) {
   return {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: JSON.stringify({ 昨天: date, 账本: data }) }] }],
-    generationConfig: { temperature: 0.95, thinkingConfig: { thinkingLevel: 'minimal' }, maxOutputTokens: 220 },
+    generationConfig: { thinkingConfig: { thinkingLevel: DAILY_THINKING }, maxOutputTokens: 2048 },
   };
+}
+
+function safeUpstreamStatus(raw: string): string {
+  try {
+    const status = (JSON.parse(raw) as { error?: { status?: unknown } })?.error?.status;
+    return typeof status === 'string' && /^[A-Z_]{3,40}$/.test(status) ? status : '';
+  } catch {
+    return '';
+  }
 }
 
 function validateModelText(text: string | undefined, finishReason: unknown, days: [Day, Day]): boolean {
@@ -123,18 +135,20 @@ export async function catComment(
   }
   const maxAttempts = Math.max(1, Math.min(5, options.maxAttempts ?? 3));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
-  const timeoutMs = Math.max(1000, options.timeoutMs ?? 15000);
+  const timeoutMs = Math.max(1000, options.timeoutMs ?? 30000);
 
   let lastReason = 'invalid_output';
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
     let reason = 'invalid_output';
+    let upstreamStatus = '';
     let retryable = true;
 
     try {
-      const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DAILY_MODEL}:generateContent`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
@@ -151,7 +165,10 @@ export async function catComment(
         }
       } else {
         reason = 'http_' + response.status;
-        if (response.status === 400 || response.status === 401 || response.status === 403) {
+        if (response.status === 429 || response.status === 503) {
+          const errBody = await response.text().catch(() => '');
+          upstreamStatus = safeUpstreamStatus(errBody);
+        } else if (response.status === 400 || response.status === 401 || response.status === 403) {
           retryable = false;
         }
       }
@@ -162,7 +179,16 @@ export async function catComment(
     }
 
     lastReason = reason;
-    console.warn('[pet-daily] Gemini attempt failed', attempt + '/' + maxAttempts, reason, Date.now() - start, 'ms');
+    console.warn(
+      '[pet-daily] Gemini attempt failed',
+      attempt + '/' + maxAttempts,
+      reason,
+      Date.now() - start,
+      'ms',
+      DAILY_MODEL,
+      DAILY_THINKING,
+      ...(upstreamStatus ? [upstreamStatus] : []),
+    );
     if (!retryable || attempt >= maxAttempts) {
       break;
     }
