@@ -1,5 +1,5 @@
 import {
-  authenticateUpstashRequest, expensesHashKey, getUpstashConfig, jsonResponse,
+  authorizeRoom as authorize, authenticateUpstashRequest, expensesHashKey, getUpstashConfig, jsonResponse,
   parseHashListResult, petCoinLedgerKey, petRoomKey, petSnapshot, readJsonBody,
   redisCmd, sessionKey, sessionLookup, sha256Hex, userKeyById, verifyMutationOrigin,
   type EdgeRequestContext, type UpstashConfig,
@@ -13,23 +13,6 @@ import { broadcastSupabaseEventsInBackground, extractClientId } from './supabase
 
 type Action = 'read' | 'feed' | 'update' | 'adopt' | 'budget' | 'claim';
 type Fields = Record<string, unknown>;
-
-// IDs supplied by a tab only name Redis keys. Check the current session and
-// both sides of the relationship before reading a room AND before committing.
-// Never send password hashes or base64 avatars across the pet hot path.
-const authorize = `
-  local session = redis.call('GET', KEYS[1])
-  if not session or cjson.decode(session).userId ~= ARGV[1] then return {'unauthorized'} end
-  local me = redis.call('GET', KEYS[2])
-  if not me then return {'unauthorized'} end
-  me = cjson.decode(me)
-  if me.id ~= ARGV[1] or me.partnerId ~= ARGV[2] then return {'unpaired'} end
-  local partner = redis.call('GET', KEYS[3])
-  if not partner then return {'unpaired'} end
-  partner = cjson.decode(partner)
-  if partner.id ~= ARGV[2] or partner.partnerId ~= me.id then return {'unpaired'} end
-  local room = redis.call('GET', KEYS[4]) or ''
-`;
 
 const readRoom = authorize + `
   local op = KEYS[5] and redis.call('GET', KEYS[5]) or ''

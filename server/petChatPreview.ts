@@ -1,0 +1,121 @@
+// Local-only, synthetic accounts. No production Redis, login or Supabase credentials.
+// Run npm run dev:pet with Redis 7 (server + cli) on PATH and a server-side Gemini key in .env.
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import express, { type Response as Client } from 'express';
+import dotenv from 'dotenv';
+import {
+  chatRoomKey, expensesHashKey, petRoomKey, sessionKey, sha256Hex, userKeyById, type EdgeRequestContext,
+} from '../edge-functions/_lib/upstashLedger.ts';
+import { petModelKey } from '../edge-functions/_lib/petDaily.ts';
+import { localDay } from '../edge-functions/_lib/petChatIntent.ts';
+
+const key = petModelKey(existsSync('.env') ? dotenv.parse(readFileSync('.env')) : {});
+if (!key) throw Error('请先在 .env 配置 PET_GEMINI_API_KEY');
+const env = {
+  PET_GEMINI_API_KEY: key,
+  UPSTASH_REDIS_REST_URL: 'https://redis.invalid', UPSTASH_REDIS_REST_TOKEN: 'demo',
+  SUPABASE_URL: 'https://realtime.invalid', SUPABASE_ANON_KEY: 'demo', SUPABASE_SERVICE_ROLE_KEY: 'demo',
+};
+const dir = mkdtempSync(join(tmpdir(), 'pet-chat-'));
+const socket = join(dir, 'redis.sock');
+const redis = spawn('redis-server', ['--port', '0', '--unixsocket', socket, '--dir', dir, '--save', ''], { stdio: 'ignore' });
+redis.on('error', () => { throw Error('请把 Redis 7 的 redis-server 和 redis-cli 加入 PATH'); });
+process.on('exit', () => redis.kill());
+for (let i = 0; i < 100 && !existsSync(socket); i++) await delay(25);
+const db = (...cmd: (number | string)[]) => JSON.parse(execFileSync('redis-cli',
+  ['-2', '--json', '-s', socket, ...cmd.map(String)], { encoding: 'utf8' }));
+
+// Adapt Upstash REST to the private Unix socket and broadcast only refresh signals.
+// The only outbound API is the exact Gemini endpoint.
+const clients = new Set<Client>();
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const body = JSON.parse(String(init?.body));
+  if (url === env.UPSTASH_REDIS_REST_URL) return Response.json({ result: db(...body) });
+  if (url === env.UPSTASH_REDIS_REST_URL + '/pipeline') {
+    return Response.json(body.map((cmd: string[]) => ({ result: db(...cmd) })));
+  }
+  if (url === env.SUPABASE_URL + '/realtime/v1/api/broadcast') {
+    if (body.messages[0].event !== 'chat:read') for (const client of clients) client.write('data: refresh\n\n');
+    return Response.json({});
+  }
+  if (url !== 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent') {
+    throw Error('本地演示禁止访问其他 API');
+  }
+  const start = Date.now();
+  const result = await realFetch(url, { ...init, redirect: 'error' });
+  console.log('Gemini', result.status, Date.now() - start, 'ms');
+  return result;
+};
+
+const sessions: Record<string, string> = {};
+const now = new Date();
+const date = localDay(now.getTime(), now.getTimezoneOffset());
+for (const [id, username, partnerId, title, amount, currency] of [
+  ['alpha', '阿青', 'beta', '饭团', 8, 'CNY'], ['beta', '小满', 'alpha', '拿铁', 5, 'AUD'],
+] as const) {
+  const token = randomBytes(32).toString('base64url');
+  db('SET', userKeyById(id), JSON.stringify({ id, username, partnerId }));
+  db('SET', sessionKey(await sha256Hex(token)), JSON.stringify({ userId: id }), 'EX', 86400);
+  sessions[id] = 'daxi_session=' + id + '.' + token;
+  db('HSET', expensesHashKey(id), id, JSON.stringify({ id, title, date, amount, currency, createdAt: now }));
+}
+db('SET', petRoomKey('alpha', 'beta'), JSON.stringify({
+  name: '小瑶', exp: 800, coins: 520, totalFeeds: 80, budgetsByUser: { alpha: 140, beta: 110 }, createdAt: now,
+  actionHistory: [{ actorId: 'beta', actorName: '小满', summary: '喂了 3 条小鱼干', createdAt: now }],
+}));
+db('RPUSH', chatRoomKey('alpha', 'beta'), JSON.stringify({
+  id: 'first', senderId: 'beta', text: '刚喂完小瑶，周末我们去海边散步吧？', createdAt: now,
+}));
+
+const app = express();
+app.use((req, res, next) => {
+  const host = req.headers.host;
+  if (host !== '127.0.0.1:' + req.socket.localPort || (req.headers.origin && req.headers.origin !== 'http://' + host)
+      || req.headers['sec-fetch-site'] === 'cross-site') return res.sendStatus(403);
+  res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': "connect-src 'self'; frame-ancestors 'none'" });
+  next();
+});
+app.get('/events', (req, res) => {
+  res.type('text/event-stream').flushHeaders();
+  clients.add(res);
+  req.on('close', () => clients.delete(res));
+});
+type Handler = (context: EdgeRequestContext) => Promise<Response>;
+const routes: Record<string, Record<string, Handler>> = {};
+for (const path of ['bootstrap', 'chat', 'chat/read', 'pet', 'expenses', 'expenses/[id]', 'pet/feed', 'pet/update', 'pet/claim', 'pet/budget', 'pet/coins']) {
+  routes['/' + path] = await import('../edge-functions/api/' + path + '.ts');
+}
+app.use('/api', express.json(), async (req, res) => {
+  try {
+    if (req.path === '/realtime/config') return res.json({ enabled: false });
+    if (req.path === '/fx/aud-cny') return res.json({ rate: 4.7, updatedAt: Date.now(), source: '演示', isFallback: true });
+    const route = req.path.startsWith('/expenses/') ? '/expenses/[id]' : req.path;
+    const fn = routes[route]?.['onRequest' + req.method[0] + req.method.slice(1).toLowerCase()];
+    if (!fn) return res.sendStatus(403);
+    const id = req.socket.localPort === 3012 ? 'alpha' : 'beta';
+    const request = new Request('http://' + req.headers.host + req.originalUrl, {
+      method: req.method, headers: { cookie: sessions[id], 'x-requested-with': 'fetch', 'x-ledger-user': id },
+      body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
+    });
+    const result = await fn({ request, env, params: { id: req.path.split('/').at(-1)! },
+      waitUntil: job => { void job.catch(() => console.warn('本地后台请求失败')); } });
+    res.status(result.status).type('json').send(await result.text());
+  } catch {
+    res.status(503).json({ error: '本地请求失败' });
+  }
+});
+app.get(['/','/index.html'], (_, res) => res.type('html').send(readFileSync('dist/index.html', 'utf8')
+  .replace(/<script>\s*!function\(m,n,e,t,l,o,g,y\)[\s\S]*?<\/script>/, '')
+  .replace('<title>', '<title>本地测试 · ')
+  .replace('</body>', '<script>new EventSource("/events").onmessage=()=>window.dispatchEvent(new Event("online"))</script></body>')));
+app.get('/sw.js', (_, res) => res.type('js').send('self.skipWaiting()'));
+app.use(express.static('dist'));
+for (const port of [3012, 3013]) {
+  app.listen(port, '127.0.0.1', () => console.log(port === 3012 ? '阿青' : '小满', 'http://127.0.0.1:' + port));
+}

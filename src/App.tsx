@@ -16,6 +16,7 @@ import {
   feedPetApi,
   fetchAudCnyRateApi,
   fetchChatMessagesApi,
+  fetchPetReplyApi,
   fetchBootstrap,
   ApiError,
   type BootstrapResponse,
@@ -58,6 +59,7 @@ import type {
   OwnerFilter,
   PartnerInfo,
 } from './types/expense';
+import { PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
 import { petSenderId } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
@@ -673,6 +675,52 @@ export default function App({ onInitialReady }: AppProps) {
     markChatRead(Math.max(Date.now(), latestMsgTs));
   }, [authUser?.id, chatMessages, isChatOpen, markChatRead, partner?.id]);
 
+  // Realtime normally delivers the reply. Recover after a dropped websocket,
+  // including local development without Supabase, only while a reply is due.
+  const [failedPetId, setFailedPetId] = useState<string>();
+  const pendingPet = useMemo(() => {
+    const last = [...chatMessages].reverse().find(m => m.petPending || m.petUntil === 0);
+    return last?.petPending && !chatMessages.some(m => m.replyTo === last.id) ? last : null;
+  }, [chatMessages]);
+
+  useEffect(() => {
+    if (!pendingPet || !partner?.id || !authUser?.id) return;
+    const start = Date.parse(pendingPet.createdAt);
+    if (Date.now() - start > PET_REPLY_MS) return;
+    let stopped = false;
+    let timer: number;
+    const delays = [1200, 2600, 5100, 9000, 15000, 22000, 29000];
+    const schedule = () => {
+      const next = delays.shift();
+      if (next === undefined || stopped) return;
+      timer = window.setTimeout(async () => {
+        try {
+          const { state, reply } = await fetchPetReplyApi(pendingPet.id, partner.id, authToken);
+          if (stopped || partnerRef.current?.id !== partner.id) return;
+          if (reply) {
+            setChatMessages(prev => mergeChatMessages(prev, [reply]));
+            return;
+          }
+          if (state === 'failed') {
+            setFailedPetId(pendingPet.id);
+            return;
+          }
+          if (state === 'stale') {
+            const result = await fetchChatMessagesApi(authToken);
+            if (!stopped && result.partner.id === partner.id) {
+              setChatMessages(prev => mergeChatMessages(prev, result.messages));
+            }
+            return;
+          }
+        } catch { /* A later attempt or the next foreground sync can recover. */ }
+        while (delays.length > 1 && delays[0] < Date.now() - start) delays.shift();
+        schedule();
+      }, Math.max(0, start + next - Date.now()));
+    };
+    schedule();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [pendingPet?.id, authUser?.id, partner?.id, authToken]);
+
   const unreadChatCount = useMemo(() => {
     if (!isCloudMode || !partner?.id || isChatOpen) return 0;
     return chatMessages.filter((msg) => {
@@ -1008,13 +1056,24 @@ export default function App({ onInitialReady }: AppProps) {
   }, [authToken, refreshCloudExpenses]);
 
   const handleSendChatMessage = useCallback(
-    async (payload: { text?: string; share?: ChatSharePayload | null }) => {
+    async (payload: { text?: string; share?: ChatSharePayload | null; operationId?: string }) => {
       if (!isCloudMode || !partner?.id) return;
-      const res = await sendChatMessageApi(payload, authToken);
-      setChatMessages((prev) => mergeChatMessages(prev, [res.message]));
+      const epoch = sessionEpoch.current;
+      const res = await sendChatMessageApi({
+        ...payload, partnerId: partner.id, audMode, timezoneOffset: new Date().getTimezoneOffset(), sentAt: Date.now(),
+      }, authToken);
+      if (epoch !== sessionEpoch.current || partnerRef.current?.id !== partner.id) return;
+      setChatMessages(prev => mergeChatMessages(prev, res.reply ? [res.message, res.reply] : [res.message]));
+      const recorded = res.expenses ?? (res.expense ? [res.expense] : []);
+      if (recorded.length) {
+        const ids = new Set(recorded.map(item => item.id));
+        setCloudExpenses(prev => [...prev.filter(e => !ids.has(e.id) &&
+          !(e.isMine !== false && e.date === recorded[0].date && isNoSpendExpense(e))), ...recorded]);
+        void refreshCloudExpenses().catch(() => {});
+      }
       markChatRead();
     },
-    [authToken, isCloudMode, markChatRead, partner?.id],
+    [authToken, isCloudMode, markChatRead, partner?.id, audMode, refreshCloudExpenses],
   );
 
   const handleAdoptPet = useCallback(
@@ -1598,6 +1657,10 @@ export default function App({ onInitialReady }: AppProps) {
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
           messages={chatMessages}
+          petName={petState?.name}
+          audMode={audMode}
+          pendingPet={pendingPet}
+          petFailed={!!pendingPet && failedPetId === pendingPet.id}
           isLoading={isLoadingChat}
           myAvatar={authUser.avatar ?? null}
           partner={partner}

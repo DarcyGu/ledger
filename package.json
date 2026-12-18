@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
+    "dev:pet": "npm run build && tsx server/petChatPreview.ts",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",

@@ -63,6 +63,10 @@ export interface ChatSharePayload {
 }
 
 export interface ChatMessage {
+  petBatch?: import('../../edge-functions/_lib/petChatIntent').PetBatch;
+  petUntil?: number;
+  petPending?: boolean;
+  replyTo?: string;
   id: string;
   senderId: string;
   senderName: string;
