@@ -870,16 +870,53 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       setViewport(null);
       return;
     }
+
+    // Lock root document scroll while the standalone chat page is active so iOS Safari
+    // cannot pan the whole layout viewport up behind the opening keyboard.
+    const docEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevDocOverflow = docEl.style.overflow;
+    const prevDocHeight = docEl.style.height;
+    const prevDocOverscroll = docEl.style.overscrollBehavior;
+    const prevBodyPosition = bodyEl.style.position;
+    const prevBodyInset = bodyEl.style.inset;
+    const prevBodyWidth = bodyEl.style.width;
+    const prevBodyHeight = bodyEl.style.height;
+    const prevBodyOverflow = bodyEl.style.overflow;
+    const prevBodyOverscroll = bodyEl.style.overscrollBehavior;
+
+    if (window.scrollY !== 0) window.scrollTo(0, 0);
+    docEl.style.overflow = 'hidden';
+    docEl.style.height = '100%';
+    docEl.style.overscrollBehavior = 'none';
+    bodyEl.style.position = 'fixed';
+    bodyEl.style.inset = '0';
+    bodyEl.style.width = '100%';
+    bodyEl.style.height = '100%';
+    bodyEl.style.overflow = 'hidden';
+    bodyEl.style.overscrollBehavior = 'none';
+
+    const restoreRootScroll = () => {
+      docEl.style.overflow = prevDocOverflow;
+      docEl.style.height = prevDocHeight;
+      docEl.style.overscrollBehavior = prevDocOverscroll;
+      bodyEl.style.position = prevBodyPosition;
+      bodyEl.style.inset = prevBodyInset;
+      bodyEl.style.width = prevBodyWidth;
+      bodyEl.style.height = prevBodyHeight;
+      bodyEl.style.overflow = prevBodyOverflow;
+      bodyEl.style.overscrollBehavior = prevBodyOverscroll;
+    };
+
     const vv = window.visualViewport;
-    if (!vv) return;
-    let maxHeight = window.innerHeight;
-    let rafId: number | null = null;
+    if (!vv) return restoreRootScroll;
+
+    let maxHeight = Math.max(window.innerHeight, vv.height);
     let lastKeyboardOpen = false;
     let lastTrackingCollapse = false;
     let appliedViewportTransform = false;
 
     const applyViewportFrame = () => {
-      rafId = null;
       if (vv.height > maxHeight) maxHeight = vv.height;
       // Avoid stale maxHeight after orientation change.
       if (window.innerHeight > maxHeight || Math.abs(window.innerWidth - vv.width) > 120) {
@@ -917,10 +954,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
       }
 
-      if (!active && !isZoomed && window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
-
       if (collapseAnchorRef.current?.active) {
         applyCollapseAnchor();
         if (!keyboardOpen && !trackingCollapse) {
@@ -942,18 +975,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
     };
 
-    const syncViewport = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(applyViewportFrame);
-    };
-
     applyViewportFrame();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
-    window.addEventListener('resize', syncViewport);
-    window.addEventListener('orientationchange', syncViewport);
+    vv.addEventListener('resize', applyViewportFrame);
+    vv.addEventListener('scroll', applyViewportFrame);
+    window.addEventListener('resize', applyViewportFrame);
+    window.addEventListener('orientationchange', applyViewportFrame);
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
       viewportTopRef.current = 0;
       const el = sectionRef.current;
       if (el) {
@@ -962,10 +989,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         el.style.maxHeight = '';
         if (!isClosingRef.current && appliedViewportTransform) el.style.transform = '';
       }
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
-      window.removeEventListener('resize', syncViewport);
-      window.removeEventListener('orientationchange', syncViewport);
+      vv.removeEventListener('resize', applyViewportFrame);
+      vv.removeEventListener('scroll', applyViewportFrame);
+      window.removeEventListener('resize', applyViewportFrame);
+      window.removeEventListener('orientationchange', applyViewportFrame);
+      restoreRootScroll();
     };
   }, [isOpen]);
 
