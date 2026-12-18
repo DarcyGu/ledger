@@ -59,7 +59,7 @@ import type {
   OwnerFilter,
   PartnerInfo,
 } from './types/expense';
-import { PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
+import { ledgerSenderId, PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
 import { petSenderId } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
@@ -988,6 +988,7 @@ export default function App({ onInitialReady }: AppProps) {
               return;
             }
             const expectedPetId = petSenderId(me.id, currentPartner.id);
+            const expectedLedgerId = ledgerSenderId(me.id, currentPartner.id);
             const normalizedList: ChatMessage[] = [];
             for (const incoming of rawList) {
               if (
@@ -998,15 +999,15 @@ export default function App({ onInitialReady }: AppProps) {
               ) {
                 continue;
               }
-              const isPet = incoming.senderId === expectedPetId;
-              if (!isPet && incoming.senderId !== me.id && incoming.senderId !== currentPartner.id) {
+              const automated = incoming.senderId === expectedPetId || incoming.senderId === expectedLedgerId;
+              if (!automated && incoming.senderId !== me.id && incoming.senderId !== currentPartner.id) {
                 continue;
               }
               const isMine = incoming.senderId === me.id;
               normalizedList.push({
                 ...incoming,
                 isMine,
-                senderAvatar: isPet ? null : isMine ? (me.avatar ?? null) : (currentPartner.avatar ?? null),
+                senderAvatar: automated ? null : isMine ? (me.avatar ?? null) : (currentPartner.avatar ?? null),
               });
             }
             if (normalizedList.length === 0) {

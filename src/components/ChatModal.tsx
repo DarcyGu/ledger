@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, Send } from 'lucide-react';
-import { addressPet, isExplicitBookingCommand, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
+import { addressPet, isExplicitBookingCommand, isLedgerReceipt, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
@@ -186,7 +186,7 @@ export function petExitNotices(messages: ChatMessage[], now: number) {
   for (const message of messages) {
     if (message.deliveryStatus) continue;
     if (deadline && Date.parse(message.createdAt) >= deadline) expire();
-    if (!message.senderId.startsWith('pet:')) {
+    if (!message.senderId.startsWith('pet:') && !isLedgerReceipt(message)) {
       deadline = message.petUntil ?? 0;
       if (message.petUntil === 0) notices.set(message.id, '自动回复模式已退出');
     }
@@ -346,7 +346,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [caret, setCaret] = useState(0);
   const [picking, setPicking] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const lastHuman = [...messages].reverse().find(m => !m.deliveryStatus && !m.senderId.startsWith('pet:'));
+  const lastHuman = [...messages].reverse().find(m => !m.deliveryStatus && !m.senderId.startsWith('pet:') && !isLedgerReceipt(m));
   const until = lastHuman?.petUntil;
   const active = !!petName && !!until && until > now;
   const waitingUntil = pendingPet && !petFailed ? Date.parse(pendingPet.createdAt) + PET_REPLY_MS : 0;
@@ -440,7 +440,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forcePinTimersRef = useRef<number[]>([]);
   const forcePinRafRef = useRef<number | null>(null);
   const manualMomentumRafRef = useRef<number | null>(null);
-  const skipNextFocusSnapRef = useRef(false);
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
@@ -591,11 +590,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleInputFocus = () => {
     collapseAnchorRef.current = null;
-    if (skipNextFocusSnapRef.current) {
-      skipNextFocusSnapRef.current = false;
-      isNearBottomRef.current = true;
-      return;
-    }
     forceScrollToBottom();
   };
 
@@ -1087,11 +1081,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     isNearBottomRef.current = true;
     hasInitiallyScrolledRef.current = true;
     void onSendMessage({ text: cleanText, operationId });
-    skipNextFocusSnapRef.current = true;
-    window.setTimeout(() => {
-      inputRef.current?.focus();
-      skipNextFocusSnapRef.current = false;
-    }, 20);
+    // Keep focus within the user gesture. Delayed focus cannot reopen the iOS keyboard.
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   const canSend = draftText.trim().length > 0;
@@ -1165,7 +1156,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                       new Date(msg.createdAt).getTime() -
                         new Date(prevMsg.createdAt).getTime() >
                         5 * 60 * 1000;
-                    const isPet = msg.senderId.startsWith('pet:');
+                    const receipt = isLedgerReceipt(msg);
+                    const isPet = !receipt && msg.senderId.startsWith('pet:');
                     const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
 
                     return (
@@ -1201,7 +1193,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               msg.isMine ? 'flex-row-reverse' : 'flex-row'
                             }`}
                           >
-                            {isPet ? (
+                            {receipt ? (
+                              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-emerald-400/15 text-emerald-300">
+                                <ReceiptText size={17} />
+                              </span>
+                            ) : isPet ? (
                               <PetFace />
                             ) : avatarSrc ? (
                               <img
@@ -1219,11 +1215,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                 msg.isMine ? 'items-end' : 'items-start'
                               }`}
                             >
-                              {isPet && <span className="text-xs text-slate-400 break-all">{msg.senderName}</span>}
+                              {(isPet || receipt) && <span className="text-xs text-slate-400 break-all">{receipt ? '快捷记账' : msg.senderName}</span>}
                               {msg.share && <LedgerShareCard share={msg.share} />}
-                              {isPet && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
+                              {receipt && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
 
-                              {msg.text && !(isPet && msg.petBatch) && (
+                              {msg.text && !(receipt && msg.petBatch) && (
                                 <div className="flex items-center gap-2 max-w-full">
                                   {msg.isMine && msg.deliveryStatus === 'failed' && msg.operationId && (
                                     <button
@@ -1393,6 +1389,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   type="submit"
                   disabled={!canSend}
                   aria-label="发送消息"
+                  onPointerDown={e => e.preventDefault()}
+                  onMouseDown={e => e.preventDefault()}
                   className={`min-h-[44px] px-4 rounded-2xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:opacity-85 transition-colors ${
                     canSend
                       ? 'bg-emerald-500 text-white shadow-sm'

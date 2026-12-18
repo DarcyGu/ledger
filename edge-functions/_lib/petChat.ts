@@ -7,7 +7,7 @@ import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, g
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
 import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
 import { petSenderId, sanitizeSharedPetState } from './petConfig.ts';
-import { addressPet, isExplicitBookingCommand, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
+import { addressPet, isExplicitBookingCommand, ledgerSenderId, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
 import {
   askPetTurns, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
   type PetAnswer, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
@@ -34,7 +34,7 @@ const checkReply = authorizeRoom + `
   for _, raw in ipairs(redis.call('LRANGE', KEYS[5], -100, -1)) do
     if string.find(raw, ARGV[3], 1, true) then
       local ok, row = pcall(cjson.decode, raw)
-      if ok and row.replyTo == ARGV[3] and row.senderId == ARGV[4] then
+      if ok and row.replyTo == ARGV[3] and (row.senderId == ARGV[4] or row.senderId == ARGV[5]) then
         table.insert(matching, row)
       end
     end
@@ -56,7 +56,7 @@ export async function getPetReply(cfg: UpstashConfig, request: Request, query: U
   const room = chatRoomKey(uid, pid);
   const [state, raw, partnerName] = await redisCmd<string[]>(cfg, 'EVAL', checkReply, 8, sessionKey(lookup.tokenHash),
     userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid), room, room + ':pending', ...petQueueKeys(room).slice(1),
-    uid, pid, id, petSenderId(uid, pid));
+    uid, pid, id, petSenderId(uid, pid), ledgerSenderId(uid, pid));
   if (state === 'wake') {
     // Recover an interrupted dispatch or expired worker. The signed wakeup
     // cannot add a turn or supply its text. Only Redis supplies queued inputs.
@@ -165,7 +165,10 @@ const readContext = authorizeRoom + `
       if ok and type(b) == 'table' and type(b.date) == 'string' and b.date <= ARGV[4] then
         local amt = tonumber(b.amount)
         local title = type(b.title) == 'string' and b.title or ''
-        if amt and amt > 0 and not (title == '无消费' and amt == 0) then
+        if title == '无消费' and amt == 0 then
+          if b.date == ARGV[5] then sums[1][4] = 1 end
+          if b.date == ARGV[6] then sums[2][4] = 1 end
+        elseif amt and amt > 0 then
           local cents = math.floor(amt * 100 + 0.5)
           local isAud = b.currency == 'AUD'
           if b.date == ARGV[5] then add(1, isAud, cents) end
@@ -358,6 +361,7 @@ function decodePeriodSummaries(raw?: LuaSums): PeriodSummaries {
     count: Number(tuple?.[0]) || 0,
     cnyCents: Number(tuple?.[1]) || 0,
     audCents: Number(tuple?.[2]) || 0,
+    ...(tuple?.[3] && !tuple[0] ? { noSpend: true } : {}),
   });
   return {
     today: toStat(raw[0]),
@@ -560,7 +564,9 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const talk = !!pet && !!text && !stop && !parsed.share && (!address.other || address.mentioned);
   const canBook = !!text && !stop && !clear && !parsed.share && !address.other && !address.mentioned;
   const explicitBooking = canBook && isExplicitBookingCommand(address.body);
-  const guidance = (talk || explicitBooking) ? actionGuidance(address.body) : undefined;
+  const guidance = (talk || explicitBooking)
+    ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body))
+    : undefined;
   const booking = canBook && !guidance
     ? parsePetBooking(address.body, false, body.audMode === true) : undefined;
   const now = Date.now();
@@ -580,20 +586,22 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   })) : undefined;
   const bookingError = booking?.error ?? (items && !valid ? '这次没记账，请确认设备时间和金额后再试。' : undefined);
   const bookingNotice = bookingError ?? (explicitBooking ? (guidance ?? '这次没记账。请在「记账」后面加上消费名称和金额，比如「记账 鸡排11 奶茶8」。') : undefined);
-  const makeReceipt = (replyText: string, withShare = false) => ({
-    id: 'reply:' + id, senderId: petSenderId(uid, pid), senderName: pet?.name ?? '记账助手', replyTo: id,
+  const makeReceipt = (replyText: string, source: 'ledger' | 'pet') => ({
+    id: 'reply:' + id, replyTo: id,
+    senderId: source === 'ledger' ? ledgerSenderId(uid, pid) : petSenderId(uid, pid),
+    senderName: source === 'ledger' ? '快捷记账' : pet?.name,
     createdAt: new Date(now + 1).toISOString(),
     text: replyText,
-    share: withShare && expenses?.length === 1 ? { kind: 'expense', ownerId: uid, ownerName: name, ...items![0], date: day } : undefined,
-    petBatch: withShare && expenses && expenses.length > 1 ? { ownerId: uid, ownerName: name, date: day, items } : undefined,
+    share: source === 'ledger' && expenses?.length === 1 ? { kind: 'expense', ownerId: uid, ownerName: name, ...items![0], date: day } : undefined,
+    petBatch: source === 'ledger' && expenses && expenses.length > 1 ? { ownerId: uid, ownerName: name, date: day, items } : undefined,
   });
   const bookingReceipt = expenses
-    ? makeReceipt(expenses.length > 1 ? '给' + name + '记好 ' + expenses.length + ' 笔啦。' : '记在' + name + '的账上啦。', true)
+    ? makeReceipt(name + ' · 已记 ' + expenses.length + ' 笔', 'ledger')
     : bookingNotice
-      ? makeReceipt(bookingNotice)
+      ? makeReceipt(bookingNotice, 'ledger')
       : undefined;
   const talkReceipt = !bookingReceipt && talk && (clear || guidance)
-    ? makeReceipt(clear ? '已经清空了我对' + name + '的长期记忆。' : guidance!)
+    ? makeReceipt(clear ? '已经清空了我对' + name + '的长期记忆。' : guidance!, 'pet')
     : undefined;
   const room = chatRoomKey(uid, pid);
   const pending = room + ':pending';

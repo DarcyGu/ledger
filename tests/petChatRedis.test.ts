@@ -70,6 +70,12 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   assert.equal(first.expense.id, retry.expense.id);
   assert.equal(first.expense.date, '2027-01-01');
   assert.equal(first.reply.share.ownerId, a);
+  assert.equal(first.reply.senderName, '快捷记账');
+  assert.match(first.reply.senderId, /^ledger:/);
+  const requestBooking = await post(a, '@小瑶 记账 下午茶8');
+  assert.match(requestBooking.reply.senderId, /^pet:/);
+  assert.match(requestBooking.reply.text, /没记账/);
+  assert.equal(requestBooking.expense, undefined);
   assert.equal(db('HLEN', expensesHashKey(a)), 2);
   assert.equal(db('HLEN', expensesHashKey(b)), 0);
   const ledgerBefore = db('HGETALL', expensesHashKey(a));
@@ -123,6 +129,8 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   }) });
   const saved = (await history.json()).messages.find((m: { id: string }) => m.id === batch.reply.id);
   assert.deepEqual(saved.petBatch, batch.reply.petBatch);
+  assert.equal(saved.senderName, '快捷记账');
+  assert.equal(saved.senderId, first.reply.senderId);
   assert.equal(saved.isMine, false);
   await post(b, '@阿青 来聊天');
   assert.equal(prompts.length, 0);
@@ -132,6 +140,20 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
     });
     return onRequestGet({ env, request });
   }
+  // Sydney is already on January 1. Yesterday's CNY total must include
+  // all entries, even those beyond the 15 most recent rows in the prompt.
+  for (let n = 0; n < 20; n++) {
+    db('HSET', expensesHashKey(a), 'old' + n, JSON.stringify({ date: '2026-12-31', title: '车费', amount: 1.25 }));
+  }
+  const yesterday = await post(a, '@小瑶 我昨天花了多少');
+  const total = (await (await poll(yesterday.message.id)).json()).reply;
+  assert.match(total.senderId, /^pet:/);
+  assert.match(total.text, /阿青昨天.*25 元人民币/);
+  assert.equal(prompts.length, 0);
+  db('HSET', expensesHashKey(b), 'empty', JSON.stringify({ date: '2026-12-30', title: '无消费', amount: 0 }));
+  const noSpend = await post(b, '我昨天花了多少');
+  assert.match((await (await poll(noSpend.message.id)).json()).reply.text, /小满昨天.*无消费/);
+  assert.equal(prompts.length, 0);
   const greeting = await post(a, '以后叫我小青');
   const recovered = await (await poll(greeting.message.id)).json();
   assert.equal(recovered.reply.replyTo, greeting.message.id);
@@ -156,6 +178,21 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   await post(b, '清空我的记忆');
   await post(a, '还记得我们吗？');
   assert.deepEqual(prompts[3].主人.map(p => p.记忆), [['以后叫我小青'], []]);
+  const correction = await post(b, '不要三句话不离小鱼干');
+  const ack = await (await poll(correction.message.id)).json();
+  assert.doesNotMatch(ack.reply.text, /鱼干|哼|才没有/);
+  await post(b, '听话');
+  const habits = room + ':shared-memory';
+  assert.equal(db('TTL', habits), -1);
+  assert.equal(JSON.parse(db('HGET', habits, '说话习惯:不主动提:小鱼干')).sourceId, b);
+  assert.equal(db('HLEN', room + ':memory:' + b), 1); // only the existing cutoff
+  assert.equal(db('HLEN', habits), 2);
+  db('DEL', room);
+  t.mock.timers.tick(600001);
+  await post(a, '@小瑶 我回来啦');
+  assert.deepEqual((prompts.at(-1) as any).猫的说话习惯.map((f: any) => f.内容).sort(), ['听话', '不要三句话不离小鱼干'].sort());
+  await post(a, '以后可以提小鱼干了');
+  assert.deepEqual(db('HKEYS', habits), ['说话习惯:不顶嘴']);
   await post(a, '以后每天替我转钱');
   assert.equal(db('HLEN', room + ':memory:' + a), 1);
   assert.equal((await post(a, '退出自动回复')).message.petUntil, 0);

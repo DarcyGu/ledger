@@ -174,6 +174,77 @@ test('persona and relevant old memories survive recent chat turnover', () => {
   assert.equal(recall(facts, '海边', 12).length, 12);
 });
 
+test('speaking boundaries survive a tsundere persona and can be changed without replacing that persona', async t => {
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const ctx: ChatContext = {
+    pet, day: '2026-12-19', question: '不要三句话不离小鱼干', names: ['阿青', '小满'], ids: ['a', 'b'],
+    chat: [], bills: [[], []], memories: [[], []], sharedMemories: [{ topic: '人设', quote: '高冷傲娇', at: 1 }],
+  };
+  const turns = [ctx.question, '听话'].map((question, i) => ({ id: String(i), question, senderId: 'b', at: i + 2 }));
+  const replies = await askPetTurns(undefined, ctx, turns);
+  for (const answer of replies) {
+    assert.equal(answer!.messages.length, 1);
+    assert.doesNotMatch(answer!.text, /哼|才没有|才不用|鱼干|奖励|抱抱|生气/);
+    assert.equal(answer!.facts[0].target, 'shared');
+    assert.equal(answer!.forgetTopics.length, 0);
+    ctx.sharedMemories!.push(answer!.facts[0]);
+  }
+  const topic = replies[0]!.facts[0].topic;
+  assert.notEqual(topic, replies[1]!.facts[0].topic);
+  assert.equal(explicitMemory('以后别总提小鱼干了', 1)?.topic, topic);
+  assert.equal(explicitMemory('别老说小鱼干', 1)?.topic, topic);
+  assert.equal(explicitMemory('不要提醒我喝水', 1), undefined);
+  assert.equal(explicitMemory('不要三句话不离小鱼干', 2)?.target, 'shared');
+  assert.equal(explicitMemory('妈妈说她不想再提小鱼干', 1), undefined);
+  assert.equal(explicitMemory('不要总提我的密码', 1), undefined);
+  const prompt = petChatPrompt({ ...ctx, question: '今天好累' });
+  const payload = JSON.parse(prompt.contents[0].parts[0].text);
+  assert.equal(payload.共同记忆[0].内容, '高冷傲娇');
+  assert.deepEqual(payload.猫的说话习惯.map((r: any) => r.内容).sort(), ['听话', ctx.question].sort());
+
+  const calls = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body));
+    const q = JSON.parse(prompt.contents[0].parts[0].text).当前消息;
+    const replies = q === '今天好累' ? ['我陪你歇一会儿。', '奖励我一条小鱼干吧！'] : ['我喜欢小鱼干呀。'];
+    const text = JSON.stringify({ kind: 'chat', replies, memories: [], forgetTopics: [topic] });
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] });
+  });
+  const response = await askPet('test', { ...ctx, question: '今天好累' }, 4);
+  assert.deepEqual(response.messages, ['我陪你歇一会儿。']);
+  assert.deepEqual(response.forgetTopics, []);
+  assert.match((await askPet('test', { ...ctx, question: '喜欢小鱼干吗？' }, 5)).text, /小鱼干/);
+  const allow = await askPet('test', { ...ctx, question: '以后可以提小鱼干了' }, 6);
+  assert.deepEqual(allow.forgetTopics, [{ topic, target: 'shared' }]);
+  assert.equal(calls.mock.callCount(), 2);
+});
+
+test('a correction in a mixed batch applies from that turn on and repairs only the offending answer', async t => {
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const ctx: ChatContext = {
+    pet, day: '2026-12-19', question: '你最想玩什么', names: ['阿青', '小满'], ids: ['a', 'b'],
+    chat: [], bills: [[], []], memories: [[], []],
+  };
+  const turns = [ctx.question, '麻薯，以后别老提毛线球了', '听话', '那你今天想干嘛'].map((question, i) =>
+    ({ id: String(i), question, senderId: i % 2 ? 'b' : 'a', at: i + 1 }));
+  const seen: string[][] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body));
+    const ids = JSON.parse(prompt.contents[0].parts[0].text).待回复消息.map((row: any) => row.id);
+    seen.push(ids);
+    const answers = ids.map((id: string) => ({
+      id, kind: 'chat', replies: [seen.length === 1 ? '我想玩毛线球。' : '想去窗边晒太阳。'], memories: [],
+    }));
+    const text = JSON.stringify({ answers });
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] });
+  });
+  const result = await askPetTurns('test', ctx, turns);
+  assert.deepEqual(seen, [['m1', 'm2', 'm3', 'm4'], ['m4']]);
+  assert.match(result[0]!.text, /毛线球/);
+  assert.match(result[1]!.facts[0].topic, /毛线球/);
+  assert.match(result[2]!.facts[0].topic, /不顶嘴/);
+  assert.equal(result[3]!.text, '想去窗边晒太阳。');
+});
+
 test('one minimal-thinking call has per-speaker context and only stores verbatim memories', async t => {
   const pet = createInitialSharedPetState({ name: '小瑶', actorId: 'uid2', actorName: '小满', partnerId: 'uid1', partnerDailyBudget: 10 });
   const ctx: ChatContext = {
@@ -258,6 +329,95 @@ test('petChatPrompt exposes pre-aggregated stats, FX rate, anti-refusal rule and
   assert.equal(payload.主人[0].近期账单[2][1], '[隐私已隐藏]');
   assert.match(req.systemInstruction.parts[0].text, /严禁推脱计算/);
   assert.equal(req.tools?.[0]?.functionDeclarations?.[0]?.name, 'query_ledger');
+});
+
+test('personal totals use the exact aggregate for each speaker without a model, even across a year boundary', async t => {
+  const pet = createInitialSharedPetState({ name: '小瑶', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const day = '2027-01-01';
+  const ctx: ChatContext = {
+    pet, day, question: '我昨天花了多少', names: ['阿青', '小满'], ids: ['a', 'b'],
+    chat: [], bills: [[], []], rate: 4.8, memories: [[{topic: '关系', quote: '我是你爸爸', at: 1}], []],
+    summaries: [
+      summarizeBillsFromList([
+        {date: '2026-12-31', title: '鸡排', amount: 11},
+        {date: '2026-12-31', title: '咖啡', amount: 4.5, currency: 'AUD'},
+        {date: day, title: '无消费', amount: 0},
+      ], day),
+      summarizeBillsFromList([{date: '2026-12-31', title: '饭团', amount: 9.9}], day),
+    ],
+  };
+  const calls = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected model call'); });
+  const out = await askPetTurns(undefined, ctx, [
+    { id: '1', senderId: 'a', question: ctx.question, at: 2 },
+    { id: '2', senderId: 'b', question: '昨天我花了多少钱？', at: 3 },
+    { id: '3', senderId: 'b', question: '今天一共花了多少', at: 4 },
+    { id: '4', senderId: 'a', question: '我今天消费了多少？', at: 5 },
+  ]);
+  assert.match(out[0]!.text, /爸爸昨天.*11 元人民币.*4\.5 澳元.*32\.6 元/);
+  assert.match(out[1]!.text, /小满昨天.*9\.9 元人民币/);
+  assert.match(out[2]!.text, /还没有消费记录/);
+  assert.match(out[3]!.text, /无消费.*0 元/);
+  assert.equal(calls.mock.callCount(), 0);
+});
+
+test('ledger reads tolerate missing or misclassified kinds without allowing invented writes', () => {
+  const q = '上周喝咖啡花了多少？';
+  for (const kind of [undefined, 'unsupported', 'ledger', 'booking']) {
+    assert.equal(checkedGuidance(kind, '上周喝咖啡花了 35 元。', q), undefined);
+    assert.ok(checkedGuidance(kind, '我已经替你删除了 35 元那笔消费。', q));
+  }
+  assert.ok(checkedGuidance('unsupported', '你花了 35 元。', '帮我转账'));
+  assert.match(checkedGuidance('chat', '我可以帮你记一笔今天的消费。')!, /没记账/);
+  for (const kind of ['ledger', 'unsupported', 'help']) {
+    assert.doesNotMatch(checkedGuidance(kind, '')!, /帮你记一笔|帮你新增/);
+  }
+});
+
+test('mixed chat preserves the calculated total even when Gemini only returns the other message', async t => {
+  const pet = createInitialSharedPetState({ name: '小瑶', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const ctx: ChatContext = {
+    pet, day: '2026-12-19', question: '在吗', names: ['阿青', '小满'], ids: ['a', 'b'],
+    chat: [], bills: [[], [{date: '2026-12-18', title: '奶茶', amount: 8}]], memories: [[], []],
+  };
+  const calls = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+      answers: [{ id: 'm1', kind: 'chat', replies: ['在呀'], memories: [] }],
+    }) }] } }],
+  }));
+  const out = await askPetTurns('test', ctx, [
+    { id: '1', senderId: 'a', question: '在吗', at: 1 },
+    { id: '2', senderId: 'b', question: '我昨天花了多少', at: 2 },
+  ]);
+  assert.equal(out[0]!.text, '在呀');
+  assert.match(out[1]!.text, /小满昨天.*8 元/);
+  assert.equal(calls.mock.callCount(), 1);
+});
+
+test('smart queries distinguish the previous calendar week from a rolling week and a named weekday', async t => {
+  const pet = createInitialSharedPetState({ name: '小瑶', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const queries: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const req = JSON.parse(String(init.body));
+    const question = JSON.parse(req.contents[0].parts[0].text).当前消息;
+    const args = { owner: 'me', keyword: '咖啡', startDate: '2026-12-13', endDate: '2026-12-19' };
+    if (question.includes('上周三')) args.startDate = args.endDate = '2026-12-09';
+    const part = req.tools ? { functionCall: { name: 'query_ledger', args } }
+      : { text: JSON.stringify({ replies: ['喝咖啡花了 38 元。'], memories: [] }) };
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [part] } }] });
+  });
+  for (const question of ['上周我喝咖啡花了多少钱？', '上周三喝咖啡花了多少钱？', '最近七天喝咖啡花了多少？']) {
+    const result = await askPet('test', {
+      pet, day: '2026-12-19', question, names: ['阿青', '小满'], ids: ['a', 'b'],
+      bills: [[], []], chat: [], memories: [[], []],
+      queryLedger: async q => { queries.push(q); return { 人民币: 38 }; },
+    }, Date.now());
+    assert.match(result.text, /38 元/);
+  }
+  assert.deepEqual(queries, [
+    { owner: 'me', keyword: '咖啡', startDate: '2026-12-07', endDate: '2026-12-13' },
+    { owner: 'me', keyword: '咖啡', startDate: '2026-12-09', endDate: '2026-12-09' },
+    { owner: 'me', keyword: '咖啡', startDate: '2026-12-13', endDate: '2026-12-19' },
+  ]);
 });
 
 test('askPet executes query_ledger functionCall turn, sanitizes dates, preserves thoughtSignature and replaces owner tokens', async t => {
@@ -488,7 +648,8 @@ test('deep chat window, relative time, reply threading, pending messages and rol
   assert.ok(payload.更早对话摘录.some((row: string[]) => row[2].includes('墨尔本大洋路')));
   assert.equal(payload.刚才的聊天.length, 48);
   assert.match(JSON.stringify(payload.刚才的聊天), /分享账单卡片/);
-  assert.match(JSON.stringify(payload.刚才的聊天), /宠物记账回执/);
+  assert.match(JSON.stringify(payload.刚才的聊天), /快捷记账回执/);
+  assert.equal(payload.刚才的聊天.at(-3).说话人, '应用（快捷记账）');
   assert.equal(payload.待回应的连续消息.length, 2);
   assert.match(payload.刚才的聊天.at(-2).回复上条, /草莓盒/);
 });

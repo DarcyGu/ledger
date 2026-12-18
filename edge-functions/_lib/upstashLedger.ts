@@ -1,3 +1,4 @@
+import { ledgerSenderId } from './petChatIntent.ts';
 import { runInBackground } from './supabaseRealtime.ts';
 import { RENEW_BELOW_SECONDS, SESSION_TTL_SECONDS } from './sessionPolicy.ts';
 import {
@@ -1234,6 +1235,8 @@ export async function listUpstashChatMessages(
   }
 
   const messages: ChatMessageRecord[] = [];
+  const petId = petSenderId(user.id, partner.id);
+  const ledgerId = ledgerSenderId(user.id, partner.id);
   for (const item of rawList) {
     if (typeof item !== 'string') continue;
     try {
@@ -1242,17 +1245,18 @@ export async function listUpstashChatMessages(
         continue;
       }
       const isMine = parsed.senderId === user.id;
-      const isPet = parsed.senderId === petSenderId(user.id, partner.id);
-      if (!isMine && !isPet && parsed.senderId !== partner.id) continue;
+      const isPet = parsed.senderId === petId;
+      const isLedger = parsed.senderId === ledgerId;
+      if (!isMine && !isPet && !isLedger && parsed.senderId !== partner.id) continue;
       messages.push({
         id: parsed.id,
         senderId: parsed.senderId,
-        senderName: isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
-        senderAvatar: isPet ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
+        senderName: isLedger ? '快捷记账' : isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
+        senderAvatar: isPet || isLedger ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
         petUntil: parsed.petUntil,
         petPending: parsed.petPending,
-        petBatch: isPet ? parsed.petBatch : undefined,
+        petBatch: isPet || isLedger ? parsed.petBatch : undefined,
         replyTo: parsed.replyTo,
         text: parsed.text,
         share: parsed.share ?? null,

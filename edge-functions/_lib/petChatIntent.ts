@@ -3,6 +3,17 @@ export const PET_IDLE_MS = 10 * 60 * 1000;
 // Allow a previous generation, a full batch and recovery after a lost lease.
 export const PET_REPLY_MS = 100_000;
 
+// The app issues booking receipts even when the room has no pet.
+export function ledgerSenderId(a: string, b: string) {
+  return 'ledger:' + [a, b].sort().join(':');
+}
+
+export function isLedgerReceipt(message: { senderId: string; replyTo?: string; petBatch?: PetBatch; share?: unknown }) {
+  // Older versions used the pet sender for single and batch booking cards.
+  return message.senderId.startsWith('ledger:') ||
+    (message.senderId.startsWith('pet:') && Boolean(message.petBatch || (message.replyTo && message.share)));
+}
+
 export function addressPet(text: string, pet: string, partner: string) {
   const token = (name: string) => {
     if (!name) return null;
