@@ -63,22 +63,10 @@ export function voice(date: string, pair: string) {
   return { angle: angles[i % angles.length], style };
 }
 
-export const DAILY_PRIMARY_MODEL = 'gemini-4-hydrogen';
-export const DAILY_PRIMARY_THINKING = 'low' as const;
-export const DAILY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-export const DAILY_FALLBACK_THINKING = 'low' as const;
-export const DAILY_TERTIARY_MODEL = 'gemini-3.1-flash-lite';
-export const DAILY_TERTIARY_THINKING = 'low' as const;
+export const DAILY_MODEL = 'gemini-3.5-flash-lite';
+export const DAILY_THINKING = 'low' as const;
 
-type DailyThinkingLevel = 'low' | 'medium' | 'high';
-
-const DAILY_MODEL_CHAIN: ReadonlyArray<{ model: string; thinking: DailyThinkingLevel }> = [
-  { model: DAILY_PRIMARY_MODEL, thinking: DAILY_PRIMARY_THINKING },
-  { model: DAILY_FALLBACK_MODEL, thinking: DAILY_FALLBACK_THINKING },
-  { model: DAILY_TERTIARY_MODEL, thinking: DAILY_TERTIARY_THINKING },
-];
-
-export function prompt(date: string, pair: string, days: [Day, Day], thinkingLevel: DailyThinkingLevel = DAILY_PRIMARY_THINKING) {
+export function prompt(date: string, pair: string, days: [Day, Day]) {
   const { angle } = voice(date, pair);
   const system = [
     '你是两个人共同养的暹罗猫，可用第一人称、“本喵”或猫咪视角说话。用自然的中文在双人聊天里点评昨天的消费，像家里真的有只猫在翻账本。',
@@ -102,12 +90,8 @@ export function prompt(date: string, pair: string, days: [Day, Day], thinkingLev
   return {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: JSON.stringify({ 昨天: date, 账本: data }) }] }],
-    generationConfig: { thinkingConfig: { thinkingLevel }, maxOutputTokens: 2048 },
+    generationConfig: { thinkingConfig: { thinkingLevel: DAILY_THINKING }, maxOutputTokens: 2048 },
   };
-}
-
-function isHardQuotaError(raw: string): boolean {
-  return /exceeded your current quota|billing|quota.*exceeded|limit:\s*0|free_tier/i.test(raw);
 }
 
 function safeUpstreamStatus(raw: string): string {
@@ -151,27 +135,24 @@ export async function catComment(
   }
   const maxAttempts = Math.max(1, Math.min(5, options.maxAttempts ?? 3));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
-  const timeoutMs = Math.max(1000, options.timeoutMs ?? 20000);
+  const timeoutMs = Math.max(1000, options.timeoutMs ?? 30000);
 
-  let modelIdx = 0;
   let lastReason = 'invalid_output';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const current = DAILY_MODEL_CHAIN[modelIdx];
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
     let reason = 'invalid_output';
     let upstreamStatus = '';
     let retryable = true;
-    let switchImmediately = false;
 
     try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${current.model}:generateContent`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DAILY_MODEL}:generateContent`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(prompt(date, pair, days, current.thinking)),
+        body: JSON.stringify(prompt(date, pair, days)),
       });
       if (response.ok) {
         const candidate = (await response.json()).candidates?.[0];
@@ -187,22 +168,12 @@ export async function catComment(
         if (response.status === 429 || response.status === 503) {
           const errBody = await response.text().catch(() => '');
           upstreamStatus = safeUpstreamStatus(errBody);
-          if (modelIdx < DAILY_MODEL_CHAIN.length - 1) {
-            modelIdx++;
-            if (response.status === 429 && isHardQuotaError(errBody)) {
-              switchImmediately = true;
-            }
-          }
         } else if (response.status === 400 || response.status === 401 || response.status === 403) {
           retryable = false;
         }
       }
     } catch {
       reason = controller.signal.aborted ? 'timeout' : 'request_failed';
-      if (reason === 'timeout' && modelIdx < DAILY_MODEL_CHAIN.length - 1) {
-        modelIdx++;
-        switchImmediately = true;
-      }
     } finally {
       clearTimeout(timeout);
     }
@@ -214,20 +185,10 @@ export async function catComment(
       reason,
       Date.now() - start,
       'ms',
-      current.model,
-      current.thinking,
+      DAILY_MODEL,
+      DAILY_THINKING,
       ...(upstreamStatus ? [upstreamStatus] : []),
     );
-    if (switchImmediately) {
-      if (attempt < maxAttempts) {
-        continue;
-      }
-      if (maxAttempts === 1 && modelIdx === 1) {
-        attempt--;
-        switchImmediately = false;
-        continue;
-      }
-    }
     if (!retryable || attempt >= maxAttempts) {
       break;
     }
