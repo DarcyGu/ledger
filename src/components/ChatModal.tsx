@@ -43,7 +43,79 @@ export function computeUnreadChatState(
     unreadCount: unreadMessages.length,
   };
 }
+export interface EntryUnreadSnapshot {
+  locked: boolean;
+  unreadIds: string[];
+  firstUnreadId?: string;
+  unreadCount: number;
+}
 
+const EMPTY_ENTRY_UNREAD: EntryUnreadSnapshot = {
+  locked: false,
+  unreadIds: [],
+  firstUnreadId: undefined,
+  unreadCount: 0,
+};
+
+export function resolveEntryUnreadSnapshot(
+  messages: ChatMessage[],
+  lastReadAt?: number | null,
+): EntryUnreadSnapshot {
+  const { unreadMessages, firstUnreadId, unreadCount } = computeUnreadChatState(messages, lastReadAt);
+  return {
+    locked: true,
+    unreadIds: unreadMessages.map((m) => m.id),
+    firstUnreadId,
+    unreadCount,
+  };
+}
+
+export function resolveVisibleUnreadState(
+  messages: ChatMessage[],
+  snapshot: EntryUnreadSnapshot,
+) {
+  if (!snapshot.locked || snapshot.unreadIds.length === 0) {
+    return { unreadMessages: [] as ChatMessage[], firstUnreadId: undefined, unreadCount: 0 };
+  }
+  const idSet = new Set(snapshot.unreadIds);
+  const unreadMessages = messages.filter((m) => idSet.has(m.id));
+  return {
+    unreadMessages,
+    firstUnreadId: unreadMessages[0]?.id,
+    unreadCount: unreadMessages.length,
+  };
+}
+
+export function shouldLockChatSwipe(dx: number, dy: number): 'swipe' | 'scroll' | 'undecided' {
+  if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return 'undecided';
+  if (dx > 8 && dx > Math.abs(dy) * 1.35) return 'swipe';
+  if (Math.abs(dy) >= 8 || dx < -8) return 'scroll';
+  return 'undecided';
+}
+
+export function isChatSwipeDismissTrigger(
+  distanceX: number,
+  velocityPxPerMs: number,
+  containerWidth: number,
+): boolean {
+  if (distanceX <= 0) return false;
+  const width = Math.max(containerWidth, 320);
+  const distanceThreshold = Math.min(140, Math.max(84, width * 0.3));
+  if (distanceX >= distanceThreshold) return true;
+  return distanceX >= 48 && velocityPxPerMs >= 0.45;
+}
+
+export function computeChatSwipeVisuals(offsetX: number, containerWidth: number) {
+  const safeOffset = Math.max(0, offsetX);
+  const width = Math.max(containerWidth, 320);
+  const progress = Math.min(1, safeOffset / width);
+  return {
+    progress,
+    opacity: Number((1 - progress * 0.28).toFixed(4)),
+    scale: Number((1 - progress * 0.025).toFixed(4)),
+    shadowOpacity: safeOffset > 0 ? Number((0.45 * (1 - progress * 0.4)).toFixed(4)) : 0,
+  };
+}
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -108,24 +180,281 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   onSendMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const prefersReducedMotionRef = useRef(prefersReducedMotion);
+  prefersReducedMotionRef.current = prefersReducedMotion;
+  const isClosingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const snapTimerRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
 
-  const [sessionUnreadCutoff, setSessionUnreadCutoff] = useState<number | null>(() =>
-    isOpen && typeof lastReadAt === 'number' && lastReadAt > 0 ? lastReadAt : null,
-  );
+  const clearSwipeInlineStyles = (el: HTMLElement) => {
+    el.style.transform = '';
+    el.style.opacity = '';
+    el.style.boxShadow = '';
+    el.style.transition = '';
+    el.style.willChange = '';
+  };
+
+  const requestAnimatedClose = React.useCallback(() => {
+    if (isClosingRef.current) return;
+    const el = sectionRef.current;
+    if (!el || prefersReducedMotionRef.current) {
+      isClosingRef.current = true;
+      onCloseRef.current();
+      return;
+    }
+    isClosingRef.current = true;
+    if (snapTimerRef.current !== null) {
+      window.clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = null;
+    }
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
+      activeEl.blur();
+    }
+    el.style.willChange = 'transform, opacity';
+    el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out';
+    el.style.transform = 'translate3d(100%, 0, 0) scale(0.975)';
+    el.style.opacity = '0';
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onCloseRef.current();
+    }, 220);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      isClosingRef.current = false;
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+      return;
+    }
+    const el = sectionRef.current;
+    if (!el) return;
+
+    isClosingRef.current = false;
+    let enterRaf1 = 0;
+    let enterRaf2 = 0;
+    let enterTimer: number | null = null;
+    if (!prefersReducedMotionRef.current) {
+      el.style.willChange = 'transform, opacity';
+      el.style.transition = 'none';
+      el.style.transform = 'translate3d(28px, 0, 0)';
+      el.style.opacity = '0';
+      enterRaf1 = window.requestAnimationFrame(() => {
+        enterRaf2 = window.requestAnimationFrame(() => {
+          if (isClosingRef.current) return;
+          el.style.transition = 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out';
+          el.style.transform = 'translate3d(0, 0, 0)';
+          el.style.opacity = '1';
+          enterTimer = window.setTimeout(() => {
+            if (!isClosingRef.current) clearSwipeInlineStyles(el);
+          }, 230);
+        });
+      });
+    }
+
+    type SwipeSession = {
+      startX: number;
+      startY: number;
+      lastX: number;
+      lastTime: number;
+      currentX: number;
+      velocity: number;
+      width: number;
+      mode: 'undecided' | 'swipe' | 'scroll';
+    };
+    let swipe: SwipeSession | null = null;
+
+    const resetSwipe = (animate: boolean) => {
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+      if (!animate || prefersReducedMotionRef.current) {
+        clearSwipeInlineStyles(el);
+        return;
+      }
+      el.style.willChange = 'transform, opacity';
+      el.style.transition = 'transform 230ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 200ms ease-out, box-shadow 200ms ease-out';
+      el.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      el.style.opacity = '1';
+      el.style.boxShadow = 'none';
+      snapTimerRef.current = window.setTimeout(() => {
+        snapTimerRef.current = null;
+        if (!isClosingRef.current) clearSwipeInlineStyles(el);
+      }, 240);
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (isClosingRef.current || e.touches.length !== 1) {
+        if (swipe?.mode === 'swipe') resetSwipe(true);
+        swipe = null;
+        return;
+      }
+      const target = e.target;
+      if (target instanceof Element && target.closest('[data-no-swipe], textarea, input, select, a, button')) {
+        swipe = null;
+        return;
+      }
+      const selection = window.getSelection?.();
+      if (selection && selection.toString().length > 0) {
+        swipe = null;
+        return;
+      }
+      const t = e.touches[0];
+      swipe = {
+        startX: t.clientX,
+        startY: t.clientY,
+        lastX: t.clientX,
+        lastTime: performance.now(),
+        currentX: 0,
+        velocity: 0,
+        width: el.getBoundingClientRect().width || window.innerWidth || 375,
+        mode: 'undecided',
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!swipe || isClosingRef.current) return;
+      if (e.touches.length !== 1) {
+        if (swipe.mode === 'swipe') resetSwipe(true);
+        swipe = null;
+        return;
+      }
+      const t = e.touches[0];
+      const dx = t.clientX - swipe.startX;
+      const dy = t.clientY - swipe.startY;
+      if (swipe.mode === 'undecided') {
+        const decision = shouldLockChatSwipe(dx, dy);
+        if (decision === 'scroll') {
+          swipe = null;
+          return;
+        }
+        if (decision === 'undecided') return;
+        swipe.mode = 'swipe';
+        if (enterTimer !== null) {
+          window.clearTimeout(enterTimer);
+          enterTimer = null;
+        }
+        if (snapTimerRef.current !== null) {
+          window.clearTimeout(snapTimerRef.current);
+          snapTimerRef.current = null;
+        }
+        const activeEl = document.activeElement;
+        if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
+          activeEl.blur();
+        }
+        el.style.willChange = 'transform, opacity';
+        el.style.transition = 'none';
+      }
+
+      if (e.cancelable) e.preventDefault();
+      const nowMs = performance.now();
+      const dt = nowMs - swipe.lastTime;
+      const offsetX = Math.max(0, dx);
+      if (dt > 0) {
+        const instantVelocity = (t.clientX - swipe.lastX) / dt;
+        swipe.velocity = swipe.velocity * 0.4 + instantVelocity * 0.6;
+      }
+      swipe.lastX = t.clientX;
+      swipe.lastTime = nowMs;
+      swipe.currentX = offsetX;
+
+      const visuals = computeChatSwipeVisuals(offsetX, swipe.width);
+      el.style.transform = `translate3d(${offsetX}px, 0, 0) scale(${visuals.scale})`;
+      el.style.opacity = String(visuals.opacity);
+      el.style.boxShadow = visuals.shadowOpacity > 0
+        ? `-16px 0 40px rgba(0, 0, 0, ${visuals.shadowOpacity})`
+        : 'none';
+    };
+
+    const finishTouch = (cancelled: boolean) => {
+      if (!swipe) return;
+      const finished = swipe;
+      swipe = null;
+      if (finished.mode !== 'swipe' || isClosingRef.current) return;
+      if (!cancelled && isChatSwipeDismissTrigger(finished.currentX, finished.velocity, finished.width)) {
+        requestAnimatedClose();
+      } else {
+        resetSwipe(true);
+      }
+    };
+
+    const onTouchEnd = () => finishTouch(false);
+    const onTouchCancel = () => finishTouch(true);
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(enterRaf1);
+      window.cancelAnimationFrame(enterRaf2);
+      if (enterTimer !== null) window.clearTimeout(enterTimer);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [isOpen, requestAnimatedClose]);
+
+  const [entryUnread, setEntryUnread] = useState<EntryUnreadSnapshot>(() => {
+    if (!isOpen) return EMPTY_ENTRY_UNREAD;
+    if (messages.length > 0 || !isLoading) {
+      return resolveEntryUnreadSnapshot(messages, lastReadAt);
+    }
+    return EMPTY_ENTRY_UNREAD;
+  });
+  const entryUnreadRef = useRef(entryUnread);
+  entryUnreadRef.current = entryUnread;
   const prevIsOpenRef = useRef(isOpen);
 
   useEffect(() => {
-    if (isOpen && !prevIsOpenRef.current) {
-      setSessionUnreadCutoff(typeof lastReadAt === 'number' && lastReadAt > 0 ? lastReadAt : 0);
-    } else if (!isOpen && prevIsOpenRef.current) {
-      setSessionUnreadCutoff(null);
+    if (!isOpen && prevIsOpenRef.current) {
+      const next = EMPTY_ENTRY_UNREAD;
+      entryUnreadRef.current = next;
+      setEntryUnread(next);
+    } else if (isOpen && !prevIsOpenRef.current) {
+      hasReachedUnreadRef.current = false;
+      const next = (messages.length > 0 || !isLoading)
+        ? resolveEntryUnreadSnapshot(messages, lastReadAt)
+        : EMPTY_ENTRY_UNREAD;
+      entryUnreadRef.current = next;
+      setEntryUnread(next);
     }
     prevIsOpenRef.current = isOpen;
-  }, [isOpen, lastReadAt]);
+  }, [isOpen, isLoading, lastReadAt, messages]);
+
+  React.useLayoutEffect(() => {
+    if (!isOpen || entryUnreadRef.current.locked) return;
+    if (messages.length > 0 || !isLoading) {
+      const next = resolveEntryUnreadSnapshot(messages, lastReadAt);
+      entryUnreadRef.current = next;
+      setEntryUnread(next);
+    }
+  }, [isOpen, isLoading, lastReadAt, messages]);
 
   const [draftText, setDraftText] = useState('');
   const [caret, setCaret] = useState(0);
@@ -208,15 +537,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   // Keep the temporary bubble out of the app's chat history and read receipts.
   const visibleMessages = preview ? [...messages, preview.message] : messages;
 
-  const { unreadMessages, firstUnreadId, unreadCount } = React.useMemo(() => {
-    return computeUnreadChatState(visibleMessages, sessionUnreadCutoff);
-  }, [visibleMessages, sessionUnreadCutoff]);
+  // Only evaluate unread markers against real chat messages captured on entry
+  // so live partner/pet replies and daily previews never trigger "以下为新消息".
+  const { firstUnreadId, unreadCount } = React.useMemo(() => {
+    return resolveVisibleUnreadState(messages, entryUnread);
+  }, [messages, entryUnread]);
 
   const firstUnreadRef = useRef<HTMLDivElement | null>(null);
   const hasInitiallyScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
+  const hasReachedUnreadRef = useRef(false);
+  const unreadCountRef = useRef(unreadCount);
+  unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
-  const [hasReachedUnread, setHasReachedUnread] = useState(false);
+
+  const dismissUnread = () => {
+    const cleared: EntryUnreadSnapshot = { locked: true, unreadIds: [], firstUnreadId: undefined, unreadCount: 0 };
+    entryUnreadRef.current = cleared;
+    hasReachedUnreadRef.current = true;
+    unreadCountRef.current = 0;
+    setEntryUnread(cleared);
+    setShowJumpToUnread(false);
+  };
 
   const scrollToBottom = (smooth = false) => {
     const el = scrollRef.current;
@@ -231,18 +573,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const scrollToFirstUnread = (smooth = false) => {
     const el = scrollRef.current;
     const unreadEl = firstUnreadRef.current;
-    if (!el) return;
-    if (unreadEl) {
-      const targetRect = unreadEl.getBoundingClientRect();
-      const containerRect = el.getBoundingClientRect();
-      const targetScrollTop = Math.max(0, targetRect.top - containerRect.top + el.scrollTop - 14);
-      if (smooth) {
-        el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
-      } else {
-        el.scrollTop = targetScrollTop;
-      }
+    if (!el || !unreadEl) return;
+    const targetRect = unreadEl.getBoundingClientRect();
+    const containerRect = el.getBoundingClientRect();
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const targetScrollTop = Math.min(maxScroll, Math.max(0, targetRect.top - containerRect.top + el.scrollTop - 12));
+    // Update near-bottom before smooth scrolling so ResizeObserver cannot yank back to bottom.
+    isNearBottomRef.current = maxScroll - targetScrollTop < 80;
+    if (smooth) {
+      el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
     } else {
-      scrollToBottom(smooth);
+      el.scrollTop = targetScrollTop;
     }
   };
 
@@ -252,28 +593,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     isNearBottomRef.current = distanceFromBottom < 80;
 
-    if (hasReachedUnread) {
+    if (hasReachedUnreadRef.current || unreadCountRef.current <= 0 || !firstUnreadRef.current) {
       setShowJumpToUnread(false);
       return;
     }
 
-    if (firstUnreadRef.current && unreadCount > 0) {
-      const containerRect = el.getBoundingClientRect();
-      const unreadRect = firstUnreadRef.current.getBoundingClientRect();
-      if (unreadRect.top >= containerRect.top) {
-        setHasReachedUnread(true);
-        setShowJumpToUnread(false);
-      } else {
-        const isAboveViewport = unreadRect.bottom < containerRect.top + 20;
-        setShowJumpToUnread(isAboveViewport);
-      }
-    } else {
+    const containerRect = el.getBoundingClientRect();
+    const unreadRect = firstUnreadRef.current.getBoundingClientRect();
+    if (unreadRect.top >= containerRect.top - 4 && unreadRect.top <= containerRect.bottom) {
+      hasReachedUnreadRef.current = true;
       setShowJumpToUnread(false);
+    } else {
+      const isAboveViewport = unreadRect.bottom < containerRect.top + 8;
+      setShowJumpToUnread(isAboveViewport);
     }
   };
 
   const handleJumpToFirstUnread = () => {
-    setHasReachedUnread(true);
+    hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
     scrollToFirstUnread(true);
   };
@@ -304,12 +641,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (candidates.length) { setPicking(false); return; }
-        onClose();
+        requestAnimatedClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, candidates.length]);
+  }, [isOpen, requestAnimatedClose, candidates.length]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -362,13 +699,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     ro.observe(scrollEl);
     ro.observe(contentEl);
     return () => ro.disconnect();
-  }, [isOpen, unreadCount, hasReachedUnread]);
+  }, [isOpen]);
 
   React.useLayoutEffect(() => {
     if (!isOpen) {
       hasInitiallyScrolledRef.current = false;
+      hasReachedUnreadRef.current = false;
       setShowJumpToUnread(false);
-      setHasReachedUnread(false);
       return;
     }
     const el = scrollRef.current;
@@ -437,6 +774,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     try {
       await onSendMessage(payload);
       retry.current = null;
+      dismissUnread();
       isNearBottomRef.current = true;
       hasInitiallyScrolledRef.current = true;
       scrollToBottom(true);
@@ -455,6 +793,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   return (
     <section
+      ref={sectionRef}
       className="fs-exclude w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-hidden"
       style={
         viewport && (viewport.keyboardOpen || viewport.top > 0)
@@ -470,11 +809,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       aria-label={`与 ${partner.username} 聊天`}
     >
           {/* Full-screen Page Header */}
-          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] bg-[#1a1a22] shrink-0 touch-none">
+          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none">
             <div className="w-full max-w-2xl mx-auto flex items-center gap-2 px-2 sm:px-4 h-14">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestAnimatedClose}
                 aria-label="返回"
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-200 active:bg-white/10 shrink-0"
               >
@@ -660,9 +999,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             </div>
 
             {/* Composer */}
-            <div className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
-              viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
-            } sm:pb-4 shrink-0 touch-none`}>
+            <div
+              data-no-swipe="true"
+              className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
+                viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
+              } sm:pb-4 shrink-0 touch-none`}
+            >
               <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
               {sendError && (
                 <div className="text-xs text-rose-400 px-1">{sendError}</div>

@@ -9,7 +9,11 @@ import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
-import { ChatModal, computeUnreadChatState, petExitNotices, petReplyStaggerMs } from '../src/components/ChatModal.tsx';
+import {
+  ChatModal, computeChatSwipeVisuals, computeUnreadChatState,
+  isChatSwipeDismissTrigger, petExitNotices, petReplyStaggerMs,
+  resolveEntryUnreadSnapshot, resolveVisibleUnreadState, shouldLockChatSwipe,
+} from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
 import {
   sendRoomMessage,
@@ -736,6 +740,37 @@ test('ChatModal renders unread divider and correct unread count above first unre
   assert.doesNotMatch(htmlAllRead, /以下为新消息/);
 });
 
+test('entry unread snapshot ignores messages arriving during live chat', () => {
+  const baseTime = 1700000000000;
+  const msg = (id: string, offsetSec: number, isMine = false, senderId = 'partner') => ({
+    id,
+    senderId,
+    senderName: senderId === 'pet:u1:u2' ? '麻薯' : isMine ? '我' : '小满',
+    text: '消息 ' + id,
+    createdAt: new Date(baseTime + offsetSec * 1000).toISOString(),
+    isMine,
+  });
+
+  // Entering with no unread messages: live partner and pet messages never show divider.
+  const initialRead = [msg('m1', 10), msg('m2', 20)];
+  const emptySnap = resolveEntryUnreadSnapshot(initialRead, baseTime + 25000);
+  const afterLiveChat = [...initialRead, msg('m3', 30), msg('m4', 35, false, 'pet:u1:u2')];
+  assert.deepEqual(resolveVisibleUnreadState(afterLiveChat, emptySnap), {
+    unreadMessages: [],
+    firstUnreadId: undefined,
+    unreadCount: 0,
+  });
+
+  // Entering with 2 unread messages: snapshot stays frozen even when new messages arrive.
+  const withUnread = [msg('m1', 10), msg('m2', 30), msg('m3', 40)];
+  const unreadSnap = resolveEntryUnreadSnapshot(withUnread, baseTime + 20000);
+  const afterMoreLive = [...withUnread, msg('m4', 50), msg('m5', 55, false, 'pet:u1:u2')];
+  const visible = resolveVisibleUnreadState(afterMoreLive, unreadSnap);
+  assert.equal(visible.firstUnreadId, 'm2');
+  assert.equal(visible.unreadCount, 2);
+  assert.deepEqual(visible.unreadMessages.map(m => m.id), ['m2', 'm3']);
+});
+
 test('summarizeGeminiError extracts status/reason/message, redacts keys, and askPet maps region 400 to location_unsupported', async t => {
   const sample = JSON.stringify({
     error: {
@@ -997,6 +1032,47 @@ test('sendRoomMessage keeps ordinary sends on edge and dispatches signed petPend
   const dispatchedJob = validatePetReplyJobPayload(JSON.parse(pendingCalls[0].body));
   assert.ok(dispatchedJob);
   assert.equal(await verifyPetReplyRequest(env, pendingCalls[0].headers, dispatchedJob), true);
+});
+
+test('chat page swipe-right-to-close helpers lock direction, gate dismissal, and clamp visuals', () => {
+  // Direction lock stays undecided within touch slop.
+  assert.equal(shouldLockChatSwipe(0, 0), 'undecided');
+  assert.equal(shouldLockChatSwipe(7, 7), 'undecided');
+  // Clear horizontal rightward drag locks to swipe.
+  assert.equal(shouldLockChatSwipe(20, 5), 'swipe');
+  // Vertical scrolling or leftward drag locks to scroll and never triggers close.
+  assert.equal(shouldLockChatSwipe(4, 12), 'scroll');
+  assert.equal(shouldLockChatSwipe(14, 12), 'scroll');
+  assert.equal(shouldLockChatSwipe(-12, 2), 'scroll');
+  assert.equal(shouldLockChatSwipe(10, -10), 'scroll');
+
+  // Dismiss threshold: 30% of width clamped to [84, 140], or fast flick >= 48px & >= 0.45px/ms.
+  assert.equal(isChatSwipeDismissTrigger(0, 1, 390), false);
+  assert.equal(isChatSwipeDismissTrigger(-50, 1, 390), false);
+  assert.equal(isChatSwipeDismissTrigger(40, 1.2, 390), false);
+  assert.equal(isChatSwipeDismissTrigger(100, 0.2, 390), false);
+  assert.equal(isChatSwipeDismissTrigger(117, 0.1, 390), true);
+  assert.equal(isChatSwipeDismissTrigger(95, 0.1, 200), false);
+  assert.equal(isChatSwipeDismissTrigger(96, 0.1, 200), true);
+  assert.equal(isChatSwipeDismissTrigger(140, 0.1, 800), true);
+  assert.equal(isChatSwipeDismissTrigger(48, 0.45, 390), true);
+  assert.equal(isChatSwipeDismissTrigger(48, 0.44, 390), false);
+
+  // Visual interpolation clamps cleanly at 0 and 1 and moves monotonically.
+  const start = computeChatSwipeVisuals(0, 400);
+  const mid = computeChatSwipeVisuals(200, 400);
+  const end = computeChatSwipeVisuals(600, 400);
+  const neg = computeChatSwipeVisuals(-30, 400);
+  assert.deepEqual(start, { progress: 0, opacity: 1, scale: 1, shadowOpacity: 0 });
+  assert.deepEqual(neg, start);
+  assert.equal(mid.progress, 0.5);
+  assert.ok(mid.opacity < start.opacity && mid.opacity > end.opacity);
+  assert.ok(mid.scale < start.scale && mid.scale > end.scale);
+  assert.ok(mid.shadowOpacity > 0 && mid.shadowOpacity < 0.45);
+  assert.equal(end.progress, 1);
+  assert.equal(end.opacity, 0.72);
+  assert.equal(end.scale, 0.975);
+  assert.equal(end.shadowOpacity, 0.27);
 });
 
 

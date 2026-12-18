@@ -736,13 +736,13 @@ export default function App({ onInitialReady }: AppProps) {
   }, [applyServerReadAt, authToken, authUser?.id, isCloudMode, partner?.id]);
 
   useEffect(() => {
-    if (!isChatOpen || !authUser?.id || !partner?.id) return;
+    if (!isChatOpen || !authUser?.id || !partner?.id || isLoadingChat) return;
     const latestMsgTs = chatMessages.reduce((max, m) => {
       const t = new Date(m.createdAt).getTime();
       return Number.isFinite(t) && t > max ? t : max;
     }, 0);
     markChatRead(Math.max(Date.now(), latestMsgTs));
-  }, [authUser?.id, chatMessages, isChatOpen, markChatRead, partner?.id]);
+  }, [authUser?.id, chatMessages, isChatOpen, isLoadingChat, markChatRead, partner?.id]);
 
   // Realtime normally delivers the reply. Recover after a dropped websocket,
   // including local development without Supabase, only while a reply is due.
@@ -1166,7 +1166,12 @@ export default function App({ onInitialReady }: AppProps) {
           !(e.isMine !== false && e.date === recorded[0].date && isNoSpendExpense(e))), ...recorded]);
         void refreshCloudExpenses().catch(() => {});
       }
-      markChatRead();
+      const sentMaxTs = Math.max(
+        Date.now(),
+        Date.parse(res.message.createdAt) || 0,
+        res.reply ? Date.parse(res.reply.createdAt) || 0 : 0,
+      );
+      markChatRead(sentMaxTs);
     },
     [authToken, flushStaggerQueue, isCloudMode, markChatRead, partner?.id, audMode, refreshCloudExpenses],
   );
