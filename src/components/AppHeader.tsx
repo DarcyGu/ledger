@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, CalendarDays, List } from 'lucide-react';
 import { IosUserIcon } from './IosIcons';
 
-export type AppActivePage = 'calendar' | 'list' | 'pet';
+export type AppActivePage = 'calendar' | 'list' | 'pet' | 'chat';
 
 interface AppHeaderProps {
   activePage: AppActivePage;

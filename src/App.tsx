@@ -233,7 +233,6 @@ export default function App({ onInitialReady }: AppProps) {
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreakOpen, setIsStreakOpen] = useState(false);
-  const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
@@ -264,6 +263,8 @@ export default function App({ onInitialReady }: AppProps) {
   const cancelledTempIdsRef = useRef<Set<string>>(new Set());
   const supabaseClientRef = useRef<{ key: string; client: SupabaseClient } | null>(null);
   const lastVerifiedAtRef = useRef<number>(0);
+  const inChatPage = activePage === 'chat' && !!authUser && !!partner;
+  const isChatOpen = inChatPage;
   const isChatOpenRef = useRef(isChatOpen);
   isChatOpenRef.current = isChatOpen;
   const chatMessagesRef = useRef(chatMessages);
@@ -483,8 +484,7 @@ export default function App({ onInitialReady }: AppProps) {
     staggerHoldRef.current.clear();
     setStaggeringPetReply(false);
     setChatMessages([]);
-    setIsChatOpen(false);
-    setActivePage(prev => prev === 'pet' ? 'calendar' : prev);
+    setActivePage(prev => prev === 'pet' || prev === 'chat' ? 'calendar' : prev);
     setOwnerFilter('mine');
     setDeletedUndo(null);
     setVerifying(false);
@@ -699,11 +699,10 @@ export default function App({ onInitialReady }: AppProps) {
     setFailedPetReason(undefined);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
       setChatMessages([]);
-      setIsChatOpen(false);
       setIsLoadingChat(false);
       setLastReadChatAt(0);
 
-      setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
+      setActivePage((prev) => (prev === 'pet' || prev === 'chat' ? 'calendar' : prev));
       return;
     }
 
@@ -1145,9 +1144,8 @@ export default function App({ onInitialReady }: AppProps) {
     setPartner(null);
     setOwnerFilter('mine');
     setChatMessages([]);
-    setIsChatOpen(false);
 
-    setActivePage((prev) => (prev === 'pet' ? 'calendar' : prev));
+    setActivePage((prev) => (prev === 'pet' || prev === 'chat' ? 'calendar' : prev));
     await refreshCloudExpenses(authToken);
   }, [authToken, refreshCloudExpenses]);
 
@@ -1627,14 +1625,29 @@ export default function App({ onInitialReady }: AppProps) {
   }, [savedNotice]);
 
   const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
+  const isFullPage = inPetRoom || inChatPage;
+
+  const openChatPage = useCallback(() => {
+    if (activePage === 'calendar' || activePage === 'list') {
+      ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
+    }
+    window.scrollTo(0, 0);
+    setActivePage('chat');
+  }, [activePage]);
+
+  const closeChatPage = useCallback(() => {
+    const { page, scrollY } = ledgerReturn.current;
+    setActivePage(page);
+    requestAnimationFrame(() => window.scrollTo(0, scrollY));
+  }, []);
 
   return (
     <div
       className={`flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
-        inPetRoom ? 'h-dvh' : isCloudMode && partner ? 'min-h-screen pb-24' : 'min-h-screen pb-[var(--safe-bottom)]'
+        isFullPage ? 'h-dvh overflow-hidden' : isCloudMode && partner ? 'min-h-screen pb-24' : 'min-h-screen pb-[var(--safe-bottom)]'
       }`}
     >
-      {!inPetRoom && (
+      {!isFullPage && (
         <AppHeader
           activePage={activePage}
           verifying={verifying}
@@ -1645,8 +1658,9 @@ export default function App({ onInitialReady }: AppProps) {
           avatarUrl={authUser?.avatar ?? null}
           onSelectPage={page => {
             if (page === 'pet' && activePage !== 'pet') {
-              ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
-              setIsChatOpen(false);
+              if (activePage === 'calendar' || activePage === 'list') {
+                ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
+              }
               window.scrollTo(0, 0);
             }
             setActivePage(page);
@@ -1656,7 +1670,7 @@ export default function App({ onInitialReady }: AppProps) {
         />
       )}
 
-      <main className="flex-1 flex flex-col w-full">
+      <main className={`flex-1 flex flex-col w-full ${isFullPage ? 'min-h-0' : ''}`}>
         {inPetRoom ? (
           <PetPage
             onBack={() => {
@@ -1678,6 +1692,25 @@ export default function App({ onInitialReady }: AppProps) {
             onSetPartnerBudget={handleSetPartnerBudget}
             onUpdatePet={handleUpdatePet}
             onGoToDate={handleGoToDateFromPet}
+          />
+        ) : inChatPage ? (
+          <ChatModal
+            key={authUser.id + ':' + partner.id}
+            isOpen
+            onClose={closeChatPage}
+            messages={chatMessages}
+            petName={petState?.name}
+            audMode={audMode}
+            pendingPet={pendingPet}
+            staggeringReply={staggeringPetReply}
+            petFailed={!!pendingPet && failedPetId === pendingPet.id}
+            petFailReason={pendingPet && failedPetId === pendingPet.id ? failedPetReason : undefined}
+            lastReadAt={lastReadChatAt}
+            isLoading={isLoadingChat}
+            myAvatar={authUser.avatar ?? null}
+            partner={partner}
+            onPreviewDaily={canPreviewDigest ? () => previewDailyApi(authToken) : undefined}
+            onSendMessage={handleSendChatMessage}
           />
         ) : (
           <MonthCalendar
@@ -1718,7 +1751,7 @@ export default function App({ onInitialReady }: AppProps) {
                   onSetNoSpendDay={handleSetNoSpendDay}
                   onClearNoSpendDay={handleClearNoSpendDay}
                   onShareToChat={partner ? handleSendChatMessage : undefined}
-                  onOpenChat={partner ? () => setIsChatOpen(true) : undefined}
+                  onOpenChat={partner ? openChatPage : undefined}
                 />
               ) : undefined
             }
@@ -1748,27 +1781,6 @@ export default function App({ onInitialReady }: AppProps) {
         onClose={() => setIsStreakOpen(false)}
       />
 
-      {!inPetRoom && isCloudMode && authUser && partner && (
-        <ChatModal
-          key={authUser.id + ':' + partner.id}
-          isOpen={isChatOpen}
-          onClose={() => setIsChatOpen(false)}
-          messages={chatMessages}
-          petName={petState?.name}
-          audMode={audMode}
-          pendingPet={pendingPet}
-          staggeringReply={staggeringPetReply}
-          petFailed={!!pendingPet && failedPetId === pendingPet.id}
-          petFailReason={pendingPet && failedPetId === pendingPet.id ? failedPetReason : undefined}
-          lastReadAt={lastReadChatAt}
-          isLoading={isLoadingChat}
-          myAvatar={authUser.avatar ?? null}
-          partner={partner}
-          onPreviewDaily={canPreviewDigest ? () => previewDailyApi(authToken) : undefined}
-          onSendMessage={handleSendChatMessage}
-        />
-      )}
-
       <SettingsDrawer
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -1789,10 +1801,10 @@ export default function App({ onInitialReady }: AppProps) {
       />
 
       {/* Floating Two-Person Chat Launcher (Apple Liquid Glass Gray) */}
-      {!inPetRoom && isCloudMode && partner && (
+      {!isFullPage && isCloudMode && partner && (
         <button
           type="button"
-          onClick={() => setIsChatOpen(true)}
+          onClick={openChatPage}
           aria-label={
             unreadChatCount > 0
               ? `打开双人聊天，有 ${unreadChatCount} 条未读消息`

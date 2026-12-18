@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronUp, ReceiptText, Send, X } from 'lucide-react';
+import { ChevronLeft, ChevronUp, ReceiptText, Send } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard, PetBatchCard } from './LedgerShareCard';
-import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface ChatModalProps {
   isOpen: boolean;
@@ -293,8 +292,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
   };
 
-  useBodyScrollLock(isOpen);
-
   useEffect(() => {
     if (!isOpen) {
       setPicking(false);
@@ -329,19 +326,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         maxHeight = Math.max(window.innerHeight, vv.height);
       }
       const keyboardOpen = maxHeight - vv.height > 120;
+      const isZoomed = typeof vv.scale === 'number' && vv.scale > 1.01;
       setViewport({
-        top: Math.max(0, Math.round(vv.offsetTop)),
-        height: Math.round(vv.height),
+        top: keyboardOpen || isZoomed ? Math.max(0, Math.round(vv.offsetTop)) : 0,
+        height: Math.max(0, Math.round(vv.height)),
         keyboardOpen,
       });
     };
     syncViewport();
     vv.addEventListener('resize', syncViewport);
     vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
     window.addEventListener('orientationchange', syncViewport);
     return () => {
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
       window.removeEventListener('orientationchange', syncViewport);
     };
   }, [isOpen]);
@@ -451,64 +451,46 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const canSend = draftText.trim().length > 0 && !isSending;
 
+  if (!isOpen) return null;
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div
-          className="fs-exclude fixed inset-x-0 top-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
-          style={
-            viewport
-              ? { top: `${viewport.top}px`, height: `${viewport.height}px` }
-              : { bottom: 0 }
-          }
-          data-private="chat"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`与 ${partner.username} 聊天`}
-        >
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
-          />
-
-          {/* Chat Sheet / Modal */}
-          <motion.div
-            initial={{ y: prefersReducedMotion ? 0 : '100%', opacity: prefersReducedMotion ? 1 : 0.9 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: prefersReducedMotion ? 0 : '100%', opacity: prefersReducedMotion ? 1 : 0.9 }}
-            transition={
-              prefersReducedMotion
-                ? { duration: 0 }
-                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
+    <section
+      className="fs-exclude w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-hidden"
+      style={
+        viewport && (viewport.keyboardOpen || viewport.top > 0)
+          ? {
+              flex: 'none',
+              height: `${viewport.height}px`,
+              maxHeight: `${viewport.height}px`,
+              marginTop: viewport.top > 0 ? `${viewport.top}px` : undefined,
             }
-            className={`relative z-10 w-full sm:max-w-lg ${
-              viewport?.keyboardOpen
-                ? 'h-[calc(100%-6px)] sm:h-[680px]'
-                : 'h-[88dvh] max-h-full sm:h-[680px]'
-            } sm:max-h-[86dvh] bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col`}
-          >
-            {/* Mobile Drag Handle */}
-            <div className="sm:hidden pt-2 pb-0.5 flex justify-center bg-[#1a1a22] shrink-0 touch-none">
-              <div className="w-9 h-1 rounded-full bg-white/20" />
-            </div>
+          : undefined
+      }
+      data-private="chat"
+      aria-label={`与 ${partner.username} 聊天`}
+    >
+          {/* Full-screen Page Header */}
+          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] bg-[#1a1a22] shrink-0 touch-none">
+            <div className="w-full max-w-2xl mx-auto flex items-center gap-2 px-2 sm:px-4 h-14">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="返回"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-200 active:bg-white/10 shrink-0"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
 
-            {/* Header */}
-            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-[#1a1a22] border-b border-white/10 shrink-0 touch-none">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 {partner.avatar ? (
                   <img
                     src={partner.avatar}
                     alt={partner.username}
                     referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-full object-cover ring-1 ring-white/20 shrink-0"
+                    className="w-8 h-8 rounded-full object-cover ring-1 ring-white/20 shrink-0"
                   />
                 ) : (
-                  <IosUserIcon className="w-9 h-9 text-slate-400 shrink-0" />
+                  <IosUserIcon className="w-8 h-8 text-slate-400 shrink-0" />
                 )}
                 <div className="text-[16px] font-semibold text-[#fbfbfa] truncate">
                   {partner.username}
@@ -517,28 +499,21 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
               {onPreviewDaily && (
                 <button type="button" onClick={previewDaily} disabled={previewing}
-                  className="ml-auto shrink-0 min-h-[44px] px-2 text-sm font-medium text-emerald-300 disabled:opacity-60">
+                  className="ml-auto shrink-0 min-h-[44px] px-2.5 text-sm font-medium text-emerald-300 disabled:opacity-60">
                   {previewing ? '生成中…' : preview ? '重新预览' : '预览日报'}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="关闭聊天"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10 shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
+          </header>
 
-            {/* Messages Feed */}
-            <div className="relative flex-1 min-h-0 overflow-hidden">
-              <div
-                ref={scrollRef}
-                onScroll={handleScroll}
-                className="no-scrollbar h-full overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4"
-              >
-                <div ref={contentRef} className="pt-4 pb-5 space-y-3">
+          {/* Messages Feed */}
+          <div className="relative flex-1 min-h-0">
+            <div
+              ref={scrollRef}
+              onScroll={handleScroll}
+              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+            >
+              <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
                 {isLoading && visibleMessages.length === 0 ? (
                   <div className="py-16 text-center text-xs text-slate-400">
                     正在加载消息...
@@ -662,30 +637,33 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               {/* Floating Quick Navigation Pill */}
               <AnimatePresence>
                 {showJumpToUnread && unreadCount > 0 && (
-                  <div className="pointer-events-none absolute right-3 bottom-3 z-20 flex flex-col items-end">
-                    <motion.button
-                      initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                      transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
-                      type="button"
-                      onClick={handleJumpToFirstUnread}
-                      aria-label={`滚动到第一条未读消息，共有 ${unreadCount} 条新消息`}
-                      className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
-                    >
-                      <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>{unreadCount} 条新消息</span>
-                      <ChevronUp className="w-3.5 h-3.5 text-emerald-400" />
-                    </motion.button>
+                  <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20">
+                    <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 flex justify-end">
+                      <motion.button
+                        initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                        transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
+                        type="button"
+                        onClick={handleJumpToFirstUnread}
+                        aria-label={`滚动到第一条未读消息，共有 ${unreadCount} 条新消息`}
+                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
+                      >
+                        <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
+                        <span>{unreadCount} 条新消息</span>
+                        <ChevronUp className="w-3.5 h-3.5 text-emerald-400" />
+                      </motion.button>
+                    </div>
                   </div>
                 )}
               </AnimatePresence>
             </div>
 
             {/* Composer */}
-            <div className={`bg-[#1a1a22] border-t border-white/10 px-3 sm:px-4 pt-2.5 ${
+            <div className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
               viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
-            } sm:pb-3 space-y-2 shrink-0 touch-none`}>
+            } sm:pb-4 shrink-0 touch-none`}>
+              <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
               {sendError && (
                 <div className="text-xs text-rose-400 px-1">{sendError}</div>
               )}
@@ -761,10 +739,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   <span>发送</span>
                 </button>
               </form>
+              </div>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    </section>
   );
 };
