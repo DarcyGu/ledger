@@ -223,11 +223,15 @@ export default function App({ onInitialReady }: AppProps) {
   onInitialReadyRef.current = onInitialReady;
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
-  const isChatHash = () => typeof window !== 'undefined' && window.location.hash === '#chat';
-  const [activePage, setActivePage] = useState<AppActivePage>(() => (isChatHash() ? 'chat' : 'calendar'));
+  const getHashPage = (): 'chat' | 'pet' | null => {
+    if (typeof window === 'undefined') return null;
+    if (window.location.hash === '#chat') return 'chat';
+    if (window.location.hash === '#pet') return 'pet';
+    return null;
+  };
+  const [activePage, setActivePage] = useState<AppActivePage>(() => getHashPage() ?? 'calendar');
   const activePageRef = useRef(activePage);
   activePageRef.current = activePage;
-  const pushedChatHashRef = useRef(false);
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -1221,6 +1225,9 @@ export default function App({ onInitialReady }: AppProps) {
     });
     setSelectedDateKey(dateKey);
     setOwnerFilter('mine');
+    if (typeof window !== 'undefined' && window.location.hash === '#pet') {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
     setActivePage('calendar');
   }, []);
 
@@ -1636,7 +1643,7 @@ export default function App({ onInitialReady }: AppProps) {
   const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
   const isFullPage = inPetRoom || inChatPage;
 
-  const restoreLedgerFromChat = useCallback(() => {
+  const restoreLedgerFromSubpage = useCallback(() => {
     const { page, scrollY } = ledgerReturn.current;
     setActivePage(page);
     requestAnimationFrame(() => window.scrollTo(0, scrollY));
@@ -1644,20 +1651,20 @@ export default function App({ onInitialReady }: AppProps) {
 
   useEffect(() => {
     const syncFromHash = () => {
-      if (isChatHash()) {
-        const cur = activePageRef.current;
+      const hashPage = getHashPage();
+      const cur = activePageRef.current;
+      if (hashPage) {
         if (cur === 'calendar' || cur === 'list') {
           ledgerReturn.current = { page: cur, scrollY: window.scrollY };
         }
-        if (cur !== 'chat') {
+        if (cur !== hashPage) {
           window.scrollTo(0, 0);
-          setActivePage('chat');
+          setActivePage(hashPage);
         }
         return;
       }
-      pushedChatHashRef.current = false;
-      if (activePageRef.current === 'chat') {
-        restoreLedgerFromChat();
+      if (cur === 'chat' || cur === 'pet') {
+        restoreLedgerFromSubpage();
       }
     };
     window.addEventListener('popstate', syncFromHash);
@@ -1666,42 +1673,43 @@ export default function App({ onInitialReady }: AppProps) {
       window.removeEventListener('popstate', syncFromHash);
       window.removeEventListener('hashchange', syncFromHash);
     };
-  }, [restoreLedgerFromChat]);
+  }, [restoreLedgerFromSubpage]);
 
-  // If someone lands on #chat while signed out or unpaired, clear the hash and return to calendar.
+  // If someone lands on #chat or #pet while unavailable, clear the hash and return to calendar.
   useEffect(() => {
-    if (verifying || awaitingSnapshot || activePage !== 'chat') return;
-    if (authUser && partner) return;
-    pushedChatHashRef.current = false;
-    if (isChatHash()) {
+    if (verifying || awaitingSnapshot || (activePage !== 'chat' && activePage !== 'pet')) return;
+    if (authUser && partner && (activePage !== 'pet' || isCloudMode)) return;
+    if (getHashPage()) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     }
     setActivePage('calendar');
-  }, [verifying, awaitingSnapshot, activePage, authUser, partner]);
+  }, [verifying, awaitingSnapshot, activePage, authUser, partner, isCloudMode]);
 
-  const openChatPage = useCallback(() => {
+  const openSubpage = useCallback((page: 'chat' | 'pet') => {
     if (activePage === 'calendar' || activePage === 'list') {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
     window.scrollTo(0, 0);
-    if (!isChatHash()) {
-      window.history.pushState({ daxiPage: 'chat' }, '', `${window.location.pathname}${window.location.search}#chat`);
-      pushedChatHashRef.current = true;
+    if (getHashPage() !== page) {
+      window.history.pushState({ daxiPage: page }, '', `${window.location.pathname}${window.location.search}#${page}`);
     }
-    setActivePage('chat');
+    setActivePage(page);
   }, [activePage]);
 
-  const closeChatPage = useCallback(() => {
-    if (pushedChatHashRef.current && isChatHash()) {
-      pushedChatHashRef.current = false;
+  const closeSubpage = useCallback((page: 'chat' | 'pet') => {
+    if (getHashPage() === page && window.history.state?.daxiPage === page) {
       window.history.back();
       return;
     }
-    if (isChatHash()) {
+    if (getHashPage() === page) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     }
-    restoreLedgerFromChat();
-  }, [restoreLedgerFromChat]);
+    restoreLedgerFromSubpage();
+  }, [restoreLedgerFromSubpage]);
+
+  const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
+  const closeChatPage = useCallback(() => closeSubpage('chat'), [closeSubpage]);
+  const closePetPage = useCallback(() => closeSubpage('pet'), [closeSubpage]);
 
   return (
     <div
@@ -1719,11 +1727,16 @@ export default function App({ onInitialReady }: AppProps) {
           isSummaryOpen={isSummaryOpen}
           avatarUrl={authUser?.avatar ?? null}
           onSelectPage={page => {
-            if (page === 'pet' && activePage !== 'pet') {
-              if (activePage === 'calendar' || activePage === 'list') {
-                ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
-              }
-              window.scrollTo(0, 0);
+            if (page === 'pet') {
+              if (activePage !== 'pet') openSubpage('pet');
+              return;
+            }
+            if (page === 'chat') {
+              if (activePage !== 'chat') openSubpage('chat');
+              return;
+            }
+            if (getHashPage()) {
+              window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
             }
             setActivePage(page);
           }}
@@ -1735,11 +1748,7 @@ export default function App({ onInitialReady }: AppProps) {
       <main className={`flex-1 flex flex-col w-full ${isFullPage ? 'min-h-0' : ''}`}>
         {inPetRoom ? (
           <PetPage
-            onBack={() => {
-              const { page, scrollY } = ledgerReturn.current;
-              setActivePage(page);
-              requestAnimationFrame(() => window.scrollTo(0, scrollY));
-            }}
+            onBack={closePetPage}
             myUserId={authUser.id}
             partner={partner}
             pet={petState}
