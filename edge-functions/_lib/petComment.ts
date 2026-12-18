@@ -64,11 +64,19 @@ export function voice(date: string, pair: string) {
 }
 
 export const DAILY_PRIMARY_MODEL = 'gemini-4-hydrogen';
-export const DAILY_PRIMARY_THINKING = 'medium' as const;
+export const DAILY_PRIMARY_THINKING = 'low' as const;
 export const DAILY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-export const DAILY_FALLBACK_THINKING = 'high' as const;
+export const DAILY_FALLBACK_THINKING = 'low' as const;
+export const DAILY_TERTIARY_MODEL = 'gemini-3.1-flash-lite';
+export const DAILY_TERTIARY_THINKING = 'low' as const;
 
 type DailyThinkingLevel = 'low' | 'medium' | 'high';
+
+const DAILY_MODEL_CHAIN: ReadonlyArray<{ model: string; thinking: DailyThinkingLevel }> = [
+  { model: DAILY_PRIMARY_MODEL, thinking: DAILY_PRIMARY_THINKING },
+  { model: DAILY_FALLBACK_MODEL, thinking: DAILY_FALLBACK_THINKING },
+  { model: DAILY_TERTIARY_MODEL, thinking: DAILY_TERTIARY_THINKING },
+];
 
 export function prompt(date: string, pair: string, days: [Day, Day], thinkingLevel: DailyThinkingLevel = DAILY_PRIMARY_THINKING) {
   const { angle } = voice(date, pair);
@@ -100,6 +108,15 @@ export function prompt(date: string, pair: string, days: [Day, Day], thinkingLev
 
 function isHardQuotaError(raw: string): boolean {
   return /exceeded your current quota|billing|quota.*exceeded|limit:\s*0|free_tier/i.test(raw);
+}
+
+function safeUpstreamStatus(raw: string): string {
+  try {
+    const status = (JSON.parse(raw) as { error?: { status?: unknown } })?.error?.status;
+    return typeof status === 'string' && /^[A-Z_]{3,40}$/.test(status) ? status : '';
+  } catch {
+    return '';
+  }
 }
 
 function validateModelText(text: string | undefined, finishReason: unknown, days: [Day, Day]): boolean {
@@ -134,29 +151,27 @@ export async function catComment(
   }
   const maxAttempts = Math.max(1, Math.min(5, options.maxAttempts ?? 3));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
-  const timeoutMs = Math.max(1000, options.timeoutMs ?? 25000);
+  const timeoutMs = Math.max(1000, options.timeoutMs ?? 20000);
 
-  let activeModel: string = DAILY_PRIMARY_MODEL;
-  let activeThinking: DailyThinkingLevel = DAILY_PRIMARY_THINKING;
-  let usedFallback = false;
+  let modelIdx = 0;
   let lastReason = 'invalid_output';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const attemptModel = activeModel;
-    const attemptThinking = activeThinking;
+    const current = DAILY_MODEL_CHAIN[modelIdx];
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
     let reason = 'invalid_output';
+    let upstreamStatus = '';
     let retryable = true;
     let switchImmediately = false;
 
     try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${attemptModel}:generateContent`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${current.model}:generateContent`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(prompt(date, pair, days, attemptThinking)),
+        body: JSON.stringify(prompt(date, pair, days, current.thinking)),
       });
       if (response.ok) {
         const candidate = (await response.json()).candidates?.[0];
@@ -169,13 +184,14 @@ export async function catComment(
         }
       } else {
         reason = 'http_' + response.status;
-        if (response.status === 429 && !usedFallback) {
-          usedFallback = true;
-          activeModel = DAILY_FALLBACK_MODEL;
-          activeThinking = DAILY_FALLBACK_THINKING;
+        if (response.status === 429 || response.status === 503) {
           const errBody = await response.text().catch(() => '');
-          if (isHardQuotaError(errBody)) {
-            switchImmediately = true;
+          upstreamStatus = safeUpstreamStatus(errBody);
+          if (modelIdx < DAILY_MODEL_CHAIN.length - 1) {
+            modelIdx++;
+            if (response.status === 429 && isHardQuotaError(errBody)) {
+              switchImmediately = true;
+            }
           }
         } else if (response.status === 400 || response.status === 401 || response.status === 403) {
           retryable = false;
@@ -183,10 +199,8 @@ export async function catComment(
       }
     } catch {
       reason = controller.signal.aborted ? 'timeout' : 'request_failed';
-      if (reason === 'timeout' && !usedFallback) {
-        usedFallback = true;
-        activeModel = DAILY_FALLBACK_MODEL;
-        activeThinking = DAILY_FALLBACK_THINKING;
+      if (reason === 'timeout' && modelIdx < DAILY_MODEL_CHAIN.length - 1) {
+        modelIdx++;
         switchImmediately = true;
       }
     } finally {
@@ -194,13 +208,23 @@ export async function catComment(
     }
 
     lastReason = reason;
-    console.warn('[pet-daily] Gemini attempt failed', attempt + '/' + maxAttempts, reason, Date.now() - start, 'ms', attemptModel, attemptThinking);
+    console.warn(
+      '[pet-daily] Gemini attempt failed',
+      attempt + '/' + maxAttempts,
+      reason,
+      Date.now() - start,
+      'ms',
+      current.model,
+      current.thinking,
+      ...(upstreamStatus ? [upstreamStatus] : []),
+    );
     if (switchImmediately) {
-      // Primary model out of quota or timed out: give the fallback model a fresh attempt immediately.
-      if (attempt >= maxAttempts) {
+      if (attempt < maxAttempts) {
+        continue;
+      }
+      if (maxAttempts === 1 && modelIdx === 1) {
         attempt--;
         switchImmediately = false;
-      } else {
         continue;
       }
     }

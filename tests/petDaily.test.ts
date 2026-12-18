@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { catComment, DAILY_FALLBACK_MODEL, DAILY_PRIMARY_MODEL, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
+import { catComment, DAILY_FALLBACK_MODEL, DAILY_PRIMARY_MODEL, DAILY_TERTIARY_MODEL, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
 import { onRequestPost } from '../cloud-functions/api/cron/pet-daily.ts';
 import { onRequestPost as preview } from '../edge-functions/api/chat/daily-preview.ts';
 import { onRequestPost as internalDailyPreview } from '../cloud-functions/api/internal/pet-daily-preview.ts';
@@ -98,13 +98,13 @@ test('Gemini gets pseudonyms only, aliases are restored after cleaning the singl
   assert.match(hitUrl, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
   assert.doesNotMatch(JSON.stringify(request), /阿青|小满|pet:a:b/);
   assert.equal(request.generationConfig.maxOutputTokens, 2048);
-  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'medium');
+  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'low');
   assert.equal(request.generationConfig.temperature, undefined);
   assert.equal(result.source, 'gemini');
   assert.equal(result.text, '阿青的咖啡把预算挤爆了， 小满没花钱，蹭蹭你的好运！');
 });
 
-test('catComment uses hydrogen medium first and falls back to flash lite high on quota or timeout', async t => {
+test('catComment uses hydrogen low first and falls back to flash lite low on quota or timeout', async t => {
   const hits: Array<{ url: string; body: any }> = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     hits.push({ url, body: JSON.parse(String(init.body)) });
@@ -129,14 +129,14 @@ test('catComment uses hydrogen medium first and falls back to flash lite high on
   assert.equal(hits.length, 2);
   assert.match(hits[0].url, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
   assert.match(hits[1].url, new RegExp(`/models/${DAILY_FALLBACK_MODEL}:generateContent$`));
-  assert.equal(hits[0].body.generationConfig.thinkingConfig.thinkingLevel, 'medium');
-  assert.equal(hits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(hits[0].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
+  assert.equal(hits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
   assert.equal(hits[0].body.generationConfig.temperature, undefined);
   assert.equal(hits[1].body.generationConfig.temperature, undefined);
   assert.equal(result.source, 'gemini');
   assert.match(result.text, /^阿青.*小满/);
 
-  // Primary timeout should immediately fall back to flash-lite high without wasting retry attempts on hydrogen.
+  // Primary timeout should immediately fall back to flash-lite low without wasting retry attempts on hydrogen.
   const timeoutHits: Array<{ url: string; body: any }> = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     timeoutHits.push({ url, body: JSON.parse(String(init.body)) });
@@ -160,8 +160,41 @@ test('catComment uses hydrogen medium first and falls back to flash lite high on
   assert.equal(timeoutHits.length, 2);
   assert.match(timeoutHits[0].url, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
   assert.match(timeoutHits[1].url, new RegExp(`/models/${DAILY_FALLBACK_MODEL}:generateContent$`));
-  assert.equal(timeoutHits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(timeoutHits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
   assert.equal(timeoutResult.source, 'gemini');
+
+  // Primary timeout -> 3.5-flash-lite 503 -> 3.1-flash-lite low succeeds on attempt 3.
+  const chainHits: Array<{ url: string; body: any }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    chainHits.push({ url, body: JSON.parse(String(init.body)) });
+    if (chainHits.length === 1) {
+      return new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('timeout')));
+      });
+    }
+    if (chainHits.length === 2) {
+      return Response.json({
+        error: { code: 503, status: 'UNAVAILABLE', message: 'The model is overloaded.' },
+      }, { status: 503 });
+    }
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: { parts: [{ text: '阿甲的咖啡稍微超了一点，阿乙没花钱真稳，今晚谁先给我加餐呀？' }] },
+      }],
+    });
+  });
+  const chainResult = await catComment('test-key', date, pair, names, [spent, none], {
+    maxAttempts: 3,
+    retryDelayMs: 0,
+    timeoutMs: 1000,
+  });
+  assert.equal(chainHits.length, 3);
+  assert.match(chainHits[0].url, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
+  assert.match(chainHits[1].url, new RegExp(`/models/${DAILY_FALLBACK_MODEL}:generateContent$`));
+  assert.match(chainHits[2].url, new RegExp(`/models/${DAILY_TERTIARY_MODEL}:generateContent$`));
+  assert.equal(chainHits[2].body.generationConfig.thinkingConfig.thinkingLevel, 'low');
+  assert.equal(chainResult.source, 'gemini');
 });
 
 test('missing or unauthorized keys fail fast without fallback or extra retries', async t => {
