@@ -19,6 +19,7 @@ interface ChatModalProps {
   audMode?: boolean;
   pendingPet?: ChatMessage | null;
   petFailed?: boolean;
+  petFailReason?: string;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: { text: string; operationId: string }) => Promise<void>;
 }
@@ -76,7 +77,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   isLoading,
   myAvatar,
   partner,
-  petName, audMode = false, pendingPet, petFailed,
+  petName, audMode = false, pendingPet, petFailed, petFailReason,
   onPreviewDaily,
   onSendMessage,
 }) => {
@@ -380,7 +381,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 </div>
               )}
               {!typing && pendingPet && lastHuman?.id === pendingPet.id && active && (
-                <div role="status" className="text-center text-xs text-slate-400">{petName}暂时没能回复，可以再喊我一次</div>
+                <div role="status" className="text-center text-xs text-slate-400">
+                  {petName}暂时没能回复
+                  {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
+                    : petFailReason === 'http_400' || petFailReason === 'http_403' ? `（AI 密钥或访问受限：${petFailReason}）`
+                    : petFailReason === 'timeout' ? '（AI 响应超时）'
+                    : petFailReason === 'network_error' ? '（AI 网络连接失败）'
+                    : petFailReason === 'incomplete' || petFailReason === 'invalid_output' ? '（AI 返回格式异常）'
+                    : petFailReason === 'request_failed' ? '（后台处理异常）'
+                    : petFailReason ? `（${petFailReason}）`
+                    : ''}
+                  ，可以再喊我一次
+                </div>
               )}
             </div>
 
@@ -412,7 +424,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
                     : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
                     : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
-                    : address.mentioned ? <span>Gemini 会参考近期聊天、账单和宠物动态</span>
                     : <span>叫我聊天，或记账「鸡排11 奶茶8」</span>}
                 </div>
               )}

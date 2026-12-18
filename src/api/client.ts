@@ -339,7 +339,7 @@ export function fetchChatMessagesApi(
 
 export function fetchPetReplyApi(replyTo: string, partnerId: string, token?: string | null) {
   const query = new URLSearchParams({ replyTo, partnerId });
-  return requestJson<{ state: 'pending' | 'failed' | 'stale' | 'done'; reply: ChatMessage | null }>(
+  return requestJson<{ state: 'pending' | 'failed' | 'stale' | 'done'; reason?: string; reply: ChatMessage | null; replies?: ChatMessage[] }>(
     '/api/chat?' + query, {}, token);
 }
 

@@ -4,9 +4,14 @@ import {
   validateChatMessagePayload, validateExpensePayload, type ChatMessageRecord, type EdgeRequestContext, type UpstashConfig,
 } from './upstashLedger.ts';
 import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, getUserRealtimeTopic, runInBackground } from './supabaseRealtime.ts';
+import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
+import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
 import { petSenderId, sanitizeSharedPetState } from './petConfig.ts';
 import { addressPet, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
-import { askPet } from './petChatAI.ts';
+import {
+  askPet, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
+  type Fact, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
+} from './petChatAI.ts';
 import { actionGuidance } from './petChatPolicy.ts';
 import { petModelKey } from './petDaily.ts';
 
@@ -20,11 +25,21 @@ const checkReply = authorizeRoom + `
   local current = redis.call('GET', KEYS[6])
   if current == ARGV[3] then return {'pending'} end
   if current == 'failed:' .. ARGV[3] then return {'failed'} end
+  local failPrefix = 'failed:' .. ARGV[3] .. ':'
+  if current and string.sub(current, 1, #failPrefix) == failPrefix then
+    return {'failed', string.sub(current, #failPrefix + 1)}
+  end
+  local matching = {}
   for _, raw in ipairs(redis.call('LRANGE', KEYS[5], -100, -1)) do
     if string.find(raw, ARGV[3], 1, true) then
       local ok, row = pcall(cjson.decode, raw)
-      if ok and row.replyTo == ARGV[3] and row.senderId == ARGV[4] then return {'done', raw} end
+      if ok and row.replyTo == ARGV[3] and row.senderId == ARGV[4] then
+        table.insert(matching, row)
+      end
     end
+  end
+  if #matching > 0 then
+    return {'done', cjson.encode(matching)}
   end
   return {'stale'}
 `;
@@ -42,7 +57,19 @@ export async function getPetReply(cfg: UpstashConfig, request: Request, query: U
     userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid), room, room + ':pending',
     uid, pid, id, petSenderId(uid, pid));
   if (state === 'unauthorized' || state === 'unpaired') return denied(state);
-  return jsonResponse({ state, reply: raw ? { ...JSON.parse(raw), isMine: false } : null }, 200);
+  if (state === 'failed') {
+    return jsonResponse({ state, ...(raw ? { reason: raw } : {}), reply: null, replies: [] }, 200);
+  }
+  let parsed: unknown = null;
+  try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
+  const list = Array.isArray(parsed)
+    ? parsed.map((item: Record<string, unknown>) => ({ ...item, isMine: false }))
+    : parsed ? [{ ...(parsed as Record<string, unknown>), isMine: false }] : [];
+  return jsonResponse({
+    state,
+    reply: list[0] ?? null,
+    replies: list,
+  }, 200);
 }
 
 // The room session is extended by human messages only. The same Redis
@@ -101,29 +128,94 @@ const send = authorizeRoom + `
   return {'ok', saved}
 `;
 
-// Pull only the recent part of each ledger across the network, off the POST path.
+// Pull the recent 8 entries and exact period totals in one Lua pass, off the POST path.
 const readContext = authorizeRoom + `
   if room == '' or redis.call('GET', KEYS[6]) ~= ARGV[3] then return {'stale'} end
-  local function recent(key)
+  local function scan(key)
     local rows = {}
-    for _, raw in ipairs(redis.call('HVALS',key)) do
-      local ok, b = pcall(cjson.decode,raw)
-      if ok and type(b.date)=='string' and b.date <= ARGV[4] then
-        local rank = b.date .. (b.createdAt or '')
+    local sums = { {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0}, {0,0,0} }
+    local function add(idx, isAud, cents)
+      sums[idx][1] = sums[idx][1] + 1
+      if isAud then sums[idx][3] = sums[idx][3] + cents
+      else sums[idx][2] = sums[idx][2] + cents end
+    end
+    for _, raw in ipairs(redis.call('HVALS', key)) do
+      local ok, b = pcall(cjson.decode, raw)
+      if ok and type(b) == 'table' and type(b.date) == 'string' and b.date <= ARGV[4] then
+        local amt = tonumber(b.amount)
+        local title = type(b.title) == 'string' and b.title or ''
+        if amt and amt > 0 and not (title == '无消费' and amt == 0) then
+          local cents = math.floor(amt * 100 + 0.5)
+          local isAud = b.currency == 'AUD'
+          if b.date == ARGV[5] then add(1, isAud, cents) end
+          if b.date == ARGV[6] then add(2, isAud, cents) end
+          if b.date >= ARGV[7] and b.date <= ARGV[8] then add(3, isAud, cents) end
+          if string.sub(b.date, 1, 7) == ARGV[9] then add(4, isAud, cents) end
+          if string.sub(b.date, 1, 7) == ARGV[10] then add(5, isAud, cents) end
+          if string.sub(b.date, 1, 4) == ARGV[11] then add(6, isAud, cents) end
+        end
+        local created = type(b.createdAt) == 'string' and b.createdAt or ''
+        local rank = b.date .. created
         local i = #rows
         while i > 0 and rows[i].rank < rank do i = i - 1 end
         if i < 8 then
-          table.insert(rows, i+1, { rank=rank, raw=raw })
+          table.insert(rows, i + 1, { rank = rank, raw = raw })
           rows[9] = nil
         end
       end
     end
     for i, r in ipairs(rows) do rows[i] = r.raw end
-    return rows
+    return { rows, sums }
   end
-  return {'ok', room, redis.call('LRANGE',KEYS[5],-19,-1), recent(KEYS[7]), recent(KEYS[8]),
+  local aData = scan(KEYS[7])
+  local bData = scan(KEYS[8])
+  return {'ok', room, redis.call('LRANGE',KEYS[5],-19,-1), aData[1], bData[1],
     redis.call('HVALS',KEYS[9]), redis.call('HVALS',KEYS[10]),
-    redis.call('HGET',KEYS[9],'_cutoff') or '0', redis.call('HGET',KEYS[10],'_cutoff') or '0'}
+    redis.call('HGET',KEYS[9],'_cutoff') or '0', redis.call('HGET',KEYS[10],'_cutoff') or '0',
+    aData[2], bData[2]}
+`;
+
+const queryLedgerLua = authorizeRoom + `
+  if room == '' or redis.call('GET', KEYS[5]) ~= ARGV[3] then return {'stale'} end
+  local function aggregate(key)
+    local count, cnyCents, audCents = 0, 0, 0
+    local items = {}
+    local maxItem = ''
+    local maxCents = -1
+    local kw = string.lower(ARGV[7])
+    for _, raw in ipairs(redis.call('HVALS', key)) do
+      local ok, b = pcall(cjson.decode, raw)
+      if ok and type(b) == 'table' and type(b.date) == 'string' and b.date >= ARGV[5] and b.date <= ARGV[6] then
+        local amt = tonumber(b.amount)
+        local title = type(b.title) == 'string' and b.title or ''
+        if amt and amt > 0 and not (title == '无消费' and amt == 0) then
+          if kw == '' or string.find(string.lower(title), kw, 1, true) then
+            local cents = math.floor(amt * 100 + 0.5)
+            local isAud = b.currency == 'AUD'
+            count = count + 1
+            if isAud then audCents = audCents + cents else cnyCents = cnyCents + cents end
+            if cents > maxCents then
+              maxCents = cents
+              maxItem = raw
+            end
+            local created = type(b.createdAt) == 'string' and b.createdAt or ''
+            local rank = b.date .. created
+            local i = #items
+            while i > 0 and items[i].rank < rank do i = i - 1 end
+            if i < 12 then
+              table.insert(items, i + 1, { rank = rank, raw = raw })
+              items[13] = nil
+            end
+          end
+        end
+      end
+    end
+    for i, r in ipairs(items) do items[i] = r.raw end
+    return { count, cnyCents, audCents, items, maxItem }
+  end
+  local aRes = (ARGV[4] == 'me' or ARGV[4] == 'both') and aggregate(KEYS[6]) or {0, 0, 0, {}, ''}
+  local bRes = (ARGV[4] == 'partner' or ARGV[4] == 'both') and aggregate(KEYS[7]) or {0, 0, 0, {}, ''}
+  return {'ok', aRes, bRes}
 `;
 
 // If two people send at once, only the latest generation may publish. It
@@ -132,10 +224,25 @@ const commitReply = authorizeRoom + `
   if room == '' or redis.call('GET',KEYS[6]) ~= ARGV[3] then return {'stale'} end
   if cjson.decode(room).name ~= ARGV[4] then return {'stale'} end
   for _, fact in ipairs(cjson.decode(ARGV[6])) do
-    redis.call('HSET',KEYS[7],fact.topic,cjson.encode(fact))
+    local row = cjson.encode({ topic = fact.topic, quote = fact.quote, at = fact.at })
+    if fact.target == 'partner' then
+      redis.call('HSET', KEYS[8], fact.topic, row)
+    elseif fact.target == 'shared' then
+      redis.call('HSET', KEYS[7], fact.topic, row)
+      redis.call('HSET', KEYS[8], fact.topic, row)
+    else
+      redis.call('HSET', KEYS[7], fact.topic, row)
+    end
   end
   redis.call('DEL',KEYS[6])
-  redis.call('RPUSH',KEYS[5],ARGV[5])
+  local payload = cjson.decode(ARGV[5])
+  if type(payload) == 'table' and payload[1] ~= nil then
+    for _, msg in ipairs(payload) do
+      redis.call('RPUSH', KEYS[5], cjson.encode(msg))
+    end
+  else
+    redis.call('RPUSH', KEYS[5], ARGV[5])
+  end
   redis.call('LTRIM',KEYS[5],-200,-1)
   return {'ok'}
 `;
@@ -147,6 +254,78 @@ type Saved = {
   reply?: ChatMessageRecord;
   expenses?: (PetEntry & { id: string; date: string; createdAt: string })[];
 };
+type LuaSums = number[][];
+type LuaAggregate = [number, number, number, string[], string];
+
+let cachedChatRate: { value: number; expiresAt: number } | null = null;
+
+async function resolveChatRate(needLive: boolean): Promise<number> {
+  if (!needLive) return DEFAULT_AUD_CNY_RATE;
+  const now = Date.now();
+  if (cachedChatRate && cachedChatRate.expiresAt > now) {
+    return cachedChatRate.value;
+  }
+  const fxPromise = fetchLiveFxRate().then(live => {
+    if (live?.rate) {
+      cachedChatRate = { value: live.rate, expiresAt: Date.now() + 10 * 60 * 1000 };
+      return live.rate;
+    }
+    return null;
+  }).catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const quick = await Promise.race([
+      fxPromise,
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 900); }),
+    ]);
+    if (quick) return quick;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  return cachedChatRate?.value ?? DEFAULT_AUD_CNY_RATE;
+}
+
+function decodePeriodSummaries(raw?: LuaSums): PeriodSummaries {
+  if (!Array.isArray(raw) || raw.length < 6) return emptyPeriodSummaries();
+  const toStat = (tuple?: number[]): PeriodStat => ({
+    count: Number(tuple?.[0]) || 0,
+    cnyCents: Number(tuple?.[1]) || 0,
+    audCents: Number(tuple?.[2]) || 0,
+  });
+  return {
+    today: toStat(raw[0]),
+    yesterday: toStat(raw[1]),
+    week: toStat(raw[2]),
+    month: toStat(raw[3]),
+    prevMonth: toStat(raw[4]),
+    year: toStat(raw[5]),
+  };
+}
+
+function formatQueryAggregate(agg: LuaAggregate, rate: number) {
+  const count = Number(agg?.[0]) || 0;
+  const cnyCents = Number(agg?.[1]) || 0;
+  const audCents = Number(agg?.[2]) || 0;
+  const stat = formatPeriodStat({ count, cnyCents, audCents }, rate);
+  const decodeItem = (raw: string) => {
+    try {
+      const parsed = JSON.parse(raw) as RecentBill;
+      if (!parsed || typeof parsed.title !== 'string') return null;
+      return [parsed.date, maskSensitiveText(parsed.title), parsed.amount, parsed.currency || 'CNY'];
+    } catch {
+      return null;
+    }
+  };
+  const items = Array.isArray(agg?.[3])
+    ? agg[3].map(decodeItem).filter((row): row is [string, string, number, string] => row !== null)
+    : [];
+  const maxItem = typeof agg?.[4] === 'string' && agg[4] ? decodeItem(agg[4]) : null;
+  return {
+    ...stat,
+    ...(maxItem ? { 最大单笔: maxItem } : {}),
+    ...(items.length ? { 近期匹配明细: items } : {}),
+  };
+}
 
 function denied(status: string) {
   return status === 'unauthorized' ? jsonResponse({ error: '请重新登录' }, 401)
@@ -157,29 +336,120 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
   input: ChatMessageRecord, question: string, day: string) {
   const prefix = keys[4];
   const facts = [prefix + ':memory:' + me.id, prefix + ':memory:' + partner.id];
-  const [status, raw, messages, mine, theirs, own, other, cutoffA, cutoffB] = await redisCmd<
-    [string, string, string[], string[], string[], string[], string[], string, string]>(cfg,
+  const bounds = getPeriodBounds(day);
+  const [status, raw, messages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB] = await redisCmd<
+    [string, string, string[], string[], string[], string[], string[], string, string, LuaSums, LuaSums]>(cfg,
     'EVAL', readContext, 10, ...keys, expensesHashKey(me.id), expensesHashKey(partner.id), ...facts,
     // A Sydney partner can already be on the next calendar day in Beijing.
-    me.id, partner.id, input.id, localDay(Date.parse(input.createdAt), -840)!);
+    me.id, partner.id, input.id, localDay(Date.parse(input.createdAt), -840)!,
+    bounds.day, bounds.yesterday, bounds.weekStart, bounds.weekEnd, bounds.thisMonth, bounds.prevMonth, bounds.thisYear);
   if (status !== 'ok') return;
   const pet = sanitizeSharedPetState(JSON.parse(raw));
   if (!pet) return;
-  const decode = (rows: string[]) => rows.map(r => JSON.parse(r)).filter(r => r && typeof r === 'object');
+  const decode = (rows: string[]) => rows
+    .map(r => {
+      try {
+        return JSON.parse(r);
+      } catch {
+        return null;
+      }
+    })
+    .filter(r => r && typeof r === 'object');
   const chat = decode(messages).filter(m => m.id !== input.id && Date.parse(m.createdAt) > Math.max(+cutoffA, +cutoffB));
-  const result = await askPet(petModelKey(ctx.env ?? {}), {
-    pet, day, question, names: [me.username, partner.username], ids: [me.id, partner.id],
-    chat, bills: [decode(mine), decode(theirs)], memories: [decode(own), decode(other)],
-  }, Date.parse(input.createdAt));
+  const mineBills = decode(mine);
+  const theirBills = decode(theirs);
+  const summaries: [PeriodSummaries, PeriodSummaries] = [
+    decodePeriodSummaries(rawSumA),
+    decodePeriodSummaries(rawSumB),
+  ];
+  const hasAud = [...mineBills, ...theirBills].some(b => b.currency === 'AUD') ||
+    summaries.some(s => s.year.audCents > 0 || s.prevMonth.audCents > 0);
+  let rate = await resolveChatRate(hasAud);
+
+  const queryKeys = [...keys.slice(0, 4), keys[5], expensesHashKey(me.id), expensesHashKey(partner.id)];
+  const queryLedger = async (query: LedgerQueryInput): Promise<Record<string, unknown>> => {
+    const [qStatus, aAgg, bAgg] = await redisCmd<[string, LuaAggregate, LuaAggregate]>(
+      cfg,
+      'EVAL',
+      queryLedgerLua,
+      7,
+      ...queryKeys,
+      me.id,
+      partner.id,
+      input.id,
+      query.owner,
+      query.startDate,
+      query.endDate,
+      query.keyword ?? '',
+    );
+    if (qStatus !== 'ok') {
+      return { error: '聊天状态已更新，本次查询无效' };
+    }
+    if ((aAgg?.[2] > 0 || bAgg?.[2] > 0) && !hasAud) {
+      rate = await resolveChatRate(true);
+    }
+    const baseMeta = {
+      日期范围: `${query.startDate} ~ ${query.endDate}`,
+      关键词: query.keyword || null,
+      参考汇率: rate,
+    };
+    if (query.owner === 'me') {
+      return { 查询对象: '甲方', ...baseMeta, ...formatQueryAggregate(aAgg, rate) };
+    }
+    if (query.owner === 'partner') {
+      return { 查询对象: '乙方', ...baseMeta, ...formatQueryAggregate(bAgg, rate) };
+    }
+    const combinedStat = formatPeriodStat({
+      count: (Number(aAgg?.[0]) || 0) + (Number(bAgg?.[0]) || 0),
+      cnyCents: (Number(aAgg?.[1]) || 0) + (Number(bAgg?.[1]) || 0),
+      audCents: (Number(aAgg?.[2]) || 0) + (Number(bAgg?.[2]) || 0),
+    }, rate);
+    return {
+      查询对象: '双方',
+      ...baseMeta,
+      甲方: formatQueryAggregate(aAgg, rate),
+      乙方: formatQueryAggregate(bAgg, rate),
+      两人合并: combinedStat,
+    };
+  };
+
+  let result: { text: string; messages?: string[]; facts: Fact[] };
+  try {
+    result = await askPet(petModelKey(ctx.env ?? {}), {
+      pet, day, question, names: [me.username, partner.username], ids: [me.id, partner.id],
+      chat, bills: [mineBills, theirBills], memories: [decode(own), decode(other)],
+      rate, summaries, queryLedger,
+    }, Date.parse(input.createdAt));
+  } catch (err) {
+    const code = err instanceof Error ? err.message : '';
+    if (code === 'quota_exhausted' || code === 'rate_limited') {
+      result = {
+        text: code === 'quota_exhausted'
+          ? '今天的 AI 对话额度已经用完啦，我先歇会儿，等额度恢复再找我聊吧～'
+          : '这会儿 AI 限流或额度紧张，稍微等一会再喊我试试呀～',
+        facts: [],
+      };
+    } else {
+      throw err;
+    }
+  }
   const senderId = petSenderId(me.id, partner.id);
-  const message = { senderId, senderName: pet.name, text: result.text, replyTo: input.id,
-    id: 'reply:' + input.id, createdAt: new Date().toISOString() };
-  const [committed] = await redisCmd<string[]>(cfg, 'EVAL', commitReply, 7, ...keys, facts[0],
-    me.id, partner.id, input.id, pet.name, JSON.stringify(message), JSON.stringify(result.facts));
+  const replies = result.messages && result.messages.length > 0 ? result.messages : [result.text];
+  const now = Date.now();
+  const messages = replies.map((t, idx) => ({
+    id: idx === 0 ? 'reply:' + input.id : 'reply:' + input.id + ':' + idx,
+    senderId,
+    senderName: pet.name,
+    text: t,
+    replyTo: input.id,
+    createdAt: new Date(now + idx * 50).toISOString(),
+  }));
+  const [committed] = await redisCmd<string[]>(cfg, 'EVAL', commitReply, 8, ...keys, facts[0], facts[1],
+    me.id, partner.id, input.id, pet.name, JSON.stringify(messages), JSON.stringify(result.facts));
   if (committed !== 'ok') return;
   await broadcastSupabaseEvents(ctx.env, {
     topics: await getTopicsForUserAndPartner(me.id, partner.id, ctx.env),
-    event: 'chat:message', actorId: senderId, reason: 'pet:reply', extraPayload: { message },
+    event: 'chat:message', actorId: senderId, reason: 'pet:reply', extraPayload: { message: messages[0], messages },
   });
 }
 
@@ -270,13 +540,17 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
         await generate(cfg, ctx, [...base, room, pending], me, partner, sent, address.body, day ?? createdAt.slice(0, 10));
       } catch (error) {
         const code = error instanceof Error ? error.message : '';
-        console.warn('[pet-chat]', /^(http_\d+|missing_key|invalid_output|incomplete)$/.test(code) ? code : 'request_failed');
+        const safeCode = /^(http_\d+|missing_key|invalid_output|incomplete|timeout|network_error|quota_exhausted|rate_limited)$/.test(code)
+          ? code
+          : 'request_failed';
+        console.warn('[pet-chat]', safeCode);
+        const failValue = safeCode === 'http_429' ? `failed:${sent.id}` : `failed:${sent.id}:${safeCode}`;
         await redisCmd(cfg, 'EVAL', `
           if redis.call('GET', KEYS[1]) == ARGV[1] then
-            redis.call('SET', KEYS[1], 'failed:' .. ARGV[1], 'EX', 45)
+            redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)
           end
           return 1
-        `, 1, pending, sent.id);
+        `, 1, pending, sent.id, failValue);
       }
     });
   }

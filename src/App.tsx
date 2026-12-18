@@ -678,6 +678,7 @@ export default function App({ onInitialReady }: AppProps) {
   // Realtime normally delivers the reply. Recover after a dropped websocket,
   // including local development without Supabase, only while a reply is due.
   const [failedPetId, setFailedPetId] = useState<string>();
+  const [failedPetReason, setFailedPetReason] = useState<string>();
   const pendingPet = useMemo(() => {
     const last = [...chatMessages].reverse().find(m => m.petPending || m.petUntil === 0);
     return last?.petPending && !chatMessages.some(m => m.replyTo === last.id) ? last : null;
@@ -689,13 +690,13 @@ export default function App({ onInitialReady }: AppProps) {
     if (Date.now() - start > PET_REPLY_MS) return;
     let stopped = false;
     let timer: number;
-    const delays = [1200, 2600, 5100, 9000, 15000, 22000, 29000];
+    const delays = [1200, 2600, 5000, 8500, 13000, 18000, 23000, 28000, 33000, 35500];
     const schedule = () => {
       const next = delays.shift();
       if (next === undefined || stopped) return;
       timer = window.setTimeout(async () => {
         try {
-          const { state, reply } = await fetchPetReplyApi(pendingPet.id, partner.id, authToken);
+          const { state, reason, reply } = await fetchPetReplyApi(pendingPet.id, partner.id, authToken);
           if (stopped || partnerRef.current?.id !== partner.id) return;
           if (reply) {
             setChatMessages(prev => mergeChatMessages(prev, [reply]));
@@ -703,9 +704,10 @@ export default function App({ onInitialReady }: AppProps) {
           }
           if (state === 'failed') {
             setFailedPetId(pendingPet.id);
+            setFailedPetReason(reason);
             return;
           }
-          if (state === 'stale') {
+          if (state === 'stale' || delays.length === 0) {
             const result = await fetchChatMessagesApi(authToken);
             if (!stopped && result.partner.id === partner.id) {
               setChatMessages(prev => mergeChatMessages(prev, result.messages));
@@ -1661,6 +1663,7 @@ export default function App({ onInitialReady }: AppProps) {
           audMode={audMode}
           pendingPet={pendingPet}
           petFailed={!!pendingPet && failedPetId === pendingPet.id}
+          petFailReason={pendingPet && failedPetId === pendingPet.id ? failedPetReason : undefined}
           isLoading={isLoadingChat}
           myAvatar={authUser.avatar ?? null}
           partner={partner}

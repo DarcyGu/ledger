@@ -63,7 +63,7 @@ export function petModelKey(env: UpstashEnv) {
   // Older deployments sometimes use GEMINI_API_KEY for an Ark token.
   const shared = readEnv(env, 'GEMINI_API_KEY');
   return readEnv(env, 'PET_GEMINI_API_KEY') ||
-    (shared && /^(AIza|AQ\.)/.test(shared) ? shared : undefined);
+    (shared && (/^(AIza|AQ\.)/.test(shared) || shared.startsWith('__AISTUDIO')) ? shared : undefined);
 }
 
 export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string, a: string, b: string, mode: Mode) {

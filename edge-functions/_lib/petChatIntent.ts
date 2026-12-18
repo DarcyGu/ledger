@@ -1,6 +1,6 @@
 // Shared with the composer. Only the server decides whether to commit an entry.
 export const PET_IDLE_MS = 10 * 60 * 1000;
-export const PET_REPLY_MS = 30000;
+export const PET_REPLY_MS = 35000;
 
 export function addressPet(text: string, pet: string, partner: string) {
   const token = (name: string) => {
@@ -45,7 +45,7 @@ export function petActionRequest(body: string) {
 export type PetEntry = { title: string; amount: number; currency: 'AUD' | 'CNY' };
 export type PetBatch = { ownerId: string; ownerName: string; date: string; items: PetEntry[] };
 export type PetBooking = { items: PetEntry[]; error?: never } | { items?: never; error: string };
-const command = /^(?:请)?(?:帮我|给我)?(?:记账|记帐|记一笔|记一下|记下|记个账|记个帐|记录一笔)[\s:，,]*/u;
+const command = /^(?:请)?(?:(?:帮我|给我)?(?:记账|记帐|记一笔|记一下|记下|记个账|记个帐|记录一笔)[\s:：，,]*|(?:帮我|给我)记[\s:：，,]+)/u;
 
 // Keep the full input accounted for. A malformed or unfinished item must
 // invalidate the entire booking rather than disappearing between matches.
@@ -53,7 +53,7 @@ export function parsePetBooking(body: string, mentioned: boolean, audMode: boole
   const input = body.normalize('NFKC').trim();
   const explicit = command.test(input);
   if ((!mentioned && !explicit) || petActionRequest(input)) return;
-  const line = input.replace(command, '').replace(/^今天\s*(?=\p{L})/u, '').replace(/[。!]$/, '').trim();
+  const line = input.replace(command, '').replace(/^今天\s*(?=\p{L})/u, '').replace(/[。!！]$/, '').trim();
   if (!line || /[?？]/.test(line)) return;
   const parts: string[] = [];
   for (const chunk of line.split(/(?:[,、;\n\r]+(?![ \t]*\d))/u)) {
@@ -70,7 +70,7 @@ export function parsePetBooking(body: string, mentioned: boolean, audMode: boole
     if (segment.slice(start).trim()) parts.push(segment.slice(start).trim());
   }
   if (!parts.length) return;
-  const parsed = parts.map(p => parseItem(p, audMode, explicit || parts.length > 1));
+  const parsed = parts.map(p => parseItem(p, audMode, mentioned || explicit || parts.length > 1));
   const invalid = parsed.findIndex(item => !item);
   if (invalid >= 0) {
     if (explicit || (parts.length > 1 && parsed.some(Boolean))) {
