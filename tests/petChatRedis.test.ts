@@ -51,15 +51,24 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
     t.mock.timers.tick(100);
     return response.json();
   }
-  assert.equal((await post(a, '记账 鸡排 11')).expense, undefined);
-  const first = await post(a, '@小瑶 鸡排 11', 'operation-0001');
-  const retry = await post(a, '@小瑶 鸡排 11', 'operation-0001');
+  const emptyBooking = await post(a, '记账');
+  assert.match(emptyBooking.reply.text, /加上消费名称和金额/);
+  assert.equal(emptyBooking.message.petPending, undefined);
+  assert.equal(emptyBooking.expense, undefined);
+  const initialBooking = await post(a, '记账 鸡排 11');
+  assert.equal(initialBooking.expense.title, '鸡排');
+  assert.equal(initialBooking.message.petUntil, undefined);
+  assert.equal((await post(a, '你好')).message.petPending, undefined);
+  const mentionChat = await post(a, '@小瑶 鸡排 11');
+  assert.equal(mentionChat.expense, undefined);
+  assert.equal(mentionChat.message.petPending, true);
+  const first = await post(a, '记账 鸡排 11', 'operation-0001');
+  const retry = await post(a, '记账 鸡排 11', 'operation-0001');
   assert.equal(first.expense.id, retry.expense.id);
   assert.equal(first.expense.date, '2027-01-01');
   assert.equal(first.reply.share.ownerId, a);
-  assert.equal(db('HLEN', expensesHashKey(a)), 1);
+  assert.equal(db('HLEN', expensesHashKey(a)), 2);
   assert.equal(db('HLEN', expensesHashKey(b)), 0);
-  assert.equal(db('LLEN', room), 3);
   const ledgerBefore = db('HGETALL', expensesHashKey(a));
   const petBefore = db('GET', petRoomKey(a, b));
   for (const text of ['@小瑶 删掉鸡排 11', '改鸡排 22', '以后你可以自己换装，换上围巾', '帮我领取金币']) {
@@ -72,20 +81,20 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   assert.deepEqual(db('HGETALL', expensesHashKey(a)), ledgerBefore);
   assert.equal(db('GET', petRoomKey(a, b)), petBefore);
   assert.equal(db('HLEN', room + ':memory:' + a), 0);
-  await post(a, '@小瑶 鸡排 33', 'operation-0001', 409);
+  await post(a, '记账 鸡排 33', 'operation-0001', 409);
   const second = await post(b, '记账 午饭11刀');
   assert.equal(second.expense.date, '2026-12-31');
   assert.equal(second.expense.currency, 'AUD');
   assert.equal(second.expense.userId, b);
   const countBefore = db('LLEN', room);
-  const batchText = '@小瑶 鸡排11 奶茶8刀 地铁2.50RMB';
+  const batchText = '记账 鸡排11 奶茶8刀 地铁2.50RMB';
   const batch = await post(a, batchText, 'batch-request-1');
   const again = await post(a, batchText, 'batch-request-1');
   assert.equal(batch.expense, undefined);
   assert.equal(batch.expenses.length, 3);
   assert.deepEqual(again.expenses, batch.expenses);
   assert.equal(db('LLEN', room), countBefore + 2);
-  assert.equal(db('HLEN', expensesHashKey(a)), 4);
+  assert.equal(db('HLEN', expensesHashKey(a)), 5);
   assert.equal(db('HLEN', expensesHashKey(b)), 1);
   assert.deepEqual(batch.reply.petBatch, { date: '2027-01-01', ownerId: a, ownerName: '阿青', items: [
     { title: '鸡排', amount: 11, currency: 'CNY' },
@@ -97,11 +106,11 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
     assert.equal(expense.date, '2027-01-01');
     assert.equal(JSON.parse(db('HGET', expensesHashKey(a), expense.id)).currency, expense.currency);
   }
-  await post(a, '@小瑶 鸡排11 奶茶9', 'batch-request-1', 409);
+  await post(a, '记账 鸡排11 奶茶9', 'batch-request-1', 409);
   const bad = await post(a, '记账 早饭11 奶茶-8 地铁2');
   assert.match(bad.reply.text, /第 2 笔/);
   assert.equal(bad.expenses, undefined);
-  assert.equal(db('HLEN', expensesHashKey(a)), 4);
+  assert.equal(db('HLEN', expensesHashKey(a)), 5);
   const other = await post(b, '记账 咖啡5刀\n面包8r');
   assert.equal(other.reply.petBatch.ownerId, b);
   assert.equal(other.reply.petBatch.date, '2026-12-31');
@@ -132,7 +141,11 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   assert.equal(prompts[1].主人[1].近期账单[0][1], '地铁');
   assert.equal(db('TTL', room + ':memory:' + a), -1);
   t.mock.timers.tick(600001);
-  assert.equal((await post(a, '记账 午饭 11')).expense, undefined);
+  const expiredBook = await post(a, '记账 午饭 11');
+  assert.equal(expiredBook.expense.title, '午饭');
+  assert.equal(expiredBook.message.petUntil, undefined);
+  assert.equal((await post(a, '奶茶18元')).expense.title, '奶茶');
+  assert.equal((await post(a, '早饭8 午饭22')).expenses.length, 2);
   assert.equal(prompts.length, 2);
   db('LTRIM', room, -1, -1);
   await post(a, '@小瑶 我叫什么？');

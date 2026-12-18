@@ -41,7 +41,7 @@ import {
 } from './api/client';
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
-import { ChatModal } from './components/ChatModal';
+import { ChatModal, petReplyStaggerMs } from './components/ChatModal';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
 import { MonthCalendar } from './components/MonthCalendar';
@@ -235,6 +235,7 @@ export default function App({ onInitialReady }: AppProps) {
   const [isStreakOpen, setIsStreakOpen] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
   const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
@@ -265,6 +266,10 @@ export default function App({ onInitialReady }: AppProps) {
   const lastVerifiedAtRef = useRef<number>(0);
   const isChatOpenRef = useRef(isChatOpen);
   isChatOpenRef.current = isChatOpen;
+  const chatMessagesRef = useRef(chatMessages);
+  chatMessagesRef.current = chatMessages;
+  const staggerHoldRef = useRef<Map<string, ChatMessage>>(new Map());
+  const staggerTimersRef = useRef<number[]>([]);
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
   const authTokenRef = useRef(authToken);
@@ -471,6 +476,12 @@ export default function App({ onInitialReady }: AppProps) {
     setAuthToken(null);
     setPartner(null);
     setCloudExpenses([]);
+    for (const timer of staggerTimersRef.current) {
+      window.clearTimeout(timer);
+    }
+    staggerTimersRef.current = [];
+    staggerHoldRef.current.clear();
+    setStaggeringPetReply(false);
     setChatMessages([]);
     setIsChatOpen(false);
     setActivePage(prev => prev === 'pet' ? 'calendar' : prev);
@@ -624,9 +635,68 @@ export default function App({ onInitialReady }: AppProps) {
     [applyServerReadAt],
   );
 
+  const clearStaggerQueue = useCallback(() => {
+    for (const timer of staggerTimersRef.current) {
+      window.clearTimeout(timer);
+    }
+    staggerTimersRef.current = [];
+    staggerHoldRef.current.clear();
+    setStaggeringPetReply(false);
+  }, []);
+
+  const flushStaggerQueue = useCallback(() => {
+    if (staggerHoldRef.current.size === 0) return;
+    const held = Array.from(staggerHoldRef.current.values());
+    clearStaggerQueue();
+    setChatMessages((prev) => mergeChatMessages(prev, held));
+  }, [clearStaggerQueue]);
+
+  const deliverPetBatch = useCallback(
+    (incoming: ChatMessage[]) => {
+      if (!incoming.length) return;
+      const existingIds = new Set(chatMessagesRef.current.map((m) => m.id));
+      const fresh = incoming.filter((m) => !existingIds.has(m.id) && !staggerHoldRef.current.has(m.id));
+      if (!fresh.length) return;
+
+      if (!isChatOpenRef.current || fresh.length <= 1) {
+        setChatMessages((prev) => mergeChatMessages(prev, fresh));
+        return;
+      }
+
+      const [first, ...rest] = fresh;
+      setChatMessages((prev) => mergeChatMessages(prev, [first]));
+
+      for (const msg of rest) {
+        staggerHoldRef.current.set(msg.id, msg);
+      }
+      setStaggeringPetReply(true);
+
+      let cumulativeDelay = 0;
+      for (const msg of rest) {
+        cumulativeDelay += petReplyStaggerMs(msg.text);
+        const timer = window.setTimeout(() => {
+          staggerHoldRef.current.delete(msg.id);
+          setChatMessages((prev) => mergeChatMessages(prev, [msg]));
+          if (isChatOpenRef.current) {
+            const msgTs = Date.parse(msg.createdAt);
+            markChatRead(Number.isFinite(msgTs) ? Math.max(Date.now(), msgTs) : Date.now());
+          }
+          if (staggerHoldRef.current.size === 0) {
+            setStaggeringPetReply(false);
+          }
+        }, cumulativeDelay);
+        staggerTimersRef.current.push(timer);
+      }
+    },
+    [markChatRead],
+  );
+
   useEffect(() => {
     lastSyncedReadAtRef.current = 0;
     setCanPreviewDigest(false);
+    clearStaggerQueue();
+    setFailedPetId(undefined);
+    setFailedPetReason(undefined);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
       setChatMessages([]);
       setIsChatOpen(false);
@@ -647,7 +717,7 @@ export default function App({ onInitialReady }: AppProps) {
       .then((res) => {
         if (cancelled) return;
         setCanPreviewDigest(res.canPreviewDigest === true);
-        setChatMessages((prev) => mergeChatMessages(prev, res.messages));
+        setChatMessages((prev) => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
         if (typeof res.lastReadAt === 'number' && res.lastReadAt > 0) {
           applyServerReadAt(res.lastReadAt);
         }
@@ -696,10 +766,13 @@ export default function App({ onInitialReady }: AppProps) {
       if (next === undefined || stopped) return;
       timer = window.setTimeout(async () => {
         try {
-          const { state, reason, reply } = await fetchPetReplyApi(pendingPet.id, partner.id, authToken);
+          const { state, reason, reply, replies } = await fetchPetReplyApi(pendingPet.id, partner.id, authToken);
           if (stopped || partnerRef.current?.id !== partner.id) return;
-          if (reply) {
-            setChatMessages(prev => mergeChatMessages(prev, [reply]));
+          const batch = Array.isArray(replies) && replies.length > 0
+            ? replies
+            : reply ? [reply] : [];
+          if (batch.length > 0) {
+            deliverPetBatch(batch);
             return;
           }
           if (state === 'failed') {
@@ -710,7 +783,7 @@ export default function App({ onInitialReady }: AppProps) {
           if (state === 'stale' || delays.length === 0) {
             const result = await fetchChatMessagesApi(authToken);
             if (!stopped && result.partner.id === partner.id) {
-              setChatMessages(prev => mergeChatMessages(prev, result.messages));
+              setChatMessages(prev => mergeChatMessages(prev, result.messages.filter(m => !staggerHoldRef.current.has(m.id))));
             }
             return;
           }
@@ -721,7 +794,7 @@ export default function App({ onInitialReady }: AppProps) {
     };
     schedule();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [pendingPet?.id, authUser?.id, partner?.id, authToken]);
+  }, [pendingPet?.id, authUser?.id, partner?.id, authToken, deliverPetBatch]);
 
   const unreadChatCount = useMemo(() => {
     if (!isCloudMode || !partner?.id || isChatOpen) return 0;
@@ -758,7 +831,7 @@ export default function App({ onInitialReady }: AppProps) {
           void fetchChatMessagesApi(authToken).then(res => {
             if (sessionEpoch.current !== epoch || partnerRef.current?.id !== pid) return;
             setCanPreviewDigest(res.canPreviewDigest === true);
-            setChatMessages(prev => mergeChatMessages(prev, res.messages));
+            setChatMessages(prev => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
             applyServerReadAt(res.lastReadAt);
           }).catch(() => {});
         }
@@ -858,43 +931,64 @@ export default function App({ onInitialReady }: AppProps) {
           })
           .on('broadcast', { event: 'chat:message' }, (msg) => {
             const payload = msg?.payload as
-              | { clientId?: string | null; message?: ChatMessage }
+              | { clientId?: string | null; message?: ChatMessage; messages?: ChatMessage[] }
               | undefined;
             if (payload?.clientId && payload.clientId === TAB_CLIENT_ID) return;
-            const incoming = payload?.message;
+            const rawList = Array.isArray(payload?.messages) && payload.messages.length > 0
+              ? payload.messages
+              : payload?.message ? [payload.message] : [];
             const me = authUserRef.current;
             const currentPartner = partnerRef.current;
-            if (
-              !incoming ||
-              typeof incoming.id !== 'string' ||
-              typeof incoming.senderId !== 'string' ||
-              typeof incoming.createdAt !== 'string' ||
-              !me?.id ||
-              !currentPartner?.id
-            ) {
+            if (!me?.id || !currentPartner?.id || rawList.length === 0) {
               return;
             }
-            const isPet = incoming.senderId === petSenderId(me.id, currentPartner.id);
-            if (!isPet && incoming.senderId !== me.id && incoming.senderId !== currentPartner.id) {
-              return;
-            }
-            const isMine = incoming.senderId === me.id;
-            const normalized: ChatMessage = {
-              ...incoming,
-              isMine,
-              senderAvatar: isPet ? null : isMine ? (me.avatar ?? null) : (currentPartner.avatar ?? null),
-            };
-            setChatMessages((prev) => {
-              if (prev.some((item) => item.id === normalized.id)) {
-                return prev;
+            const expectedPetId = petSenderId(me.id, currentPartner.id);
+            const normalizedList: ChatMessage[] = [];
+            for (const incoming of rawList) {
+              if (
+                !incoming ||
+                typeof incoming.id !== 'string' ||
+                typeof incoming.senderId !== 'string' ||
+                typeof incoming.createdAt !== 'string'
+              ) {
+                continue;
               }
-              return mergeChatMessages(prev, [normalized]);
-            });
-            if (isChatOpenRef.current) {
-              const msgTs = new Date(normalized.createdAt).getTime();
-              markChatRead(
-                Number.isFinite(msgTs) ? Math.max(Date.now(), msgTs) : Date.now(),
-              );
+              const isPet = incoming.senderId === expectedPetId;
+              if (!isPet && incoming.senderId !== me.id && incoming.senderId !== currentPartner.id) {
+                continue;
+              }
+              const isMine = incoming.senderId === me.id;
+              normalizedList.push({
+                ...incoming,
+                isMine,
+                senderAvatar: isPet ? null : isMine ? (me.avatar ?? null) : (currentPartner.avatar ?? null),
+              });
+            }
+            if (normalizedList.length === 0) {
+              return;
+            }
+            const hasMultiPetBatch =
+              normalizedList.length > 1 && normalizedList.every((item) => item.senderId === expectedPetId);
+            if (hasMultiPetBatch) {
+              deliverPetBatch(normalizedList);
+              if (isChatOpenRef.current) {
+                const firstTs = new Date(normalizedList[0].createdAt).getTime();
+                markChatRead(Number.isFinite(firstTs) ? Math.max(Date.now(), firstTs) : Date.now());
+              }
+            } else {
+              setChatMessages((prev) => {
+                if (normalizedList.every((item) => prev.some((existing) => existing.id === item.id))) {
+                  return prev;
+                }
+                return mergeChatMessages(prev, normalizedList);
+              });
+              if (isChatOpenRef.current) {
+                const maxTs = normalizedList.reduce((best, item) => {
+                  const msgTs = new Date(item.createdAt).getTime();
+                  return Number.isFinite(msgTs) && msgTs > best ? msgTs : best;
+                }, 0);
+                markChatRead(maxTs > 0 ? Math.max(Date.now(), maxTs) : Date.now());
+              }
             }
           })
           .on('broadcast', { event: 'chat:read' }, (msg) => {
@@ -1065,6 +1159,7 @@ export default function App({ onInitialReady }: AppProps) {
         ...payload, partnerId: partner.id, audMode, timezoneOffset: new Date().getTimezoneOffset(), sentAt: Date.now(),
       }, authToken);
       if (epoch !== sessionEpoch.current || partnerRef.current?.id !== partner.id) return;
+      flushStaggerQueue();
       setChatMessages(prev => mergeChatMessages(prev, res.reply ? [res.message, res.reply] : [res.message]));
       const recorded = res.expenses ?? (res.expense ? [res.expense] : []);
       if (recorded.length) {
@@ -1075,7 +1170,7 @@ export default function App({ onInitialReady }: AppProps) {
       }
       markChatRead();
     },
-    [authToken, isCloudMode, markChatRead, partner?.id, audMode, refreshCloudExpenses],
+    [authToken, flushStaggerQueue, isCloudMode, markChatRead, partner?.id, audMode, refreshCloudExpenses],
   );
 
   const handleAdoptPet = useCallback(
@@ -1662,6 +1757,7 @@ export default function App({ onInitialReady }: AppProps) {
           petName={petState?.name}
           audMode={audMode}
           pendingPet={pendingPet}
+          staggeringReply={staggeringPetReply}
           petFailed={!!pendingPet && failedPetId === pendingPet.id}
           petFailReason={pendingPet && failedPetId === pendingPet.id ? failedPetReason : undefined}
           isLoading={isLoadingChat}

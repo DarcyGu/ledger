@@ -45,18 +45,29 @@ export function petActionRequest(body: string) {
 export type PetEntry = { title: string; amount: number; currency: 'AUD' | 'CNY' };
 export type PetBatch = { ownerId: string; ownerName: string; date: string; items: PetEntry[] };
 export type PetBooking = { items: PetEntry[]; error?: never } | { items?: never; error: string };
-const command = /^(?:请)?(?:(?:帮我|给我)?(?:记账|记帐|记一笔|记一下|记下|记个账|记个帐|记录一笔)[\s:：，,]*|(?:帮我|给我)记[\s:：，,]+)/u;
+const command = /^(?:今天\s*)?(?:请)?(?:(?:帮我|给我|帮忙|顺便)?(?:记账|记帐|记一笔|记一下|记下|记个账|记个帐|记录一笔)[\s:：，,]*|(?:帮我|给我|帮忙|顺便)记[\s:：，,]+|记\s*[:：]\s*)/u;
+const standaloneMetricReject = /^(?:空调|温度|室温|湿度|电量|楼层|房间|房号|座位|车次|航班|排号|号楼|单元|体重|身高|血压|心率|分数|排名)/;
+
+export function isExplicitBookingCommand(body: string): boolean {
+  return command.test(body.normalize('NFKC').trim());
+}
 
 // Keep the full input accounted for. A malformed or unfinished item must
 // invalidate the entire booking rather than disappearing between matches.
 export function parsePetBooking(body: string, mentioned: boolean, audMode: boolean): PetBooking | undefined {
+  if (mentioned) return;
   const input = body.normalize('NFKC').trim();
   const explicit = command.test(input);
-  if ((!mentioned && !explicit) || petActionRequest(input)) return;
-  const line = input.replace(command, '').replace(/^今天\s*(?=\p{L})/u, '').replace(/[。!！]$/, '').trim();
+  if (petActionRequest(input)) return;
+  const line = input
+    .replace(command, '')
+    .replace(/^今天\s*(?=\p{L})/u, '')
+    .replace(/(?<=\d|元|块|刀|澳元|澳币|AUD|人民币|RMB|CNY|R)[ \t]*\+[ \t]*(?=\p{L})/giu, ',')
+    .replace(/[。!！]$/, '')
+    .trim();
   if (!line || /[?？]/.test(line)) return;
   const parts: string[] = [];
-  for (const chunk of line.split(/(?:[,、;\n\r]+(?![ \t]*\d))/u)) {
+  for (const chunk of line.split(/(?:[,、;。\n\r]+(?![ \t]*\d))/u)) {
     const segment = chunk.trim();
     if (!segment) continue;
     let start = 0;
@@ -70,20 +81,29 @@ export function parsePetBooking(body: string, mentioned: boolean, audMode: boole
     if (segment.slice(start).trim()) parts.push(segment.slice(start).trim());
   }
   if (!parts.length) return;
-  const parsed = parts.map(p => parseItem(p, audMode, mentioned || explicit || parts.length > 1));
+  const allowCompact = mentioned || explicit || parts.length > 1;
+  const parsed = parts.map(p => parseItem(p, audMode, allowCompact, mentioned || explicit));
   const invalid = parsed.findIndex(item => !item);
   if (invalid >= 0) {
-    if (explicit || (parts.length > 1 && parsed.some(Boolean))) {
-      return { error: '第 ' + (invalid + 1) + ' 笔没看懂，这次都没记。请检查名称和金额，比如「记账 鸡排11 奶茶8刀」。' };
+    const hasCurrencyHint = parsed.some(item => item?.hasUnit);
+    if (explicit || mentioned || (parts.length > 1 && hasCurrencyHint)) {
+      return { error: '第 ' + (invalid + 1) + ' 笔没看懂，这次都没记。请检查名称和金额，比如「记账 鸡排11 奶茶8刀」或「鸡排11元」。' };
     }
     return;
   }
-  return { items: parsed as PetEntry[] };
+  const results = parsed as { entry: PetEntry; hasUnit: boolean }[];
+  if (!mentioned && !explicit && parts.length === 1 && !results[0].hasUnit) return;
+  return { items: results.map(r => r.entry) };
 }
 
-function parseItem(line: string, audMode: boolean, allowCompact: boolean): PetEntry | null {
+function parseItem(
+  line: string,
+  audMode: boolean,
+  allowCompact: boolean,
+  addressed: boolean,
+): { entry: PetEntry; hasUnit: boolean } | null {
   if (petActionRequest(line)) return null;
-  const m = /^([\p{L}][\p{L}·&' ]{0,22}?)\s*[:，,]?\s*(A\$|¥|AUD|RMB|CNY)?\s*(\d{1,9}(?:\.\d{1,2})?)\s*(刀|澳元|澳币|AUD|人民币|元|块钱?|RMB|CNY|R)?[。!]?$/iu.exec(line);
+  const m = /^([\p{L}][\p{L}·&' ]{0,22}?)\s*[:，,]?\s*(AU?\$|¥|AUD|RMB|CNY)?\s*(\d{1,9}(?:\.\d{1,2})?)\s*(刀|澳元|澳币|AUD|人民币|元|块钱?|RMB|CNY|R)?[。!]?$/iu.exec(line);
   if (!m || (m[2] && m[4])) return null;
   const title = m[1].trim();
   if (/\p{Script=Han}\s+\p{Script=Han}/u.test(title)) return null;
@@ -92,10 +112,12 @@ function parseItem(line: string, audMode: boolean, allowCompact: boolean): PetEn
   const unit = (m[2] || m[4] || '').toUpperCase();
   if (!amount || amount > 100000000 || /^0\d/.test(m[3]) ||
     /我|你|他|她|吗|呢|吧|啥|谁|哪|不|没|别|不要|想|能否|如果|怎么|多少|还剩|可能|大概|约|之前|昨天|前天|明天|后天|上周|下周|去年|预算|余额|收入|工资|红包|还款|退款|转账|欠|记得|记住|喜欢|叫|年龄|生日|电话|号码|时间|几点|地址|密码|验证码|订单号|等到|计划|改成|删除|取消|撤销|清空|花了|一共|共计|合计|总计|目标|共花|第|^今天$|^现在$|^测试$|^价格$|^无消费$|^记账$/.test(title)) return null;
-  if (/^(?:[今明昨][晚早年月]|[上下这本每][周月年]|周|星期|晚上|早上|中午|现在|刚才|还有|已经|为什么|请问|猜|是)|见面|见$|几岁|点钟|倒计时|还要|编号|身高|体重|分数|排名|总共|等于|成本是|价格是/.test(title)) return null;
+  if (/^(?:[今明昨][晚早年月]|[上下这本每][周月年]|周|星期|晚上|早上|中午|现在|刚才|还有|已经|为什么|请问|猜|是)|^(?:这|那|哪)(?:个|件|种|套|家|款)|(?:真|好|太|超|挺|蛮)(?:好吃|好喝|便宜|贵|香|棒|赞|不错)|(?:见面|见|几岁|点钟|倒计时|还要|编号|身高|体重|分数|排名|总共|等于|成本是|价格是)$/.test(title)) return null;
+  if (!addressed && !unit && standaloneMetricReject.test(title)) return null;
+  if (!addressed && !unit && !/[\s:,]\d/.test(line) && !/\p{Script=Han}/u.test(title)) return null;
   if (!allowCompact && !unit && !/[\s:,]\d/.test(line)) return null;
-  const currency: 'AUD' | 'CNY' = unit ? (/^(刀|澳元|澳币|AUD|A\$)$/.test(unit) ? 'AUD' : 'CNY') : audMode ? 'AUD' : 'CNY';
-  return { title, amount, currency };
+  const currency: 'AUD' | 'CNY' = unit ? (/^(刀|澳元|澳币|AUD|AU?\$)$/.test(unit) ? 'AUD' : 'CNY') : audMode ? 'AUD' : 'CNY';
+  return { entry: { title, amount, currency }, hasUnit: !!unit };
 }
 
 export function petCurrencyTotals(items: PetEntry[]) {

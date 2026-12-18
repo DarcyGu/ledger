@@ -9,7 +9,7 @@ import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
-import { petExitNotices } from '../src/components/ChatModal.tsx';
+import { petExitNotices, petReplyStaggerMs } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
 
 function parsePetExpense(body: string, mentioned: boolean, audMode: boolean) {
@@ -17,17 +17,17 @@ function parsePetExpense(body: string, mentioned: boolean, audMode: boolean) {
   return items?.length === 1 ? items[0] : null;
 }
 
-test('batch entry accepts compact or spaced prices, mixed separators, decimals and full-width text', () => {
+test('batch entry accepts compact or spaced prices, mixed separators, decimals and full-width text without @pet', () => {
   const pair = [{ title: '鸡排', amount: 11, currency: 'CNY' }, { title: '奶茶', amount: 8, currency: 'CNY' }];
-  for (const s of ['鸡排11 奶茶8', '鸡排 11 奶茶 8', '鸡排11，奶茶8', '鸡排 11、奶茶8', '鸡排１１　奶茶８', '鸡排11\n奶茶 8', '鸡排11; 奶茶8']) {
-    assert.deepEqual(parsePetBooking(s, true, false)?.items, pair, s);
+  for (const s of ['鸡排11 奶茶8', '鸡排 11 奶茶 8', '鸡排11，奶茶8', '鸡排 11、奶茶8', '鸡排１１　奶茶８', '鸡排11\n奶茶 8', '鸡排11; 奶茶8', '鸡排11+奶茶8', '鸡排11。奶茶8']) {
+    assert.equal(parsePetBooking(s, true, false), undefined, s);
+    assert.deepEqual(parsePetBooking(s, false, false)?.items, pair, s);
   }
-  assert.equal(parsePetBooking('鸡排11 奶茶8', false, false), undefined);
   const items = parsePetBooking('记账 鸡排 11 刀 奶茶 8 rmb，停车费20r、车票5人民币\n咖啡4.25 面包¥2.50', false, true)!.items!;
   assert.deepEqual(items.map(x => x.currency), ['AUD', 'CNY', 'CNY', 'CNY', 'AUD', 'CNY']);
   assert.equal(petCurrencyTotals(items), '¥35.50 + A$15.25');
-  assert.equal(petCurrencyTotals(parsePetBooking('早餐0.1 午餐0.2', true, false)!.items!), '¥0.30');
-  assert.deepEqual(parsePetBooking('鸡排11 奶茶8刀', true, false)?.items?.map(x => x.currency), ['CNY', 'AUD']);
+  assert.equal(petCurrencyTotals(parsePetBooking('早餐0.1 午餐0.2', false, false)!.items!), '¥0.30');
+  assert.deepEqual(parsePetBooking('鸡排11 奶茶8刀', false, false)?.items?.map(x => x.currency), ['CNY', 'AUD']);
   const html = renderToStaticMarkup(createElement(PetBatchCard, { batch: {
     ownerId: 'a', ownerName: '阿青', date: '2026-12-18', items,
   } }));
@@ -40,29 +40,29 @@ test('never drop incomplete, unsafe or malformed parts and book the rest', () =>
   for (const s of ['鸡排11 奶茶', '鸡排 奶茶8', '鸡排11 奶茶-8', '鸡排11 奶茶0', '鸡排11 奶茶8.123',
     '鸡排11 奶茶8刀r', '鸡排11 奶茶¥8刀', '鸡排11 奶茶100000001', '鸡排11 奶茶8 12', '鸡排11 8刀',
     '鸡排11 删掉奶茶8', '鸡排11 昨天奶茶8', '鸡排11 奶茶8吗？', '鸡排11 奶茶8 换装', '帮小满记账 鸡排11 奶茶8']) {
-    assert.equal(parsePetBooking(s, true, false)?.items, undefined, s);
+    assert.equal(parsePetBooking('记账 ' + s, false, false)?.items, undefined, s);
   }
-  assert.match(parsePetBooking('鸡排11 奶茶 公交3元', true, false)?.error ?? '', /第 2 笔/);
+  assert.match(parsePetBooking('记账 鸡排11 奶茶 公交3元', false, false)?.error ?? '', /第 2 笔/);
 });
 
 test('unsupported commands never turn into a price preview, or override the real controls', () => {
   for (const text of ['删掉鸡排 11', '把上一笔账单删了', '改鸡排 11', '帮我修改昨天那笔消费', '记账 删掉午餐 11元']) {
     assert.match(actionGuidance(text)!, /左滑/, text);
-    assert.equal(parsePetExpense(text, true, false), null, text);
+    assert.equal(parsePetExpense(text, false, false), null, text);
   }
   for (const text of ['自己换装', '换上围巾 30', '把蝴蝶结戴上', '帮我买下那个玩偶']) {
     assert.match(actionGuidance(text)!, /商店/, text);
-    assert.equal(parsePetExpense(text, true, false), null, text);
+    assert.equal(parsePetExpense(text, false, false), null, text);
   }
   assert.match(actionGuidance('你能做什么？')!, /多笔/);
   assert.match(actionGuidance('帮我喂鱼')!, /小窝/);
   for (const s of ['改到 10', '投喂 10', '帮阿青记账 午饭 20', 'delete coffee 12', '增加金币 10']) {
-    assert.equal(parsePetExpense(s, true, false), null, s);
+    assert.equal(parsePetExpense(s, false, false), null, s);
   }
   for (const text of ['你现在戴着什么？', '你觉得哪顶帽子好看？', '我昨天换装了', '刚才谁给你喂鱼了？', '清空我的记忆', '最近买过什么']) {
     assert.equal(actionGuidance(text), undefined, text);
   }
-  assert.equal(parsePetExpense('围巾 30', true, false)?.amount, 30);
+  assert.equal(parsePetExpense('记账 围巾 30', false, false)?.amount, 30);
 });
 
 test('an unsupported intent ignores generated wording and a false chat receipt is blocked', () => {
@@ -96,24 +96,35 @@ test('mentions are exact tokens, not emails, prefixes, or partner messages', () 
   assert.equal(addressPet('@小满 下午见', '小瑶', '小满').other, true);
 });
 
-test('only a direct mention or an explicit follow-up command is bookable', () => {
-  assert.deepEqual(parsePetExpense('鸡排 11', true, false), { title: '鸡排', currency: 'CNY', amount: 11 });
-  assert.deepEqual(parsePetExpense('鸡排11', true, false), { title: '鸡排', currency: 'CNY', amount: 11 });
-  assert.deepEqual(parsePetExpense('咖啡4.5', true, true), { title: '咖啡', currency: 'AUD', amount: 4.5 });
+test('@pet mentions never book while direct commands, currency units, and batches work without casual chat false positives', () => {
+  assert.equal(parsePetExpense('鸡排 11', true, false), null);
+  assert.equal(parsePetExpense('记账 鸡排 11', true, false), null);
+  assert.equal(parsePetExpense('鸡排11元', true, false), null);
+  assert.deepEqual(parsePetExpense('记账 鸡排 11', false, false), { title: '鸡排', currency: 'CNY', amount: 11 });
+  assert.deepEqual(parsePetExpense('记账 鸡排11', false, false), { title: '鸡排', currency: 'CNY', amount: 11 });
+  assert.deepEqual(parsePetExpense('记账 咖啡4.5', false, true), { title: '咖啡', currency: 'AUD', amount: 4.5 });
   assert.deepEqual(parsePetExpense('记账：鸡排11', false, false), { title: '鸡排', currency: 'CNY', amount: 11 });
-  assert.deepEqual(parsePetExpense('鸡排 １１.５０', true, true), { title: '鸡排', currency: 'AUD', amount: 11.5 });
-  for (const variant of ['11r', '11RMB', '11rmb', '11人民币', '11元', '¥11']) {
-    assert.deepEqual(parsePetExpense('吃饭' + variant, true, true), { title: '吃饭', currency: 'CNY', amount: 11 });
+  assert.deepEqual(parsePetExpense('记：咖啡4.5刀', false, false), { title: '咖啡', currency: 'AUD', amount: 4.5 });
+  assert.deepEqual(parsePetExpense('今天记账 鸡排11', false, false), { title: '鸡排', currency: 'CNY', amount: 11 });
+  assert.deepEqual(parsePetExpense('记账 鸡排 １１.５０', false, true), { title: '鸡排', currency: 'AUD', amount: 11.5 });
+  for (const variant of ['11r', '11RMB', '11rmb', '11人民币', '11元', '¥11', '11块钱']) {
+    assert.deepEqual(parsePetExpense('吃饭' + variant, false, true), { title: '吃饭', currency: 'CNY', amount: 11 });
   }
-  for (const variant of ['11刀', '11澳元', '11AUD', 'A$11']) {
-    assert.deepEqual(parsePetExpense('记账 吃饭' + variant, false, false), { title: '吃饭', currency: 'AUD', amount: 11 });
+  for (const variant of ['11刀', '11澳元', '11AUD', 'A$11', 'AU$11']) {
+    assert.deepEqual(parsePetExpense('吃饭' + variant, false, false), { title: '吃饭', currency: 'AUD', amount: 11 });
   }
+  // Bare unitless single entries and casual numeric sentences stay inert without 记账.
   assert.equal(parsePetExpense('鸡排 11', false, false), null);
   assert.equal(parsePetExpense('鸡排11', false, false), null);
-  assert.equal(parsePetExpense('鸡排11刀', false, false), null);
+  assert.equal(parsePetExpense('房间 502', false, false), null);
+  assert.equal(parsePetBooking('空调 26 湿度 60', false, false), undefined);
+  assert.equal(parsePetBooking('Win11 Mate60', false, false), undefined);
+  assert.equal(parsePetBooking('Win11 真好用', false, false), undefined);
+  assert.equal(parsePetBooking('鸡排11 真好吃', false, false), undefined);
+  assert.match(parsePetBooking('鸡排11元 奶茶', false, false)?.error ?? '', /第 2 笔/);
   for (const s of ['11r', '鸡排 -1', '鸡排 0', '鸡排 ¥11刀', '鸡排 1.111', '昨天鸡排 11', '晚饭 11点',
     '我喜欢 11', '你猜 11', '明晚见 11', '预算 11', '鸡排11刀吗', '花了 11', '鸡排 11 咖啡 12', '别记账 鸡排 11']) {
-    assert.equal(parsePetExpense(s, true, true), null, s);
+    assert.equal(parsePetExpense('记账 ' + s, false, true), null, s);
   }
 });
 
@@ -160,7 +171,8 @@ test('one minimal-thinking call has per-speaker context and only stores verbatim
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.match(url, /gemini-3\.5-flash-lite:generateContent$/);
     const request = JSON.parse(String(init.body));
-    assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+    assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'low');
+    assert.equal(request.generationConfig.maxOutputTokens, 1200);
     assert.ok(request.generationConfig.responseJsonSchema.required.includes('kind'));
     const text = request.contents[0].parts[0].text;
     assert.doesNotMatch(text, /uid1|uid2|222222|test-secret/);
@@ -417,5 +429,229 @@ test('askPet distinguishes hard quota_exhausted vs rate_limited 429 responses', 
   assert.equal(burstCalls, 3);
 });
 
+test('deep chat window, relative time, reply threading, pending messages and role hints stay intact', () => {
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'uid1', actorName: '阿青', partnerId: 'uid2', partnerDailyBudget: 50 });
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const makeMsg = (id: string, senderId: string, text: string, minsAgo: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    senderId,
+    senderName: senderId === 'uid1' ? '阿青' : senderId === 'uid2' ? '小满' : '麻薯',
+    text,
+    createdAt: new Date(now - minsAgo * 60000).toISOString(),
+    isMine: senderId === 'uid1',
+    ...extra,
+  });
 
+  const history = [
+    makeMsg('early-1', 'uid1', '周六我们计划去墨尔本大洋路自驾', 300),
+    ...Array.from({ length: 50 }, (_, i) =>
+      makeMsg('mid-' + i, i % 2 === 0 ? 'uid2' : 'pet:uid1:uid2', '日常聊天气' + i, 200 - i * 3)),
+    makeMsg('share-1', 'uid2', '刚买的', 10, {
+      share: { kind: 'expense', date: '2026-12-18', ownerId: 'uid2', ownerName: '小满', title: '草莓盒', amount: 18, currency: 'AUD' },
+    }),
+    makeMsg('batch-1', 'pet:uid1:uid2', '给阿青记好 2 笔啦。', 5, {
+      petBatch: { ownerId: 'uid1', ownerName: '阿青', date: '2026-12-18', items: [{ title: '鸡排', amount: 11, currency: 'CNY' }] },
+    }),
+    makeMsg('tail-1', 'uid1', '海底捞好像要排好久', 2, { replyTo: 'share-1' }),
+    makeMsg('tail-2', 'uid1', '要不改吃潮汕牛肉火锅？', 1),
+  ];
 
+  const req = petChatPrompt({
+    pet, day: '2026-12-18', question: '就定那家吧',
+    names: ['阿青', '小满'], ids: ['uid1', 'uid2'],
+    bills: [[], []],
+    memories: [
+      [{ topic: '关系', quote: '我是你爸爸', at: now - 86400000 }],
+      [{ topic: '关系', quote: '小满是你妈妈', at: now - 86400000 }],
+    ],
+    chat: history,
+    now,
+  });
+  const payload = JSON.parse(req.contents[0].parts[0].text);
+  assert.equal(payload.主人[0].已知称呼或关系, '爸爸');
+  assert.equal(payload.主人[1].已知称呼或关系, '妈妈');
+  assert.equal(payload.当前发言人, '甲方(阿青·爸爸)');
+  assert.ok(payload.更早对话摘录.some((row: string[]) => row[2].includes('墨尔本大洋路')));
+  assert.equal(payload.刚才的聊天.length, 48);
+  assert.match(JSON.stringify(payload.刚才的聊天), /分享账单卡片/);
+  assert.match(JSON.stringify(payload.刚才的聊天), /宠物记账回执/);
+  assert.equal(payload.待回应的连续消息.length, 2);
+  assert.match(payload.刚才的聊天.at(-2).回复上条, /草莓盒/);
+});
+
+test('explicitMemory handles polite requests, merges multi-facts, normalizes topics and validates forgetTopics', async t => {
+  const polite = explicitMemory('以后每天叫我老爸好吗？', 100, '小满');
+  assert.equal(polite?.topic, '称呼');
+  assert.equal(polite?.quote, '以后每天叫我老爸好吗？');
+  assert.equal(explicitMemory('小满是你妈吗？', 100, '小满'), undefined);
+  assert.equal(checkedGuidance('chat', '好哒，已记下你不吃香菜啦！'), undefined);
+  assert.ok(checkedGuidance('chat', '好哒，已记下这笔11元啦！'));
+
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'uid1', actorName: '阿青', partnerId: 'uid2', partnerDailyBudget: 50 });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    candidates: [{
+      finishReason: 'STOP',
+      content: {
+        parts: [{
+          text: JSON.stringify({
+            kind: 'chat',
+            reply: '知道啦，以后叫你老爸！而且改喝热美式、那家日料不去了我都记下啦～',
+            memories: [
+              { topic: '昵称', quote: '以后每天叫我老爸好吗' },
+              { topic: '饮品偏好', quote: '改喝热美式了' },
+              { topic: '避雷餐厅', quote: '不去日料店A了', sourceQuote: '那家以后不去了' },
+              { topic: '伪造记忆', quote: '中了一百万' },
+            ],
+            forgetTopics: ['嘱咐:我最喜欢冰拿铁', '不存在的主题'],
+          }),
+        }],
+      },
+    }],
+  }));
+
+  const res = await askPet('test-secret', {
+    pet, day: '2026-12-18',
+    question: '以后每天叫我老爸好吗？我改喝热美式了，那家以后不去了',
+    names: ['阿青', '小满'], ids: ['uid1', 'uid2'],
+    bills: [[], []],
+    memories: [[{ topic: '嘱咐:我最喜欢冰拿铁', quote: '我最喜欢冰拿铁', at: 10 }], []],
+    chat: [],
+  }, 500);
+
+  assert.equal(res.facts.length, 3);
+  assert.equal(res.facts[0].topic, '称呼');
+  assert.equal(res.facts[1].quote, '改喝热美式了');
+  assert.equal(res.facts[2].quote, '不去日料店A了');
+  assert.deepEqual(res.forgetTopics, [{ topic: '嘱咐:我最喜欢冰拿铁', target: 'me' }]);
+});
+
+test('shared relationship facts bind both owners, prompt forbids denying reality, and stagger delay scales naturally', () => {
+  const sharedDivorce = explicitMemory('记住我们已经离了', 200, '小满');
+  assert.deepEqual(sharedDivorce, {
+    topic: '嘱咐:记住我们已经离了',
+    quote: '记住我们已经离了',
+    at: 200,
+    target: 'shared',
+  });
+
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'uid1', actorName: '阿青', partnerId: 'uid2', partnerDailyBudget: 50 });
+  const req = petChatPrompt({
+    pet, day: '2026-12-18', question: '你爸妈离婚了',
+    names: ['阿青', '小满'], ids: ['uid1', 'uid2'],
+    bills: [[], []], memories: [[sharedDivorce!], [sharedDivorce!]], chat: [],
+  });
+  const sys = req.systemInstruction.parts[0].text;
+  assert.match(sys, /绝对尊重主人告知的事实/);
+  assert.match(sys, /严禁质疑主人在“瞎说”“逗我”“开玩笑”“骗人”/);
+
+  assert.equal(petReplyStaggerMs('好呀'), 650);
+  assert.equal(petReplyStaggerMs('妈妈不要难过呀，小麻薯一直陪着你'), 898);
+  assert.equal(petReplyStaggerMs('这是一条非常非常长的话，用来测试多条消息分批发送的最大间隔上限控制效果到底好不好'), 1300);
+
+  const personaFact = explicitMemory('改一下你的人设 高冷傲娇', 300, '小满');
+  assert.deepEqual(personaFact, {
+    topic: '人设',
+    quote: '改一下你的人设 高冷傲娇',
+    at: 300,
+    target: 'shared',
+  });
+  assert.equal(explicitMemory('恢复默认人设', 301, '小满'), undefined);
+});
+
+test('askPet fails over to gemini-3.1-flash-lite when gemini-3.5-flash-lite keeps returning 503', async t => {
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'uid1', actorName: '阿青', partnerId: 'uid2', partnerDailyBudget: 50 });
+  const hitModels: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const m = /models\/([^:]+):generateContent$/.exec(url);
+    hitModels.push(m?.[1] ?? url);
+    if (hitModels.length < 3) return new Response(null, { status: 503 });
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: { parts: [{ text: JSON.stringify({ kind: 'chat', reply: '备用线路接到啦！', memories: [] }) }] },
+      }],
+    });
+  });
+
+  const res = await askPet('test-secret', {
+    pet, day: '2026-12-18', question: '在吗',
+    names: ['阿青', '小满'], ids: ['uid1', 'uid2'],
+    bills: [[], []], memories: [[], []], chat: [],
+  }, 600);
+
+  assert.deepEqual(hitModels, ['gemini-3.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.equal(res.text, '备用线路接到啦！');
+});
+
+test('newer nickname overrides older relation hint, natural persona phrases share cleanly, and persona reset clears aliases', async t => {
+  assert.equal(explicitMemory('你性格真好', 10, '小满'), undefined);
+  assert.deepEqual(explicitMemory('以后高冷一点', 20, '小满'), {
+    topic: '人设', quote: '以后高冷一点', at: 20, target: 'shared',
+  });
+  assert.deepEqual(explicitMemory('性格变温柔点', 21, '小满'), {
+    topic: '人设', quote: '性格变温柔点', at: 21, target: 'shared',
+  });
+  assert.deepEqual(explicitMemory('用傲娇的语气说话', 22, '小满'), {
+    topic: '人设', quote: '用傲娇的语气说话', at: 22, target: 'shared',
+  });
+
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'uid1', actorName: '阿青', partnerId: 'uid2', partnerDailyBudget: 50 });
+  const req = petChatPrompt({
+    pet, day: '2026-12-18', question: '恢复默认人设',
+    names: ['阿青', '小满'], ids: ['uid1', 'uid2'],
+    bills: [[], []],
+    memories: [
+      [
+        { topic: '关系', quote: '我是你爸爸', at: 100 },
+        { topic: '称呼', quote: '以后每天叫我老爹好不好？', at: 200 },
+        { topic: '人设', quote: '高冷傲娇', at: 150 },
+      ],
+      [
+        { topic: '关系', quote: '小满是你妈妈', at: 100 },
+        { topic: '语气', quote: '傲娇语气', at: 150 },
+      ],
+    ],
+    chat: [],
+  });
+  const payload = JSON.parse(req.contents[0].parts[0].text);
+  assert.equal(payload.主人[0].已知称呼或关系, '老爹');
+  assert.equal(payload.当前发言人, '甲方(阿青·老爹)');
+  assert.equal(payload.主人[1].已知称呼或关系, '妈妈');
+
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    candidates: [{
+      finishReason: 'STOP',
+      content: {
+        parts: [{
+          text: JSON.stringify({
+            kind: 'chat',
+            reply: '知道啦老爹（阿青），那本喵就变回平时软乎乎的小麻薯啦！',
+            memories: [],
+            forgetTopics: ['人设设定'],
+          }),
+        }],
+      },
+    }],
+  }));
+
+  const res = await askPet('test-secret', {
+    pet, day: '2026-12-18', question: '恢复默认人设',
+    names: ['阿青', '小满'], ids: ['uid1', 'uid2'],
+    bills: [[], []],
+    memories: [
+      [{ topic: '人设', quote: '高冷傲娇', at: 150 }],
+      [{ topic: '人设', quote: '高冷傲娇', at: 150 }, { topic: '语气', quote: '傲娇', at: 150 }],
+    ],
+    chat: [],
+  }, 700);
+
+  assert.equal(res.text, '知道啦老爹，那本喵就变回平时软乎乎的小麻薯啦！');
+  assert.deepEqual(res.forgetTopics, [
+    { topic: '人设', target: 'me' },
+    { topic: '人设', target: 'partner' },
+    { topic: '语气', target: 'partner' },
+  ]);
+
+  assert.match(checkedGuidance('booking', '已记账 鸡排 11元啦！') ?? '', /没记账/);
+  assert.match(checkedGuidance('booking', '已经帮你记在阿青的账上啦 11元') ?? '', /没记账/);
+});

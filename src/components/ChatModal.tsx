@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Send, X } from 'lucide-react';
-import { addressPet, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
+import { ReceiptText, Send, X } from 'lucide-react';
+import { addressPet, isExplicitBookingCommand, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
@@ -18,10 +18,16 @@ interface ChatModalProps {
   petName?: string;
   audMode?: boolean;
   pendingPet?: ChatMessage | null;
+  staggeringReply?: boolean;
   petFailed?: boolean;
   petFailReason?: string;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: { text: string; operationId: string }) => Promise<void>;
+}
+
+export function petReplyStaggerMs(text = ''): number {
+  const len = text.trim().length;
+  return Math.min(1300, Math.max(650, 450 + len * 28));
 }
 
 function PetFace({ small = false }: { small?: boolean }) {
@@ -77,7 +83,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   isLoading,
   myAvatar,
   partner,
-  petName, audMode = false, pendingPet, petFailed, petFailReason,
+  petName, audMode = false, pendingPet, staggeringReply = false, petFailed, petFailReason,
   onPreviewDaily,
   onSendMessage,
 }) => {
@@ -94,15 +100,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const until = lastHuman?.petUntil;
   const active = !!petName && !!until && until > now;
   const waitingUntil = pendingPet && !petFailed ? Date.parse(pendingPet.createdAt) + PET_REPLY_MS : 0;
-  const typing = !!petName && active && waitingUntil > now;
+  const typing = !!petName && (staggeringReply || (active && waitingUntil > now));
   const notices = React.useMemo(() => petExitNotices(messages, now), [messages, now]);
   const start = draftText.slice(0, caret);
   const partial = picking && /(?:^|[\s，,。!！])[@＠]([^\s@＠]*)$/u.exec(start);
   const candidates = partial ? [petName, partner.username].filter((name): name is string =>
     !!name && name.toLowerCase().startsWith(partial[1].toLowerCase())) : [];
   const address = addressPet(draftText, petName ?? '', partner.username);
-  const booking = petName && (address.mentioned || active) && !address.other
-    ? parsePetBooking(address.body, address.mentioned, audMode) : undefined;
+  const booking = !address.mentioned && !address.other
+    ? parsePetBooking(address.body, false, audMode)
+    : undefined;
   React.useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input || !isOpen) return;
@@ -110,12 +117,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     input.style.height = input.scrollHeight + 'px';
   }, [draftText, isOpen]);
   const insertMention = (name: string, button = false) => {
+    const resetEmptyBooking = button && !partial && /^\s*记账\s*$/u.test(draftText);
     const pos = partial ? caret - partial[1].length - 1 : button ? 0 : caret;
-    const after = draftText.slice(partial ? caret : pos).trimStart();
-    const head = draftText.slice(0, pos) + '@' + name + ' ';
+    const after = resetEmptyBooking ? '' : draftText.slice(partial ? caret : pos).trimStart();
+    const head = (resetEmptyBooking ? '' : draftText.slice(0, pos)) + '@' + name + ' ';
     const value = button && address.mentioned && !partial ? draftText : head + after;
     if (value.length > 500) return;
     const cursor = value === draftText ? value.length : head.length;
+    setPicking(false);
+    setDraftText(value);
+    setCaret(cursor);
+    inputRef.current?.focus();
+    requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursor, cursor));
+  };
+  const insertBookingPrefix = () => {
+    const cleanBody = address.mentioned ? address.body : draftText.trimStart();
+    const value = !cleanBody
+      ? '记账 '
+      : isExplicitBookingCommand(cleanBody)
+        ? (/^记账$/.test(cleanBody.trim()) ? '记账 ' : cleanBody)
+        : '记账 ' + cleanBody;
+    if (value.length > 500) return;
+    const cursor = value.length;
     setPicking(false);
     setDraftText(value);
     setCaret(cursor);
@@ -385,6 +408,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   {petName}暂时没能回复
                   {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
                     : petFailReason === 'http_400' || petFailReason === 'http_403' ? `（AI 密钥或访问受限：${petFailReason}）`
+                    : petFailReason === 'http_500' || petFailReason === 'http_502' || petFailReason === 'http_503' || petFailReason === 'http_504' ? '（AI 服务暂时繁忙）'
+                    : petFailReason === 'rate_limited' ? '（请求太频繁，稍后再试）'
+                    : petFailReason === 'quota_exhausted' ? '（AI 额度已用完）'
                     : petFailReason === 'timeout' ? '（AI 响应超时）'
                     : petFailReason === 'network_error' ? '（AI 网络连接失败）'
                     : petFailReason === 'incomplete' || petFailReason === 'invalid_output' ? '（AI 返回格式异常）'
@@ -414,19 +440,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   ))}
                 </div>
               )}
-              {petName && (
-                <div className="flex items-center gap-2.5 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                {petName && (
                   <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
                     onClick={() => insertMention(petName, true)}
                     className="flex max-w-[43%] items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
                     <PetFace small /><span className="truncate">@{petName}</span>
                   </button>
-                  {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
-                    : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
-                    : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
-                    : <span>叫我聊天，或记账「鸡排11 奶茶8」</span>}
-                </div>
-              )}
+                )}
+                <button type="button" aria-label="快捷记账" onPointerDown={e => e.preventDefault()}
+                  onClick={insertBookingPrefix}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-2 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
+                  <span className="size-6 rounded-full bg-emerald-400/15 flex items-center justify-center shrink-0">
+                    <ReceiptText className="size-3.5 text-emerald-200" />
+                  </span>
+                  <span>记账</span>
+                </button>
+                {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
+                  : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
+                  : !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
+                  : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
+                  : null}
+              </div>
               <form onSubmit={handleSubmit} className="flex items-end gap-2">
                 <textarea
                   ref={inputRef}
@@ -445,7 +480,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                       void handleSubmit();
                     }
                   }}
-                  placeholder={active ? '发消息，或记账 鸡排11 奶茶8' : '发消息...'}
+                  placeholder="发消息..."
                   aria-label="聊天消息输入框"
                   className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                 />

@@ -7,10 +7,10 @@ import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, g
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
 import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
 import { petSenderId, sanitizeSharedPetState } from './petConfig.ts';
-import { addressPet, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
+import { addressPet, isExplicitBookingCommand, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
 import {
   askPet, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
-  type Fact, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
+  type Fact, type ForgetTopic, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
 } from './petChatAI.ts';
 import { actionGuidance } from './petChatPolicy.ts';
 import { petModelKey } from './petDaily.ts';
@@ -82,6 +82,7 @@ const send = authorizeRoom + `
   local data = cjson.decode(ARGV[4])
   local active = room ~= '' and (data.mentioned or tonumber(redis.call('GET', KEYS[6]) or '0') > data.now)
   local talk = active and data.talk
+  local receipt = data.bookingReceipt or (talk and data.talkReceipt) or nil
   local item = data.message
   if active and data.stop then
     redis.call('DEL', KEYS[6], KEYS[7])
@@ -89,13 +90,13 @@ const send = authorizeRoom + `
   elseif active then
     item.petUntil = data.untilMs
     redis.call('SET', KEYS[6], data.untilMs, 'PX', data.idle)
-    if talk and not data.receipt then
+    if talk and not receipt then
       item.petPending = true
       redis.call('SET', KEYS[7], item.id, 'EX', 45)
     end
   end
   local res = {message=item, digest=data.digest}
-  if talk and data.receipt then
+  if data.bookingReceipt then
     if data.expenses then
       local date = data.expenses[1].date
       local fields = {}
@@ -113,11 +114,14 @@ const send = authorizeRoom + `
       end
       redis.call('HSET', KEYS[9], unpack(fields))
       res.expenses = data.expenses
-    elseif data.clear then
+    end
+    res.reply = data.bookingReceipt
+  elseif talk and data.talkReceipt then
+    if data.clear then
       redis.call('DEL', KEYS[10], KEYS[7])
       redis.call('HSET', KEYS[10], '_cutoff', data.now)
     end
-    res.reply = data.receipt
+    res.reply = data.talkReceipt
   end
   redis.call('RPUSH', KEYS[5], cjson.encode(item))
   if res.reply then redis.call('RPUSH', KEYS[5], cjson.encode(res.reply)) end
@@ -128,7 +132,7 @@ const send = authorizeRoom + `
   return {'ok', saved}
 `;
 
-// Pull the recent 8 entries and exact period totals in one Lua pass, off the POST path.
+// Pull the recent 15 entries and exact period totals in one Lua pass, off the POST path.
 const readContext = authorizeRoom + `
   if room == '' or redis.call('GET', KEYS[6]) ~= ARGV[3] then return {'stale'} end
   local function scan(key)
@@ -158,9 +162,9 @@ const readContext = authorizeRoom + `
         local rank = b.date .. created
         local i = #rows
         while i > 0 and rows[i].rank < rank do i = i - 1 end
-        if i < 8 then
+        if i < 15 then
           table.insert(rows, i + 1, { rank = rank, raw = raw })
-          rows[9] = nil
+          rows[16] = nil
         end
       end
     end
@@ -169,7 +173,7 @@ const readContext = authorizeRoom + `
   end
   local aData = scan(KEYS[7])
   local bData = scan(KEYS[8])
-  return {'ok', room, redis.call('LRANGE',KEYS[5],-19,-1), aData[1], bData[1],
+  return {'ok', room, redis.call('LRANGE',KEYS[5],-80,-1), aData[1], bData[1],
     redis.call('HVALS',KEYS[9]), redis.call('HVALS',KEYS[10]),
     redis.call('HGET',KEYS[9],'_cutoff') or '0', redis.call('HGET',KEYS[10],'_cutoff') or '0',
     aData[2], bData[2]}
@@ -223,6 +227,15 @@ const queryLedgerLua = authorizeRoom + `
 const commitReply = authorizeRoom + `
   if room == '' or redis.call('GET',KEYS[6]) ~= ARGV[3] then return {'stale'} end
   if cjson.decode(room).name ~= ARGV[4] then return {'stale'} end
+  if ARGV[7] and ARGV[7] ~= '' then
+    for _, rem in ipairs(cjson.decode(ARGV[7])) do
+      if rem.target == 'partner' then
+        redis.call('HDEL', KEYS[8], rem.topic)
+      else
+        redis.call('HDEL', KEYS[7], rem.topic)
+      end
+    end
+  end
   for _, fact in ipairs(cjson.decode(ARGV[6])) do
     local row = cjson.encode({ topic = fact.topic, quote = fact.quote, at = fact.at })
     if fact.target == 'partner' then
@@ -413,13 +426,14 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     };
   };
 
-  let result: { text: string; messages?: string[]; facts: Fact[] };
+  let result: { text: string; messages?: string[]; facts: Fact[]; forgetTopics?: ForgetTopic[] };
+  const inputTime = Date.parse(input.createdAt);
   try {
     result = await askPet(petModelKey(ctx.env ?? {}), {
       pet, day, question, names: [me.username, partner.username], ids: [me.id, partner.id],
       chat, bills: [mineBills, theirBills], memories: [decode(own), decode(other)],
-      rate, summaries, queryLedger,
-    }, Date.parse(input.createdAt));
+      rate, now: Number.isFinite(inputTime) ? inputTime : Date.now(), summaries, queryLedger,
+    }, inputTime);
   } catch (err) {
     const code = err instanceof Error ? err.message : '';
     if (code === 'quota_exhausted' || code === 'rate_limited') {
@@ -428,6 +442,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
           ? '今天的 AI 对话额度已经用完啦，我先歇会儿，等额度恢复再找我聊吧～'
           : '这会儿 AI 限流或额度紧张，稍微等一会再喊我试试呀～',
         facts: [],
+        forgetTopics: [],
       };
     } else {
       throw err;
@@ -445,7 +460,8 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     createdAt: new Date(now + idx * 50).toISOString(),
   }));
   const [committed] = await redisCmd<string[]>(cfg, 'EVAL', commitReply, 8, ...keys, facts[0], facts[1],
-    me.id, partner.id, input.id, pet.name, JSON.stringify(messages), JSON.stringify(result.facts));
+    me.id, partner.id, input.id, pet.name, JSON.stringify(messages), JSON.stringify(result.facts),
+    JSON.stringify(result.forgetTopics ?? []));
   if (committed !== 'ok') return;
   await broadcastSupabaseEvents(ctx.env, {
     topics: await getTopicsForUserAndPartner(me.id, partner.id, ctx.env),
@@ -476,11 +492,14 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const pet = raw ? sanitizeSharedPetState(JSON.parse(raw)) : null;
   const text = parsed.text ?? '';
   const address = addressPet(text, pet?.name ?? '', partnerName);
-  const stop = /^(退出自动回复|停止自动回复|先别回复了)$/.test(address.body);
+  const stop = !!pet && /^(退出自动回复|停止自动回复|先别回复了)$/.test(address.body);
+  const clear = !!pet && address.body === '清空我的记忆';
   const talk = !!pet && !!text && !stop && !parsed.share && (!address.other || address.mentioned);
-  const guidance = talk ? actionGuidance(address.body) : undefined;
-  const booking = talk && !guidance && !address.other
-    ? parsePetBooking(address.body, address.mentioned, body.audMode === true) : undefined;
+  const canBook = !!text && !stop && !clear && !parsed.share && !address.other && !address.mentioned;
+  const explicitBooking = canBook && isExplicitBookingCommand(address.body);
+  const guidance = (talk || explicitBooking) ? actionGuidance(address.body) : undefined;
+  const booking = canBook && !guidance
+    ? parsePetBooking(address.body, false, body.audMode === true) : undefined;
   const now = Date.now();
   // Allow a request sent just before local midnight to arrive just after.
   const sentAt = typeof body.sentAt === 'number' && Math.abs(now - body.sentAt) <= 120000 ? body.sentAt : now;
@@ -491,28 +510,35 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const op = typeof body.operationId === 'string' && /^[\w-]{12,80}$/.test(body.operationId)
     ? body.operationId : id;
   const digest = await sha256Hex(JSON.stringify([text, parsed.share, body.audMode, body.timezoneOffset]));
-  const clear = address.body === '清空我的记忆';
   const items = booking?.items;
   const valid = items && day && items.every(item => validateExpensePayload({ ...item, date: day }).ok);
   const expenses = valid ? items.map((item, i) => ({
     id: 'exp-' + crypto.randomUUID(), ...item, date: day, createdAt: new Date(now + i).toISOString(),
   })) : undefined;
-  const notice = guidance ?? booking?.error ?? (items && !valid ? '这次没记账，请确认设备时间和金额后再试。' : undefined);
-  const receipt = expenses || clear || notice ? {
-    id: 'reply:' + id, senderId: petSenderId(uid, pid), senderName: pet?.name, replyTo: id,
+  const bookingError = booking?.error ?? (items && !valid ? '这次没记账，请确认设备时间和金额后再试。' : undefined);
+  const bookingNotice = bookingError ?? (explicitBooking ? (guidance ?? '这次没记账。请在「记账」后面加上消费名称和金额，比如「记账 鸡排11 奶茶8」。') : undefined);
+  const makeReceipt = (replyText: string, withShare = false) => ({
+    id: 'reply:' + id, senderId: petSenderId(uid, pid), senderName: pet?.name ?? '记账助手', replyTo: id,
     createdAt: new Date(now + 1).toISOString(),
-    text: notice ?? (clear ? '已经清空了我对' + name + '的长期记忆。'
-      : expenses && expenses.length > 1 ? '给' + name + '记好 ' + expenses.length + ' 笔啦。' : '记在' + name + '的账上啦。'),
-    share: expenses?.length === 1 ? { kind: 'expense', ownerId: uid, ownerName: name, ...items![0], date: day } : undefined,
-    petBatch: expenses && expenses.length > 1 ? { ownerId: uid, ownerName: name, date: day, items } : undefined,
-  } : undefined;
+    text: replyText,
+    share: withShare && expenses?.length === 1 ? { kind: 'expense', ownerId: uid, ownerName: name, ...items![0], date: day } : undefined,
+    petBatch: withShare && expenses && expenses.length > 1 ? { ownerId: uid, ownerName: name, date: day, items } : undefined,
+  });
+  const bookingReceipt = expenses
+    ? makeReceipt(expenses.length > 1 ? '给' + name + '记好 ' + expenses.length + ' 笔啦。' : '记在' + name + '的账上啦。', true)
+    : bookingNotice
+      ? makeReceipt(bookingNotice)
+      : undefined;
+  const talkReceipt = !bookingReceipt && talk && (clear || guidance)
+    ? makeReceipt(clear ? '已经清空了我对' + name + '的长期记忆。' : guidance!)
+    : undefined;
   const room = chatRoomKey(uid, pid);
   const pending = room + ':pending';
   const [state, saved] = await redisCmd<string[]>(cfg, 'EVAL', send, 11, ...base, room, room + ':active', pending,
     room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid),
     uid, pid, pet?.name ?? '', JSON.stringify({
       message, digest, now, untilMs: now + PET_IDLE_MS, idle: PET_IDLE_MS, mentioned: address.mentioned,
-      stop, talk, expenses, clear, receipt,
+      stop, talk, expenses, clear, bookingReceipt, talkReceipt,
     }));
   if (state !== 'ok' && state !== 'replay') return denied(state);
   const result: Saved = JSON.parse(saved);
