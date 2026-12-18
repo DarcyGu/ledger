@@ -125,7 +125,6 @@ const send = authorizeRoom + `
   end
   redis.call('RPUSH', KEYS[5], cjson.encode(item))
   if res.reply then redis.call('RPUSH', KEYS[5], cjson.encode(res.reply)) end
-  redis.call('LTRIM', KEYS[5], -200, -1)
   redis.call('SET', KEYS[11], data.now)
   local saved = cjson.encode(res)
   redis.call('SET', KEYS[8], saved, 'EX', 86400)
@@ -256,7 +255,6 @@ const commitReply = authorizeRoom + `
   else
     redis.call('RPUSH', KEYS[5], ARGV[5])
   end
-  redis.call('LTRIM',KEYS[5],-200,-1)
   return {'ok'}
 `;
 

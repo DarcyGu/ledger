@@ -1219,7 +1219,7 @@ export async function listUpstashChatMessages(
   }
 
   const results = await redisPipeline(cfg, [
-    ['LRANGE', chatRoomKey(user.id, partner.id), -100, -1],
+    ['LRANGE', chatRoomKey(user.id, partner.id), 0, -1],
     ['GET', chatReadKey(user.id, partner.id)],
   ]);
 

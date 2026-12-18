@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ReceiptText, Send, X } from 'lucide-react';
+import { ChevronUp, ReceiptText, Send, X } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
@@ -21,8 +21,28 @@ interface ChatModalProps {
   staggeringReply?: boolean;
   petFailed?: boolean;
   petFailReason?: string;
+  lastReadAt?: number;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: { text: string; operationId: string }) => Promise<void>;
+}
+
+export function computeUnreadChatState(
+  messages: ChatMessage[],
+  lastReadAt?: number | null,
+) {
+  if (!lastReadAt || lastReadAt <= 0 || !Number.isFinite(lastReadAt)) {
+    return { unreadMessages: [] as ChatMessage[], firstUnreadId: undefined, unreadCount: 0 };
+  }
+  const unreadMessages = messages.filter((m) => {
+    if (m.isMine) return false;
+    const ts = Date.parse(m.createdAt);
+    return Number.isFinite(ts) && ts > lastReadAt;
+  });
+  return {
+    unreadMessages,
+    firstUnreadId: unreadMessages[0]?.id,
+    unreadCount: unreadMessages.length,
+  };
 }
 
 export function petReplyStaggerMs(text = ''): number {
@@ -84,12 +104,27 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   myAvatar,
   partner,
   petName, audMode = false, pendingPet, staggeringReply = false, petFailed, petFailReason,
+  lastReadAt,
   onPreviewDaily,
   onSendMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const [sessionUnreadCutoff, setSessionUnreadCutoff] = useState<number | null>(() =>
+    isOpen && typeof lastReadAt === 'number' && lastReadAt > 0 ? lastReadAt : null,
+  );
+  const prevIsOpenRef = useRef(isOpen);
+
+  useEffect(() => {
+    if (isOpen && !prevIsOpenRef.current) {
+      setSessionUnreadCutoff(typeof lastReadAt === 'number' && lastReadAt > 0 ? lastReadAt : 0);
+    } else if (!isOpen && prevIsOpenRef.current) {
+      setSessionUnreadCutoff(null);
+    }
+    prevIsOpenRef.current = isOpen;
+  }, [isOpen, lastReadAt]);
 
   const [draftText, setDraftText] = useState('');
   const [caret, setCaret] = useState(0);
@@ -172,6 +207,64 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   // Keep the temporary bubble out of the app's chat history and read receipts.
   const visibleMessages = preview ? [...messages, preview.message] : messages;
 
+  const { unreadMessages, firstUnreadId, unreadCount } = React.useMemo(() => {
+    return computeUnreadChatState(visibleMessages, sessionUnreadCutoff);
+  }, [visibleMessages, sessionUnreadCutoff]);
+
+  const firstUnreadRef = useRef<HTMLDivElement | null>(null);
+  const hasInitiallyScrolledRef = useRef(false);
+  const isNearBottomRef = useRef(true);
+  const [showJumpToUnread, setShowJumpToUnread] = useState(false);
+
+  const scrollToBottom = (smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (smooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  };
+
+  const scrollToFirstUnread = (smooth = false) => {
+    const el = scrollRef.current;
+    const unreadEl = firstUnreadRef.current;
+    if (!el) return;
+    if (unreadEl) {
+      const targetRect = unreadEl.getBoundingClientRect();
+      const containerRect = el.getBoundingClientRect();
+      const targetScrollTop = Math.max(0, targetRect.top - containerRect.top + el.scrollTop - 14);
+      if (smooth) {
+        el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+      } else {
+        el.scrollTop = targetScrollTop;
+      }
+    } else {
+      scrollToBottom(smooth);
+    }
+  };
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distanceFromBottom < 80;
+
+    if (firstUnreadRef.current && unreadCount > 0) {
+      const containerRect = el.getBoundingClientRect();
+      const unreadRect = firstUnreadRef.current.getBoundingClientRect();
+      const isAboveViewport = unreadRect.bottom < containerRect.top + 20;
+      setShowJumpToUnread(isAboveViewport);
+    } else {
+      setShowJumpToUnread(false);
+    }
+  };
+
+  const handleJumpToFirstUnread = () => {
+    scrollToFirstUnread(true);
+    setShowJumpToUnread(false);
+  };
+
   const previewDaily = async () => {
     if (!onPreviewDaily || previewing) return;
     const run = ++previewRun.current;
@@ -208,14 +301,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   }, [isOpen, onClose, candidates.length]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      hasInitiallyScrolledRef.current = false;
+      setShowJumpToUnread(false);
+      return;
+    }
     const el = scrollRef.current;
     if (!el) return;
-    const timer = window.setTimeout(() => {
-      el.scrollTop = el.scrollHeight;
-    }, 30);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, messages.length, preview, typing, notices.size]);
+
+    if (!hasInitiallyScrolledRef.current) {
+      if (visibleMessages.length === 0 && isLoading) return;
+      const timer = window.setTimeout(() => {
+        // 打开聊天时默认处于最底部
+        scrollToBottom(false);
+        hasInitiallyScrolledRef.current = true;
+        handleScroll();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (isNearBottomRef.current) {
+      const timer = window.setTimeout(() => {
+        scrollToBottom(false);
+        handleScroll();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    } else {
+      handleScroll();
+    }
+  }, [isOpen, firstUnreadId, visibleMessages.length, isLoading, preview, typing, notices.size]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -234,6 +348,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     try {
       await onSendMessage(payload);
       retry.current = null;
+      isNearBottomRef.current = true;
+      hasInitiallyScrolledRef.current = true;
+      scrollToBottom(true);
       window.setTimeout(() => inputRef.current?.focus(), 20);
     } catch (err) {
       setDraftText(cleanText);
@@ -317,109 +434,151 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             </div>
 
             {/* Messages Feed */}
-            <div
-              ref={scrollRef}
-              className="no-scrollbar flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4 py-4 space-y-3"
-            >
-              {isLoading && visibleMessages.length === 0 ? (
-                <div className="py-16 text-center text-xs text-slate-400">
-                  正在加载消息...
-                </div>
-              ) : (
-                visibleMessages.map((msg, idx) => {
-                  const prevMsg = idx > 0 ? visibleMessages[idx - 1] : null;
-                  const showTimestamp =
-                    !prevMsg ||
-                    new Date(msg.createdAt).getTime() -
-                      new Date(prevMsg.createdAt).getTime() >
-                      5 * 60 * 1000;
-                  const isPet = msg.senderId.startsWith('pet:');
-                  const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
+            <div className="relative flex-1 min-h-0 overflow-hidden">
+              <div
+                ref={scrollRef}
+                onScroll={handleScroll}
+                className="no-scrollbar h-full overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4 py-4 space-y-3"
+              >
+                {isLoading && visibleMessages.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-slate-400">
+                    正在加载消息...
+                  </div>
+                ) : (
+                  visibleMessages.map((msg, idx) => {
+                    const prevMsg = idx > 0 ? visibleMessages[idx - 1] : null;
+                    const showTimestamp =
+                      !prevMsg ||
+                      new Date(msg.createdAt).getTime() -
+                        new Date(prevMsg.createdAt).getTime() >
+                        5 * 60 * 1000;
+                    const isPet = msg.senderId.startsWith('pet:');
+                    const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
 
-                  return (
-                    <div key={msg.id} className="space-y-2">
-                      {preview?.message === msg ? (
-                        <div role="status" className="text-center text-xs text-emerald-300 py-1">
-                          {preview.day.slice(5).replace('-', '/')} · 仅自己可见 · Gemini
-                        </div>
-                      ) : showTimestamp && (
-                        <div className="text-center text-[11px] font-num text-slate-400 py-1">
-                          {formatMessageTime(msg.createdAt)}
-                        </div>
-                      )}
-
-                      <div
-                        className={`flex items-start gap-2.5 ${
-                          msg.isMine ? 'flex-row-reverse' : 'flex-row'
-                        }`}
-                      >
-                        {isPet ? (
-                          <PetFace />
-                        ) : avatarSrc ? (
-                          <img
-                            src={avatarSrc}
-                            alt={msg.senderName}
-                            referrerPolicy="no-referrer"
-                            className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5"
-                          />
-                        ) : (
-                          <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />
+                    return (
+                      <React.Fragment key={msg.id}>
+                        {msg.id === firstUnreadId && (
+                          <div
+                            ref={firstUnreadRef}
+                            data-testid="first-unread-divider"
+                            className="my-3 flex items-center justify-center gap-3 select-none py-1"
+                          >
+                            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/15 to-white/15" />
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium tracking-wide shadow-sm">
+                              <span className="size-1.5 rounded-full bg-emerald-400" />
+                              <span>以下为新消息</span>
+                            </div>
+                            <div className="h-px flex-1 bg-gradient-to-l from-transparent via-white/15 to-white/15" />
+                          </div>
                         )}
 
-                        <div
-                          className={`flex flex-col gap-1.5 max-w-[78%] ${
-                            msg.isMine ? 'items-end' : 'items-start'
-                          }`}
-                        >
-                          {isPet && <span className="text-xs text-slate-400 break-all">{msg.senderName}</span>}
-                          {msg.share && <LedgerShareCard share={msg.share} />}
-                          {isPet && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
-
-                          {msg.text && !(isPet && msg.petBatch) && (
-                            <div
-                              className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
-                                msg.isMine
-                                  ? 'bg-emerald-500 text-white rounded-tr-sm'
-                                  : 'bg-[#fbfbfa] text-slate-900 border border-slate-200/80 rounded-tl-sm'
-                              }`}
-                            >
-                              {msg.text}
+                        <div id={'chat-msg-' + msg.id} className="space-y-2">
+                          {preview?.message === msg ? (
+                            <div role="status" className="text-center text-xs text-emerald-300 py-1">
+                              {preview.day.slice(5).replace('-', '/')} · 仅自己可见 · Gemini
+                            </div>
+                          ) : showTimestamp && (
+                            <div className="text-center text-[11px] font-num text-slate-400 py-1">
+                              {formatMessageTime(msg.createdAt)}
                             </div>
                           )}
+
+                          <div
+                            className={`flex items-start gap-2.5 ${
+                              msg.isMine ? 'flex-row-reverse' : 'flex-row'
+                            }`}
+                          >
+                            {isPet ? (
+                              <PetFace />
+                            ) : avatarSrc ? (
+                              <img
+                                src={avatarSrc}
+                                alt={msg.senderName}
+                                referrerPolicy="no-referrer"
+                                className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5"
+                              />
+                            ) : (
+                              <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />
+                            )}
+
+                            <div
+                              className={`flex flex-col gap-1.5 max-w-[78%] ${
+                                msg.isMine ? 'items-end' : 'items-start'
+                              }`}
+                            >
+                              {isPet && <span className="text-xs text-slate-400 break-all">{msg.senderName}</span>}
+                              {msg.share && <LedgerShareCard share={msg.share} />}
+                              {isPet && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
+
+                              {msg.text && !(isPet && msg.petBatch) && (
+                                <div
+                                  className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
+                                    msg.isMine
+                                      ? 'bg-emerald-500 text-white rounded-tr-sm'
+                                      : 'bg-[#fbfbfa] text-slate-900 border border-slate-200/80 rounded-tl-sm'
+                                  }`}
+                                >
+                                  {msg.text}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          {notices.has(msg.id) && <div role="status" className="py-1 text-center text-xs text-slate-400">
+                            {notices.get(msg.id)}
+                          </div>}
                         </div>
-                      </div>
-                      {notices.has(msg.id) && <div role="status" className="py-1 text-center text-xs text-slate-400">
-                        {notices.get(msg.id)}
-                      </div>}
-                    </div>
-                  );
-                })
-              )}
-              {typing && (
-                <div role="status" className="flex items-center gap-2 pl-1 text-xs text-slate-300">
-                  <PetFace small /> {petName}正在输入
-                  <span className="inline-flex gap-1" aria-hidden="true">{[0, 1, 2].map(i =>
-                    <i key={i} className="size-1 rounded-full bg-emerald-300 motion-safe:animate-pulse"
-                      style={{ animationDelay: i * 180 + 'ms' }} />)}</span>
-                </div>
-              )}
-              {!typing && pendingPet && lastHuman?.id === pendingPet.id && active && (
-                <div role="status" className="text-center text-xs text-slate-400">
-                  {petName}暂时没能回复
-                  {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
-                    : petFailReason === 'http_400' || petFailReason === 'http_403' ? `（AI 密钥或访问受限：${petFailReason}）`
-                    : petFailReason === 'http_500' || petFailReason === 'http_502' || petFailReason === 'http_503' || petFailReason === 'http_504' ? '（AI 服务暂时繁忙）'
-                    : petFailReason === 'rate_limited' ? '（请求太频繁，稍后再试）'
-                    : petFailReason === 'quota_exhausted' ? '（AI 额度已用完）'
-                    : petFailReason === 'timeout' ? '（AI 响应超时）'
-                    : petFailReason === 'network_error' ? '（AI 网络连接失败）'
-                    : petFailReason === 'incomplete' || petFailReason === 'invalid_output' ? '（AI 返回格式异常）'
-                    : petFailReason === 'request_failed' ? '（后台处理异常）'
-                    : petFailReason ? `（${petFailReason}）`
-                    : ''}
-                  ，可以再喊我一次
-                </div>
-              )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+                {typing && (
+                  <div role="status" className="flex items-center gap-2 pl-1 text-xs text-slate-300">
+                    <PetFace small /> {petName}正在输入
+                    <span className="inline-flex gap-1" aria-hidden="true">{[0, 1, 2].map(i =>
+                      <i key={i} className="size-1 rounded-full bg-emerald-300 motion-safe:animate-pulse"
+                        style={{ animationDelay: i * 180 + 'ms' }} />)}</span>
+                  </div>
+                )}
+                {!typing && pendingPet && lastHuman?.id === pendingPet.id && active && (
+                  <div role="status" className="text-center text-xs text-slate-400">
+                    {petName}暂时没能回复
+                    {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
+                      : petFailReason === 'http_400' || petFailReason === 'http_403' ? `（AI 密钥或访问受限：${petFailReason}）`
+                      : petFailReason === 'http_500' || petFailReason === 'http_502' || petFailReason === 'http_503' || petFailReason === 'http_504' ? '（AI 服务暂时繁忙）'
+                      : petFailReason === 'rate_limited' ? '（请求太频繁，稍后再试）'
+                      : petFailReason === 'quota_exhausted' ? '（AI 额度已用完）'
+                      : petFailReason === 'timeout' ? '（AI 响应超时）'
+                      : petFailReason === 'network_error' ? '（AI 网络连接失败）'
+                      : petFailReason === 'incomplete' || petFailReason === 'invalid_output' ? '（AI 返回格式异常）'
+                      : petFailReason === 'request_failed' ? '（后台处理异常）'
+                      : petFailReason ? `（${petFailReason}）`
+                      : ''}
+                    ，可以再喊我一次
+                  </div>
+                )}
+              </div>
+
+              {/* Floating Quick Navigation Pill */}
+              <AnimatePresence>
+                {showJumpToUnread && unreadCount > 0 && (
+                  <div className="pointer-events-none absolute right-3 bottom-3 z-20 flex flex-col items-end">
+                    <motion.button
+                      initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                      transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
+                      type="button"
+                      onClick={handleJumpToFirstUnread}
+                      aria-label={`滚动到第一条未读消息，共有 ${unreadCount} 条新消息`}
+                      className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
+                    >
+                      <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>{unreadCount} 条新消息</span>
+                      <ChevronUp className="w-3.5 h-3.5 text-emerald-400" />
+                    </motion.button>
+                  </div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Composer */}

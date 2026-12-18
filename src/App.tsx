@@ -1760,6 +1760,7 @@ export default function App({ onInitialReady }: AppProps) {
           staggeringReply={staggeringPetReply}
           petFailed={!!pendingPet && failedPetId === pendingPet.id}
           petFailReason={pendingPet && failedPetId === pendingPet.id ? failedPetReason : undefined}
+          lastReadAt={lastReadChatAt}
           isLoading={isLoadingChat}
           myAvatar={authUser.avatar ?? null}
           partner={partner}

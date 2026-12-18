@@ -9,7 +9,7 @@ import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
-import { petExitNotices, petReplyStaggerMs } from '../src/components/ChatModal.tsx';
+import { ChatModal, computeUnreadChatState, petExitNotices, petReplyStaggerMs } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
 
 function parsePetExpense(body: string, mentioned: boolean, audMode: boolean) {
@@ -655,3 +655,77 @@ test('newer nickname overrides older relation hint, natural persona phrases shar
   assert.match(checkedGuidance('booking', '已记账 鸡排 11元啦！') ?? '', /没记账/);
   assert.match(checkedGuidance('booking', '已经帮你记在阿青的账上啦 11元') ?? '', /没记账/);
 });
+
+test('computeUnreadChatState accurately isolates first unread message and unread count like WeChat', () => {
+  const baseTime = 1700000000000;
+  const msg = (id: string, offsetSec: number, isMine = false, senderId = 'partner') => ({
+    id,
+    senderId,
+    senderName: senderId === 'pet' ? '麻薯' : isMine ? '我' : '搭档',
+    text: '消息 ' + id,
+    createdAt: new Date(baseTime + offsetSec * 1000).toISOString(),
+    isMine,
+  });
+
+  // Zero or invalid lastReadAt defaults to no unread divider
+  assert.deepEqual(computeUnreadChatState([msg('m1', 10), msg('m2', 20)], 0), {
+    unreadMessages: [], firstUnreadId: undefined, unreadCount: 0,
+  });
+  assert.deepEqual(computeUnreadChatState([msg('m1', 10)], null), {
+    unreadMessages: [], firstUnreadId: undefined, unreadCount: 0,
+  });
+
+  // All messages read
+  const readList = [msg('m1', 10), msg('m2', 20)];
+  assert.deepEqual(computeUnreadChatState(readList, baseTime + 30000), {
+    unreadMessages: [], firstUnreadId: undefined, unreadCount: 0,
+  });
+
+  // Multiple unread messages: detects firstUnreadId and count, ignores own messages
+  const mixedList = [
+    msg('old-1', 10),
+    msg('old-2', 20),
+    msg('unread-1', 40),
+    msg('mine-1', 45, true),
+    msg('unread-2', 50, false, 'pet:u1:u2'),
+    msg('unread-3', 60),
+  ];
+  const result = computeUnreadChatState(mixedList, baseTime + 25000);
+  assert.equal(result.unreadCount, 3);
+  assert.equal(result.firstUnreadId, 'unread-1');
+  assert.deepEqual(result.unreadMessages.map(m => m.id), ['unread-1', 'unread-2', 'unread-3']);
+});
+
+test('ChatModal renders unread divider and correct unread count above first unread message', () => {
+  const baseTime = 1700000000000;
+  const msgs = [
+    { id: 'm1', senderId: 'p', senderName: '小满', text: '你好呀', createdAt: new Date(baseTime + 1000).toISOString(), isMine: false },
+    { id: 'm2', senderId: 'p', senderName: '小满', text: '今天吃了啥', createdAt: new Date(baseTime + 2000).toISOString(), isMine: false },
+    { id: 'm3', senderId: 'p', senderName: '小满', text: '在吗', createdAt: new Date(baseTime + 3000).toISOString(), isMine: false },
+  ];
+  const htmlWithUnread = renderToStaticMarkup(createElement(ChatModal, {
+    isOpen: true,
+    onClose: () => {},
+    messages: msgs,
+    isLoading: false,
+    myAvatar: null,
+    partner: { id: 'p', username: '小满', avatar: null },
+    lastReadAt: baseTime + 1500,
+    onSendMessage: async () => {},
+  }));
+  assert.match(htmlWithUnread, /以下为新消息/);
+
+  const htmlAllRead = renderToStaticMarkup(createElement(ChatModal, {
+    isOpen: true,
+    onClose: () => {},
+    messages: msgs,
+    isLoading: false,
+    myAvatar: null,
+    partner: { id: 'p', username: '小满', avatar: null },
+    lastReadAt: baseTime + 5000,
+    onSendMessage: async () => {},
+  }));
+  assert.doesNotMatch(htmlAllRead, /以下为新消息/);
+});
+
+
