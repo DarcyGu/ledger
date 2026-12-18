@@ -337,7 +337,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
   const prefix = keys[4];
   const facts = [prefix + ':memory:' + me.id, prefix + ':memory:' + partner.id];
   const bounds = getPeriodBounds(day);
-  const [status, raw, messages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB] = await redisCmd<
+  const [status, raw, rawMessages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB] = await redisCmd<
     [string, string, string[], string[], string[], string[], string[], string, string, LuaSums, LuaSums]>(cfg,
     'EVAL', readContext, 10, ...keys, expensesHashKey(me.id), expensesHashKey(partner.id), ...facts,
     // A Sydney partner can already be on the next calendar day in Beijing.
@@ -355,7 +355,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       }
     })
     .filter(r => r && typeof r === 'object');
-  const chat = decode(messages).filter(m => m.id !== input.id && Date.parse(m.createdAt) > Math.max(+cutoffA, +cutoffB));
+  const chat = decode(rawMessages).filter(m => m.id !== input.id && Date.parse(m.createdAt) > Math.max(+cutoffA, +cutoffB));
   const mineBills = decode(mine);
   const theirBills = decode(theirs);
   const summaries: [PeriodSummaries, PeriodSummaries] = [
