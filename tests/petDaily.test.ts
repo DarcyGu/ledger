@@ -5,7 +5,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { catComment, DAILY_FALLBACK_MODEL, DAILY_PRIMARY_MODEL, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
 import { onRequestPost } from '../cloud-functions/api/cron/pet-daily.ts';
-import { onRequestPost as preview } from '../cloud-functions/api/chat/daily-preview.ts';
+import { onRequestPost as preview } from '../edge-functions/api/chat/daily-preview.ts';
+import { onRequestPost as internalDailyPreview } from '../cloud-functions/api/internal/pet-daily-preview.ts';
 import { canPreviewDaily } from '../edge-functions/_lib/digestPreview.ts';
 import { petSenderId, shiftUtcDateKey } from '../edge-functions/_lib/petConfig.ts';
 import { listUpstashChatMessages } from '../edge-functions/_lib/upstashLedger.ts';
@@ -324,6 +325,17 @@ test('manual preview is restricted to the test site, test login and paired test 
       return Response.json({ result: [JSON.stringify({ name: '小瑶' }), partnerName, username,
         [], [JSON.stringify({ date, amount: 12, title: '面包' })]] });
     }
+    if (url === origin + '/api/internal/pet-daily-preview') {
+      assert.equal(new Headers(init.headers).get('cookie'), null);
+      return internalDailyPreview({
+        request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        }),
+        env,
+      });
+    }
     if (!url.startsWith('https://generativelanguage.googleapis.com/')) throw Error('unexpected external call');
     models++;
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
@@ -382,6 +394,16 @@ test('preview generation failures stay on the server without returning error pay
       if (data[0] === 'SET') return Response.json({ result: 'OK' });
       return Response.json({ result: [JSON.stringify({ name: '小瑶' }), 'test1', 'test', [], []] });
     }
+    if (url === origin + '/api/internal/pet-daily-preview') {
+      return internalDailyPreview({
+        request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        }),
+        env,
+      });
+    }
     return new Response('invalid api key', { status: 403 });
   });
   const response = await preview({
@@ -397,50 +419,40 @@ test('preview generation failures stay on the server without returning error pay
   assert.match(String(serverErrors[0][0]), /Preview generation failed/);
 });
 
-test('daily preview accepts proxied Cloud Function http request.url when forwarded host matches test site', async t => {
-  const origin = 'https://ledger-45ghsawf.edgeone.dev';
-  const env = { UPSTASH_REDIS_REST_URL: 'https://redis.invalid', UPSTASH_REDIS_REST_TOKEN: 'mock', PET_GEMINI_API_KEY: 'mock' };
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T18:00:00Z') });
-  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-    const data = JSON.parse(String(init.body));
-    if (url.endsWith('/pipeline')) {
-      return Response.json([{ result: JSON.stringify({ userId: 'b' }) },
-        { result: JSON.stringify({ id: 'b', username: 'test', partnerId: 'a' }) }]);
-    }
-    if (url === env.UPSTASH_REDIS_REST_URL) {
-      if (data[0] === 'SET') return Response.json({ result: 'OK' });
-      return Response.json({ result: [JSON.stringify({ name: '小瑶' }), 'test1', 'test', [], []] });
-    }
-    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
-      { text: '阿甲和阿乙昨天都还没记账，本喵等你们补账啦！' },
-    ] } }] });
-  });
+test('internal pet-daily-preview Cloud Function rejects wrong method, invalid payload, and missing/bad HMAC even on internal host', async () => {
+  const env = {
+    UPSTASH_REDIS_REST_URL: 'https://redis.invalid',
+    UPSTASH_REDIS_REST_TOKEN: 'mock-secret',
+  };
+  const validJob = { a: 'a', b: 'b', day: '2026-12-31', expectedNames: ['test', 'test1'] };
 
-  const proxiedOk = await preview({
-    request: new Request('http://127.0.0.1:9000/api/chat/daily-preview', {
+  const getRes = await internalDailyPreview({
+    request: new Request('http://internal.cloud/api/internal/pet-daily-preview', { method: 'GET' }),
+    env,
+  });
+  assert.equal(getRes.status, 405);
+
+  const badPayloadRes = await internalDailyPreview({
+    request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
       method: 'POST',
-      headers: {
-        origin,
-        'x-forwarded-host': 'ledger-45ghsawf.edgeone.dev',
-        'x-requested-with': 'fetch',
-        cookie: 'daxi_session=b.' + 'z'.repeat(43),
-      },
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...validJob, expectedNames: ['alice', 'bob'] }),
     }),
     env,
   });
-  assert.equal(proxiedOk.status, 200);
+  assert.equal(badPayloadRes.status, 400);
 
-  const spoofedOrigin = await preview({
-    request: new Request('http://127.0.0.1:9000/api/chat/daily-preview', {
+  const badSigRes = await internalDailyPreview({
+    request: new Request('http://internal.cloud/api/internal/pet-daily-preview', {
       method: 'POST',
       headers: {
-        origin: 'https://evil.invalid',
-        'x-forwarded-host': 'ledger-45ghsawf.edgeone.dev',
-        'x-requested-with': 'fetch',
-        cookie: 'daxi_session=b.' + 'z'.repeat(43),
+        'Content-Type': 'application/json',
+        'x-pet-preview-ts': String(Date.now()),
+        'x-pet-preview-sig': '0'.repeat(64),
       },
+      body: JSON.stringify(validJob),
     }),
     env,
   });
-  assert.equal(spoofedOrigin.status, 403);
+  assert.equal(badSigRes.status, 403);
 });
