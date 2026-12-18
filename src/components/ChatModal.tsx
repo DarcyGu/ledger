@@ -237,6 +237,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
   prefersReducedMotionRef.current = prefersReducedMotion;
   const isClosingRef = useRef(false);
+  const isSwipingRef = useRef(false);
+  const viewportTopRef = useRef(0);
   const closeTimerRef = useRef<number | null>(null);
   const snapTimerRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState<{
@@ -249,7 +251,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   viewportRef.current = viewport;
 
   const clearSwipeInlineStyles = (el: HTMLElement) => {
-    el.style.transform = '';
+    const top = viewportTopRef.current;
+    el.style.transform = top > 0 ? `translate3d(0, ${top}px, 0)` : '';
     el.style.opacity = '';
     el.style.boxShadow = '';
     el.style.transition = '';
@@ -344,7 +347,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
       el.style.willChange = 'transform, opacity';
       el.style.transition = 'transform 230ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 200ms ease-out, box-shadow 200ms ease-out';
-      el.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      const top = viewportTopRef.current;
+      el.style.transform = `translate3d(0, ${top}px, 0) scale(1)`;
       el.style.opacity = '1';
       el.style.boxShadow = 'none';
       snapTimerRef.current = window.setTimeout(() => {
@@ -400,6 +404,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         if (decision === 'undecided') return;
         swipe.mode = 'swipe';
+        isSwipingRef.current = true;
         if (enterTimer !== null) {
           window.clearTimeout(enterTimer);
           enterTimer = null;
@@ -429,7 +434,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       swipe.currentX = offsetX;
 
       const visuals = computeChatSwipeVisuals(offsetX, swipe.width);
-      el.style.transform = `translate3d(${offsetX}px, 0, 0) scale(${visuals.scale})`;
+      el.style.transform = `translate3d(${offsetX}px, ${viewportTopRef.current}px, 0) scale(${visuals.scale})`;
       el.style.opacity = String(visuals.opacity);
       el.style.boxShadow = visuals.shadowOpacity > 0
         ? `-16px 0 40px rgba(0, 0, 0, ${visuals.shadowOpacity})`
@@ -440,6 +445,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (!swipe) return;
       const finished = swipe;
       swipe = null;
+      isSwipingRef.current = false;
       if (finished.mode !== 'swipe' || isClosingRef.current) return;
       if (!cancelled && isChatSwipeDismissTrigger(finished.currentX, finished.velocity, finished.width)) {
         requestAnimatedClose();
@@ -836,7 +842,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const vv = window.visualViewport;
     if (!vv) return;
     let maxHeight = window.innerHeight;
-    const syncViewport = () => {
+    let rafId: number | null = null;
+    let lastKeyboardOpen = false;
+    let lastTrackingCollapse = false;
+    let appliedViewportTransform = false;
+
+    const applyViewportFrame = () => {
+      rafId = null;
       if (vv.height > maxHeight) maxHeight = vv.height;
       // Avoid stale maxHeight after orientation change.
       if (window.innerHeight > maxHeight || Math.abs(window.innerWidth - vv.width) > 120) {
@@ -847,19 +859,75 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       const isZoomed = typeof vv.scale === 'number' && vv.scale > 1.01;
       const anchor = collapseAnchorRef.current;
       const trackingCollapse = Boolean(anchor?.active && Date.now() <= anchor.deadline && keyboardGap > 4);
-      setViewport({
-        top: keyboardOpen || trackingCollapse || isZoomed ? Math.max(0, Math.round(vv.offsetTop)) : 0,
-        height: Math.max(0, Math.round(vv.height)),
-        keyboardOpen,
-        trackingCollapse,
-      });
+      const active = keyboardOpen || trackingCollapse || isZoomed || keyboardGap > 4;
+      const top = active ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+      const height = Math.max(0, Math.round(vv.height));
+
+      viewportTopRef.current = top;
+      const el = sectionRef.current;
+      if (el) {
+        if (active) {
+          el.style.flex = 'none';
+          el.style.height = `${height}px`;
+          el.style.maxHeight = `${height}px`;
+        } else {
+          el.style.flex = '';
+          el.style.height = '';
+          el.style.maxHeight = '';
+        }
+        if (!isSwipingRef.current && !isClosingRef.current) {
+          if (top > 0) {
+            el.style.transform = `translate3d(0, ${top}px, 0)`;
+            appliedViewportTransform = true;
+          } else if (appliedViewportTransform) {
+            el.style.transform = '';
+            appliedViewportTransform = false;
+          }
+        }
+      }
+
+      if (!active && !isZoomed && window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+
+      if (collapseAnchorRef.current?.active) {
+        applyCollapseAnchor();
+        if (!keyboardOpen && !trackingCollapse) {
+          collapseAnchorRef.current = null;
+        }
+      } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
+        scrollToBottom(false);
+        handleScroll();
+      }
+
+      // Only trigger a React render when boolean UI flags actually change (no per-frame re-render storm).
+      if (keyboardOpen !== lastKeyboardOpen || trackingCollapse !== lastTrackingCollapse) {
+        lastKeyboardOpen = keyboardOpen;
+        lastTrackingCollapse = trackingCollapse;
+        setViewport({ top, height, keyboardOpen, trackingCollapse });
+      }
     };
-    syncViewport();
+
+    const syncViewport = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(applyViewportFrame);
+    };
+
+    applyViewportFrame();
     vv.addEventListener('resize', syncViewport);
     vv.addEventListener('scroll', syncViewport);
     window.addEventListener('resize', syncViewport);
     window.addEventListener('orientationchange', syncViewport);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      viewportTopRef.current = 0;
+      const el = sectionRef.current;
+      if (el) {
+        el.style.flex = '';
+        el.style.height = '';
+        el.style.maxHeight = '';
+        if (!isClosingRef.current && appliedViewportTransform) el.style.transform = '';
+      }
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
       window.removeEventListener('resize', syncViewport);
@@ -1093,21 +1161,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     <section
       ref={sectionRef}
       className="fs-exclude w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-hidden"
-      style={
-        viewport && (viewport.keyboardOpen || viewport.trackingCollapse || viewport.top > 0)
-          ? {
-              flex: 'none',
-              height: `${viewport.height}px`,
-              maxHeight: `${viewport.height}px`,
-              marginTop: viewport.top > 0 ? `${viewport.top}px` : undefined,
-            }
-          : undefined
-      }
       data-private="chat"
       aria-label={`与 ${partner.username} 聊天`}
     >
           {/* Full-screen Page Header */}
-          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none">
+          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
             <div className="w-full max-w-2xl mx-auto flex items-center gap-2 px-2 sm:px-4 h-14">
               <button
                 type="button"
