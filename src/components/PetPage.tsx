@@ -170,12 +170,44 @@ export const PetPage: React.FC<PetPageProps> = ({
   const background = sceneItems.find(item => item.slot === 'background')?.id ?? 'bg_mint';
 
   useEffect(() => {
-    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!theme) return;
-    const previous = theme.content;
-    theme.content = background === 'bg_snow' ? '#182443' : background === 'bg_sunset' ? '#697cb1' : '#895833';
-    return () => { theme.content = previous; };
-  }, [background]);
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtml = {
+      overflow: html.style.overflow,
+      height: html.style.height,
+      overscrollBehavior: html.style.overscrollBehavior,
+    };
+    const prevBody = {
+      position: body.style.position,
+      inset: body.style.inset,
+      width: body.style.width,
+      height: body.style.height,
+      overflow: body.style.overflow,
+      overscrollBehavior: body.style.overscrollBehavior,
+    };
+
+    html.style.overflow = 'hidden';
+    html.style.height = '100%';
+    html.style.overscrollBehavior = 'none';
+    body.style.position = 'fixed';
+    body.style.inset = '0';
+    body.style.width = '100%';
+    body.style.height = '100%';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+
+    return () => {
+      html.style.overflow = prevHtml.overflow;
+      html.style.height = prevHtml.height;
+      html.style.overscrollBehavior = prevHtml.overscrollBehavior;
+      body.style.position = prevBody.position;
+      body.style.inset = prevBody.inset;
+      body.style.width = prevBody.width;
+      body.style.height = prevBody.height;
+      body.style.overflow = prevBody.overflow;
+      body.style.overscrollBehavior = prevBody.overscrollBehavior;
+    };
+  }, []);
 
   const actionHistory = useMemo(() => {
     if (!pet) return [];
