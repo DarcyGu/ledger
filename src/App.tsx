@@ -223,7 +223,11 @@ export default function App({ onInitialReady }: AppProps) {
   onInitialReadyRef.current = onInitialReady;
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
-  const [activePage, setActivePage] = useState<AppActivePage>('calendar');
+  const isChatHash = () => typeof window !== 'undefined' && window.location.hash === '#chat';
+  const [activePage, setActivePage] = useState<AppActivePage>(() => (isChatHash() ? 'chat' : 'calendar'));
+  const activePageRef = useRef(activePage);
+  activePageRef.current = activePage;
+  const pushedChatHashRef = useRef(false);
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -1632,19 +1636,72 @@ export default function App({ onInitialReady }: AppProps) {
   const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
   const isFullPage = inPetRoom || inChatPage;
 
+  const restoreLedgerFromChat = useCallback(() => {
+    const { page, scrollY } = ledgerReturn.current;
+    setActivePage(page);
+    requestAnimationFrame(() => window.scrollTo(0, scrollY));
+  }, []);
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      if (isChatHash()) {
+        const cur = activePageRef.current;
+        if (cur === 'calendar' || cur === 'list') {
+          ledgerReturn.current = { page: cur, scrollY: window.scrollY };
+        }
+        if (cur !== 'chat') {
+          window.scrollTo(0, 0);
+          setActivePage('chat');
+        }
+        return;
+      }
+      pushedChatHashRef.current = false;
+      if (activePageRef.current === 'chat') {
+        restoreLedgerFromChat();
+      }
+    };
+    window.addEventListener('popstate', syncFromHash);
+    window.addEventListener('hashchange', syncFromHash);
+    return () => {
+      window.removeEventListener('popstate', syncFromHash);
+      window.removeEventListener('hashchange', syncFromHash);
+    };
+  }, [restoreLedgerFromChat]);
+
+  // If someone lands on #chat while signed out or unpaired, clear the hash and return to calendar.
+  useEffect(() => {
+    if (verifying || awaitingSnapshot || activePage !== 'chat') return;
+    if (authUser && partner) return;
+    pushedChatHashRef.current = false;
+    if (isChatHash()) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+    setActivePage('calendar');
+  }, [verifying, awaitingSnapshot, activePage, authUser, partner]);
+
   const openChatPage = useCallback(() => {
     if (activePage === 'calendar' || activePage === 'list') {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
     window.scrollTo(0, 0);
+    if (!isChatHash()) {
+      window.history.pushState({ daxiPage: 'chat' }, '', `${window.location.pathname}${window.location.search}#chat`);
+      pushedChatHashRef.current = true;
+    }
     setActivePage('chat');
   }, [activePage]);
 
   const closeChatPage = useCallback(() => {
-    const { page, scrollY } = ledgerReturn.current;
-    setActivePage(page);
-    requestAnimationFrame(() => window.scrollTo(0, scrollY));
-  }, []);
+    if (pushedChatHashRef.current && isChatHash()) {
+      pushedChatHashRef.current = false;
+      window.history.back();
+      return;
+    }
+    if (isChatHash()) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+    restoreLedgerFromChat();
+  }, [restoreLedgerFromChat]);
 
   return (
     <div
