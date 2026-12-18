@@ -75,4 +75,7 @@ export interface ChatMessage {
   text?: string;
   share?: ChatSharePayload | null;
   createdAt: string;
+  deliveryStatus?: 'sending' | 'failed';
+  operationId?: string;
+  sendError?: string;
 }

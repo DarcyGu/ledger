@@ -242,6 +242,7 @@ export default function App({ onInitialReady }: AppProps) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreakOpen, setIsStreakOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [outgoingChatMessages, setOutgoingChatMessages] = useState<ChatMessage[]>([]);
   const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
   const [isLoadingChat, setIsLoadingChat] = useState(false);
@@ -277,6 +278,15 @@ export default function App({ onInitialReady }: AppProps) {
   isChatOpenRef.current = isChatOpen;
   const chatMessagesRef = useRef(chatMessages);
   chatMessagesRef.current = chatMessages;
+  const outgoingPayloadsRef = useRef<Map<string, {
+    text: string;
+    partnerId: string;
+    audMode: boolean;
+    timezoneOffset: number;
+    sentAt: number;
+    operationId: string;
+  }>>(new Map());
+  const inFlightOpsRef = useRef<Set<string>>(new Set());
   const staggerHoldRef = useRef<Map<string, ChatMessage>>(new Map());
   const staggerTimersRef = useRef<number[]>([]);
   const authUserRef = useRef(authUser);
@@ -492,6 +502,9 @@ export default function App({ onInitialReady }: AppProps) {
     staggerHoldRef.current.clear();
     setStaggeringPetReply(false);
     setChatMessages([]);
+    setOutgoingChatMessages([]);
+    outgoingPayloadsRef.current.clear();
+    inFlightOpsRef.current.clear();
     setActivePage(prev => prev === 'pet' || prev === 'chat' ? 'calendar' : prev);
     setOwnerFilter('mine');
     setDeletedUndo(null);
@@ -767,7 +780,7 @@ export default function App({ onInitialReady }: AppProps) {
     if (Date.now() - start > PET_REPLY_MS) return;
     let stopped = false;
     let timer: number;
-    const delays = [1200, 2600, 5000, 8500, 13000, 18000, 23000, 28000, 33000, 35500];
+    const delays = [1200, 2600, 5000, 8500, 13000, 18000, 23000, 28000, 32500, 34500];
     const schedule = () => {
       const next = delays.shift();
       if (next === undefined || stopped) return;
@@ -1157,14 +1170,18 @@ export default function App({ onInitialReady }: AppProps) {
     await refreshCloudExpenses(authToken);
   }, [authToken, refreshCloudExpenses]);
 
-  const handleSendChatMessage = useCallback(
-    async (payload: { text?: string; share?: ChatSharePayload | null; operationId?: string }) => {
-      if (!isCloudMode || !partner?.id) return;
-      const epoch = sessionEpoch.current;
-      const res = await sendChatMessageApi({
-        ...payload, partnerId: partner.id, audMode, timezoneOffset: new Date().getTimezoneOffset(), sentAt: Date.now(),
-      }, authToken);
-      if (epoch !== sessionEpoch.current || partnerRef.current?.id !== partner.id) return;
+  const commitChatSendResponse = useCallback(
+    (
+      partnerId: string,
+      epoch: number,
+      res: Awaited<ReturnType<typeof sendChatMessageApi>>,
+      operationId?: string,
+    ) => {
+      if (epoch !== sessionEpoch.current || partnerRef.current?.id !== partnerId) return;
+      if (operationId) {
+        outgoingPayloadsRef.current.delete(operationId);
+        setOutgoingChatMessages(prev => prev.filter(m => m.operationId !== operationId));
+      }
       flushStaggerQueue();
       setChatMessages(prev => mergeChatMessages(prev, res.reply ? [res.message, res.reply] : [res.message]));
       const recorded = res.expenses ?? (res.expense ? [res.expense] : []);
@@ -1181,7 +1198,96 @@ export default function App({ onInitialReady }: AppProps) {
       );
       markChatRead(sentMaxTs);
     },
-    [authToken, flushStaggerQueue, isCloudMode, markChatRead, partner?.id, audMode, refreshCloudExpenses],
+    [flushStaggerQueue, markChatRead, refreshCloudExpenses],
+  );
+
+  const handleSendChatMessage = useCallback(
+    async (payload: { text?: string; share?: ChatSharePayload | null; operationId?: string }) => {
+      if (!isCloudMode || !partner?.id) return;
+      const epoch = sessionEpoch.current;
+      const res = await sendChatMessageApi({
+        ...payload, partnerId: partner.id, audMode, timezoneOffset: new Date().getTimezoneOffset(), sentAt: Date.now(),
+      }, authToken);
+      commitChatSendResponse(partner.id, epoch, res);
+    },
+    [authToken, commitChatSendResponse, isCloudMode, partner?.id, audMode],
+  );
+
+  const runOutgoingChatSend = useCallback(
+    async (operationId: string) => {
+      const payload = outgoingPayloadsRef.current.get(operationId);
+      if (!payload || inFlightOpsRef.current.has(operationId)) return;
+      const epoch = sessionEpoch.current;
+      inFlightOpsRef.current.add(operationId);
+      try {
+        const res = await sendChatMessageApi(payload, authTokenRef.current);
+        commitChatSendResponse(payload.partnerId, epoch, res, operationId);
+      } catch (err) {
+        if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
+        const message = err instanceof Error ? err.message : '发送失败，点击重新发送';
+        setOutgoingChatMessages(prev =>
+          prev.map(m =>
+            m.operationId === operationId
+              ? { ...m, deliveryStatus: 'failed', sendError: message }
+              : m,
+          ),
+        );
+      } finally {
+        inFlightOpsRef.current.delete(operationId);
+      }
+    },
+    [commitChatSendResponse],
+  );
+
+  const handleSendChatMessageOptimistic = useCallback(
+    (payload: { text: string; operationId: string }) => {
+      if (!isCloudMode || !partner?.id || !authUser?.id) return;
+      const sentAt = Date.now();
+      const requestPayload = {
+        text: payload.text,
+        partnerId: partner.id,
+        audMode,
+        timezoneOffset: new Date().getTimezoneOffset(),
+        sentAt,
+        operationId: payload.operationId,
+      };
+      outgoingPayloadsRef.current.set(payload.operationId, requestPayload);
+      const optimistic: ChatMessage = {
+        id: 'tmp-' + payload.operationId,
+        senderId: authUser.id,
+        senderName: authUser.username,
+        senderAvatar: authUser.avatar ?? null,
+        isMine: true,
+        text: payload.text,
+        createdAt: new Date(sentAt).toISOString(),
+        deliveryStatus: 'sending',
+        operationId: payload.operationId,
+      };
+      setOutgoingChatMessages(prev => [...prev, optimistic]);
+      void runOutgoingChatSend(payload.operationId);
+    },
+    [audMode, authUser?.avatar, authUser?.id, authUser?.username, isCloudMode, partner?.id, runOutgoingChatSend],
+  );
+
+  const handleRetryChatMessage = useCallback(
+    (operationId: string) => {
+      const payload = outgoingPayloadsRef.current.get(operationId);
+      if (!payload || inFlightOpsRef.current.has(operationId)) return;
+      setOutgoingChatMessages(prev =>
+        prev.map(m =>
+          m.operationId === operationId
+            ? { ...m, deliveryStatus: 'sending', sendError: undefined }
+            : m,
+        ),
+      );
+      void runOutgoingChatSend(operationId);
+    },
+    [runOutgoingChatSend],
+  );
+
+  const displayChatMessages = useMemo(
+    () => (outgoingChatMessages.length === 0 ? chatMessages : mergeChatMessages(chatMessages, outgoingChatMessages)),
+    [chatMessages, outgoingChatMessages],
   );
 
   const handleAdoptPet = useCallback(
@@ -1769,7 +1875,7 @@ export default function App({ onInitialReady }: AppProps) {
             key={authUser.id + ':' + partner.id}
             isOpen
             onClose={closeChatPage}
-            messages={chatMessages}
+            messages={displayChatMessages}
             petName={petState?.name}
             audMode={audMode}
             pendingPet={pendingPet}
@@ -1781,7 +1887,8 @@ export default function App({ onInitialReady }: AppProps) {
             myAvatar={authUser.avatar ?? null}
             partner={partner}
             onPreviewDaily={canPreviewDigest ? () => previewDailyApi(authToken) : undefined}
-            onSendMessage={handleSendChatMessage}
+            onSendMessage={handleSendChatMessageOptimistic}
+            onRetryMessage={handleRetryChatMessage}
           />
         ) : (
           <MonthCalendar

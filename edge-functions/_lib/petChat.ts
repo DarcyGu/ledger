@@ -592,7 +592,7 @@ export interface PetReplyJobPayload {
 const PET_REPLY_TS_HEADER = 'x-pet-reply-ts';
 const PET_REPLY_SIG_HEADER = 'x-pet-reply-sig';
 const PET_REPLY_MAX_SKEW_MS = 2 * 60 * 1000;
-const PET_REPLY_DISPATCH_TIMEOUT_MS = 40_000;
+const PET_REPLY_DISPATCH_TIMEOUT_MS = 32_000;
 const SAFE_ERROR_CODE_RE = /^(http_\d+|missing_key|location_unsupported|invalid_output|incomplete|timeout|network_error|quota_exhausted|rate_limited)$/;
 
 function petReplySigningSecret(env?: UpstashEnv): string {
@@ -687,7 +687,7 @@ export function validatePetReplyJobPayload(raw: unknown): PetReplyJobPayload | n
 }
 
 async function markPetReplyFailed(cfg: UpstashConfig, pendingKey: string, messageId: string, safeCode: string) {
-  const failValue = safeCode === 'http_429' ? `failed:${messageId}` : `failed:${messageId}:${safeCode}`;
+  const failValue = `failed:${messageId}:${safeCode}`;
   await redisCmd(cfg, 'EVAL', `
     if redis.call('GET', KEYS[1]) == ARGV[1] then
       redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)
@@ -762,6 +762,17 @@ async function dispatchPetReply(cfg: UpstashConfig, ctx: EdgeRequestContext, job
       const safeCode = `http_${resp.status}`;
       console.warn('[pet-chat] cloud dispatch failed', safeCode);
       await markPetReplyFailed(cfg, pendingKey, job.input.id, safeCode);
+      return;
+    }
+    const contentType = resp.headers.get('content-type') ?? '';
+    let payload: unknown = null;
+    if (contentType.includes('application/json')) {
+      payload = await resp.json().catch(() => null);
+    }
+    if (!payload || typeof payload !== 'object' || typeof (payload as { ok?: unknown }).ok !== 'boolean') {
+      console.warn('[pet-chat] cloud function returned non-json payload, falling back', resp.status, contentType);
+      await runPetReplyJob(cfg, ctx, job);
+      return;
     }
   } catch (err) {
     const safeCode = controller.signal.aborted ? 'timeout' : 'network_error';

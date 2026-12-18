@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronLeft, ChevronUp, ReceiptText, Send } from 'lucide-react';
+import { ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, Send } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
@@ -22,7 +22,8 @@ interface ChatModalProps {
   petFailReason?: string;
   lastReadAt?: number;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
-  onSendMessage: (payload: { text: string; operationId: string }) => Promise<void>;
+  onSendMessage: (payload: { text: string; operationId: string }) => void | Promise<void>;
+  onRetryMessage?: (operationId: string) => void | Promise<void>;
 }
 
 export function computeUnreadChatState(
@@ -183,6 +184,7 @@ export function petExitNotices(messages: ChatMessage[], now: number) {
     deadline = 0;
   };
   for (const message of messages) {
+    if (message.deliveryStatus) continue;
     if (deadline && Date.parse(message.createdAt) >= deadline) expire();
     if (!message.senderId.startsWith('pet:')) {
       deadline = message.petUntil ?? 0;
@@ -205,6 +207,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   lastReadAt,
   onPreviewDaily,
   onSendMessage,
+  onRetryMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -343,8 +346,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [caret, setCaret] = useState(0);
   const [picking, setPicking] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const retry = useRef<{ text: string; operationId: string } | null>(null);
-  const lastHuman = [...messages].reverse().find(m => !m.senderId.startsWith('pet:'));
+  const lastHuman = [...messages].reverse().find(m => !m.deliveryStatus && !m.senderId.startsWith('pet:'));
   const until = lastHuman?.petUntil;
   const active = !!petName && !!until && until > now;
   const waitingUntil = pendingPet && !petFailed ? Date.parse(pendingPet.createdAt) + PET_REPLY_MS : 0;
@@ -412,8 +414,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
   }, [isOpen, until, waitingUntil]);
 
-  const [isSending, setIsSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
   const [preview, setPreview] = useState<DailyPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const previewRun = useRef(0);
@@ -664,7 +664,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       previewRun.current++;
       setPreview(null);
       setPreviewing(false);
-      setSendError(null);
       return;
     }
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1076,41 +1075,26 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return () => window.cancelAnimationFrame(raf);
   }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (isSending) return;
     const cleanText = draftText.trim();
     if (!cleanText) return;
 
-    setIsSending(true);
-    setSendError(null);
+    const operationId = crypto.randomUUID?.() ?? 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     setDraftText('');
     setPicking(false);
-    const payload = retry.current?.text === cleanText ? retry.current : {
-      text: cleanText, operationId: crypto.randomUUID?.() ?? 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2),
-    };
-    retry.current = payload;
-    try {
-      await onSendMessage(payload);
-      retry.current = null;
-      dismissUnread();
-      isNearBottomRef.current = true;
-      hasInitiallyScrolledRef.current = true;
-      scrollToBottom(true);
-      skipNextFocusSnapRef.current = true;
-      window.setTimeout(() => {
-        inputRef.current?.focus();
-        skipNextFocusSnapRef.current = false;
-      }, 20);
-    } catch (err) {
-      setDraftText(cleanText);
-      setSendError(err instanceof Error ? err.message : '发送失败，请重试');
-    } finally {
-      setIsSending(false);
-    }
+    dismissUnread();
+    isNearBottomRef.current = true;
+    hasInitiallyScrolledRef.current = true;
+    void onSendMessage({ text: cleanText, operationId });
+    skipNextFocusSnapRef.current = true;
+    window.setTimeout(() => {
+      inputRef.current?.focus();
+      skipNextFocusSnapRef.current = false;
+    }, 20);
   };
 
-  const canSend = draftText.trim().length > 0 && !isSending;
+  const canSend = draftText.trim().length > 0;
 
   if (!isOpen) return null;
 
@@ -1240,14 +1224,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               {isPet && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
 
                               {msg.text && !(isPet && msg.petBatch) && (
-                                <div
-                                  className={`px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
-                                    msg.isMine
-                                      ? 'bg-emerald-500 text-white rounded-tr-sm'
-                                      : 'bg-[#fbfbfa] text-slate-900 border border-slate-200/80 rounded-tl-sm'
-                                  }`}
-                                >
-                                  {msg.text}
+                                <div className="flex items-center gap-2 max-w-full">
+                                  {msg.isMine && msg.deliveryStatus === 'failed' && msg.operationId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void onRetryMessage?.(msg.operationId!)}
+                                      aria-label="发送失败，点击重新发送"
+                                      title={msg.sendError || '发送失败，点击重新发送'}
+                                      className="w-7 h-7 rounded-full bg-rose-500 text-white inline-flex items-center justify-center shrink-0 shadow-sm active:scale-95 transition-transform"
+                                    >
+                                      <RotateCw className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                  {msg.isMine && msg.deliveryStatus === 'sending' && (
+                                    <Loader2
+                                      aria-label="正在发送"
+                                      className="w-4 h-4 text-slate-400/80 animate-spin shrink-0"
+                                    />
+                                  )}
+                                  <div
+                                    className={`min-w-0 px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
+                                      msg.isMine
+                                        ? msg.deliveryStatus === 'failed'
+                                          ? 'bg-emerald-500/80 text-white rounded-tr-sm'
+                                          : 'bg-emerald-500 text-white rounded-tr-sm'
+                                        : 'bg-[#fbfbfa] text-slate-900 border border-slate-200/80 rounded-tl-sm'
+                                    }`}
+                                  >
+                                    {msg.text}
+                                  </div>
                                 </div>
                               )}
                             </div>
@@ -1321,9 +1326,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               } sm:pb-4 shrink-0 touch-none`}
             >
               <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
-              {sendError && (
-                <div className="text-xs text-rose-400 px-1">{sendError}</div>
-              )}
 
               {candidates.length > 0 && (
                 <div className="flex flex-wrap gap-2 pb-1" aria-label="选择提及对象">

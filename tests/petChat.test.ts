@@ -1074,6 +1074,148 @@ test('chat keyboard force-scroll only triggers on open transition and tap-dismis
   assert.equal(computeManualDragScrollTop(750, -100, 1500, 720), 780);
 });
 
+test('ChatModal renders sending indicator and red retry button for optimistic messages and ignores them in petExitNotices', () => {
+  const baseTime = 1700000000000;
+  const msgs = [
+    {
+      id: 'm1',
+      senderId: 'me',
+      senderName: '我',
+      text: '已发送',
+      createdAt: new Date(baseTime).toISOString(),
+      isMine: true,
+      petUntil: baseTime + 60_000,
+    },
+    {
+      id: 'tmp-op-sending',
+      senderId: 'me',
+      senderName: '我',
+      text: '发送中消息',
+      createdAt: new Date(baseTime + 1000).toISOString(),
+      isMine: true,
+      deliveryStatus: 'sending' as const,
+      operationId: 'op-sending-1234',
+    },
+    {
+      id: 'tmp-op-failed',
+      senderId: 'me',
+      senderName: '我',
+      text: '失败消息',
+      createdAt: new Date(baseTime + 2000).toISOString(),
+      isMine: true,
+      deliveryStatus: 'failed' as const,
+      operationId: 'op-failed-1234',
+      sendError: '网络异常',
+    },
+  ];
+
+  const html = renderToStaticMarkup(createElement(ChatModal, {
+    isOpen: true,
+    onClose: () => {},
+    messages: msgs,
+    isLoading: false,
+    myAvatar: null,
+    partner: { id: 'p', username: '小满', avatar: null },
+    onSendMessage: () => {},
+    onRetryMessage: () => {},
+  }));
+
+  assert.match(html, /发送中消息/);
+  assert.match(html, /aria-label="正在发送"/);
+  assert.match(html, /失败消息/);
+  assert.match(html, /aria-label="发送失败，点击重新发送"/);
+  assert.match(html, /bg-rose-500/);
+
+  // Optimistic messages must not move or swallow pet exit notices from confirmed messages.
+  const notices = petExitNotices(msgs, baseTime + 120_000);
+  assert.equal(notices.get('m1'), '已静默 10 分钟，自动回复模式已退出');
+  assert.equal(notices.has('tmp-op-sending'), false);
+  assert.equal(notices.has('tmp-op-failed'), false);
+});
+
+test('sendRoomMessage falls back to runPetReplyJob when /api/internal/pet-reply returns 200 HTML instead of JSON', async t => {
+  const cfg = { url: 'https://redis.example.com', token: 'tok' };
+  const env = {
+    UPSTASH_REDIS_REST_URL: cfg.url,
+    UPSTASH_REDIS_REST_TOKEN: cfg.token,
+    SESSION_SECRET: 'hmac-secret-test',
+    PET_GEMINI_API_KEY: 'MY_TEST_PLACEHOLDER',
+  };
+  let htmlFallbackHit = false;
+  let localFailureMarked = false;
+  const pet = createInitialSharedPetState({
+    name: '麻薯', actorId: 'u1', actorName: '阿青', partnerId: 'u2', partnerDailyBudget: 50,
+  });
+
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === cfg.url) {
+      const cmd = JSON.parse(String(init?.body ?? '[]')) as unknown[];
+      if (cmd[0] === 'EVAL') {
+        const script = String(cmd[1]);
+        if (script.includes('return {\'ok\', me.username, partner.username, room}')) {
+          return Response.json({ result: ['ok', '阿青', '小满', JSON.stringify(pet)] });
+        }
+        if (script.includes("redis.call('RPUSH', KEYS[5], cjson.encode(item))")) {
+          const payload = JSON.parse(String(cmd[cmd.length - 1])) as {
+            digest: string;
+            message: Record<string, unknown>;
+            untilMs: number;
+          };
+          return Response.json({
+            result: ['ok', JSON.stringify({
+              digest: payload.digest,
+              message: { ...payload.message, petPending: true, petUntil: payload.untilMs },
+            })],
+          });
+        }
+        if (script.includes("if room == '' or redis.call('GET', KEYS[6]) ~= ARGV[3] then return {'stale'} end")) {
+          return Response.json({
+            result: ['ok', JSON.stringify(pet), [], [], [], [], [], '0', '0', [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]], [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]],
+          });
+        }
+        if (script.includes("redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)")) {
+          localFailureMarked = String(cmd[cmd.length - 1]).includes(':missing_key');
+          return Response.json({ result: 1 });
+        }
+      }
+      return Response.json({ result: 1 });
+    }
+    if (url === 'https://app.example.com/api/internal/pet-reply') {
+      htmlFallbackHit = true;
+      return new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
+    throw new Error('Unexpected fetch URL: ' + url);
+  });
+
+  const tasks: Promise<unknown>[] = [];
+  const res = await sendRoomMessage(cfg, {
+    request: new Request('https://app.example.com/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        cookie: `daxi_session=u1.${'S'.repeat(43)}`,
+        'x-ledger-user': 'u1',
+      },
+    }),
+    env,
+    waitUntil: (p: Promise<unknown>) => { tasks.push(p); },
+  }, {
+    partnerId: 'u2',
+    text: '@麻薯',
+    sentAt: Date.now(),
+    timezoneOffset: -480,
+  });
+
+  assert.equal(res.status, 201);
+  await Promise.all(tasks);
+  assert.equal(htmlFallbackHit, true);
+  assert.equal(localFailureMarked, true);
+});
+
 
 
 
