@@ -1,13 +1,14 @@
 import {
   authenticateUpstashRequest, getUpstashConfig, jsonResponse, redisCmd, verifyMutationOrigin,
-} from '../../_lib/upstashLedger.ts';
-import { isPreviewSite, testPair } from '../../_lib/digestPreview.ts';
-import { beijingDay, buildDaily, type DigestEnv } from '../../_lib/petDaily.ts';
+} from '../../../edge-functions/_lib/upstashLedger.ts';
+import { isPreviewSite, testPair } from '../../../edge-functions/_lib/digestPreview.ts';
+import { beijingDay, buildDaily, type DigestEnv } from '../../../edge-functions/_lib/petDaily.ts';
 
+// Executed in EdgeOne Cloud Functions (fixed supported region, matching pet-daily cron)
+// so preview Gemini requests never egress from restricted edge POPs.
 // No schedule lease, scan, sent marker, chat write, or realtime broadcast.
 export async function onRequestPost({ request, env = {} }: { request: Request; env?: DigestEnv }) {
   const denied = () => jsonResponse({ error: '当前账号不支持日报预览' }, 403);
-  // Check the public hostname at the same edge boundary as GET /api/chat.
   const origin = request.headers.get('origin');
   if (request.method !== 'POST' || !isPreviewSite(request) || !verifyMutationOrigin(request) ||
       (origin && origin !== new URL(request.url).origin)) return denied();

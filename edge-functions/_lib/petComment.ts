@@ -87,8 +87,15 @@ export function prompt(date: string, pair: string, days: [Day, Day]) {
   return {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: JSON.stringify({ 昨天: date, 账本: data }) }] }],
-    generationConfig: { temperature: 0.95, thinkingConfig: { thinkingLevel: 'minimal' }, maxOutputTokens: 220 },
+    generationConfig: { thinkingConfig: { thinkingLevel: 'high' }, maxOutputTokens: 2048 },
   };
+}
+
+export const DAILY_PRIMARY_MODEL = 'gemini-4-hydrogen';
+export const DAILY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+function isHardQuotaError(raw: string): boolean {
+  return /exceeded your current quota|billing|quota.*exceeded|limit:\s*0|free_tier/i.test(raw);
 }
 
 function validateModelText(text: string | undefined, finishReason: unknown, days: [Day, Day]): boolean {
@@ -123,18 +130,22 @@ export async function catComment(
   }
   const maxAttempts = Math.max(1, Math.min(5, options.maxAttempts ?? 3));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
-  const timeoutMs = Math.max(1000, options.timeoutMs ?? 15000);
+  const timeoutMs = Math.max(1000, options.timeoutMs ?? 30000);
 
+  let activeModel: string = DAILY_PRIMARY_MODEL;
+  let usedFallback = false;
   let lastReason = 'invalid_output';
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
     let reason = 'invalid_output';
     let retryable = true;
+    let switchImmediately = false;
 
     try {
-      const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
@@ -151,7 +162,14 @@ export async function catComment(
         }
       } else {
         reason = 'http_' + response.status;
-        if (response.status === 400 || response.status === 401 || response.status === 403) {
+        if (response.status === 429 && !usedFallback) {
+          usedFallback = true;
+          activeModel = DAILY_FALLBACK_MODEL;
+          const errBody = await response.text().catch(() => '');
+          if (isHardQuotaError(errBody)) {
+            switchImmediately = true;
+          }
+        } else if (response.status === 400 || response.status === 401 || response.status === 403) {
           retryable = false;
         }
       }
@@ -163,6 +181,15 @@ export async function catComment(
 
     lastReason = reason;
     console.warn('[pet-daily] Gemini attempt failed', attempt + '/' + maxAttempts, reason, Date.now() - start, 'ms');
+    if (switchImmediately) {
+      // Hard quota on primary model: give the fallback model a full fresh attempt immediately.
+      if (attempt >= maxAttempts) {
+        attempt--;
+        switchImmediately = false;
+      } else {
+        continue;
+      }
+    }
     if (!retryable || attempt >= maxAttempts) {
       break;
     }

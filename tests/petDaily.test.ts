@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { catComment, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
+import { catComment, DAILY_FALLBACK_MODEL, DAILY_PRIMARY_MODEL, prompt, summarize, voice } from '../edge-functions/_lib/petComment.ts';
 import { onRequestPost } from '../cloud-functions/api/cron/pet-daily.ts';
-import { onRequestPost as preview } from '../edge-functions/api/chat/daily-preview.ts';
+import { onRequestPost as preview } from '../cloud-functions/api/chat/daily-preview.ts';
 import { canPreviewDaily } from '../edge-functions/_lib/digestPreview.ts';
 import { petSenderId, shiftUtcDateKey } from '../edge-functions/_lib/petConfig.ts';
 import { listUpstashChatMessages } from '../edge-functions/_lib/upstashLedger.ts';
@@ -85,18 +85,55 @@ test('invalid replies trigger automatic retries and succeed without requiring �
 
 test('Gemini gets pseudonyms only, aliases are restored after cleaning the single reply', async t => {
   let request: any;
-  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+  let hitUrl = '';
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    hitUrl = url;
     request = JSON.parse(String(init.body));
     return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
       { text: '「阿甲的咖啡把预算挤爆了，\n阿乙没花钱，蹭蹭你的好运！」' },
     ] } }] });
   });
   const result = await catComment('test', date, pair, names, [spent, none], { retryDelayMs: 0 });
+  assert.match(hitUrl, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
   assert.doesNotMatch(JSON.stringify(request), /阿青|小满|pet:a:b/);
-  assert.equal(request.generationConfig.maxOutputTokens, 220);
-  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+  assert.equal(request.generationConfig.maxOutputTokens, 2048);
+  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(request.generationConfig.temperature, undefined);
   assert.equal(result.source, 'gemini');
   assert.equal(result.text, '阿青的咖啡把预算挤爆了， 小满没花钱，蹭蹭你的好运！');
+});
+
+test('catComment uses hydrogen high first and falls back to flash lite high when out of quota', async t => {
+  const hits: Array<{ url: string; body: any }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    hits.push({ url, body: JSON.parse(String(init.body)) });
+    if (hits.length === 1) {
+      return Response.json({
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: 'You exceeded your current quota, please check your plan and billing details.',
+        },
+      }, { status: 429 });
+    }
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: { parts: [{ text: '阿甲的咖啡稍微超了一点，阿乙没花钱真稳，今晚谁先给我加餐呀？' }] },
+      }],
+    });
+  });
+
+  const result = await catComment('test-key', date, pair, names, [spent, none], { maxAttempts: 1, retryDelayMs: 5000 });
+  assert.equal(hits.length, 2);
+  assert.match(hits[0].url, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
+  assert.match(hits[1].url, new RegExp(`/models/${DAILY_FALLBACK_MODEL}:generateContent$`));
+  assert.equal(hits[0].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(hits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(hits[0].body.generationConfig.temperature, undefined);
+  assert.equal(hits[1].body.generationConfig.temperature, undefined);
+  assert.equal(result.source, 'gemini');
+  assert.match(result.text, /^阿青.*小满/);
 });
 
 test('missing or unauthorized keys fail fast without fallback or extra retries', async t => {
