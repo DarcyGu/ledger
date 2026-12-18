@@ -482,9 +482,16 @@ export function buildSetSessionCookie(
   clear = false,
   userId?: string,
 ): string {
+  const forwardedProto = request.headers
+    .get('x-forwarded-proto')
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  const originHeader = request.headers.get('origin') ?? '';
   const isHttps =
-    request.headers.get('x-forwarded-proto') === 'https' ||
-    request.url.startsWith('https://');
+    forwardedProto === 'https' ||
+    request.url.startsWith('https://') ||
+    originHeader.startsWith('https://');
   const maxAge = clear ? 0 : SESSION_TTL_SECONDS;
   const value = clear ? '' : encodeURIComponent(userId ? userId + '.' + token : token);
   const parts = [
@@ -494,7 +501,7 @@ export function buildSetSessionCookie(
     `Max-Age=${maxAge}`,
   ];
   if (isHttps) {
-    parts.push('Secure', 'SameSite=Lax', 'Partitioned');
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
   } else {
     parts.push('SameSite=Lax');
   }
