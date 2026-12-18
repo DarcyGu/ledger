@@ -396,3 +396,51 @@ test('preview generation failures stay on the server without returning error pay
   assert.equal(serverErrors.length, 1);
   assert.match(String(serverErrors[0][0]), /Preview generation failed/);
 });
+
+test('daily preview accepts proxied Cloud Function http request.url when forwarded host matches test site', async t => {
+  const origin = 'https://ledger-45ghsawf.edgeone.dev';
+  const env = { UPSTASH_REDIS_REST_URL: 'https://redis.invalid', UPSTASH_REDIS_REST_TOKEN: 'mock', PET_GEMINI_API_KEY: 'mock' };
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T18:00:00Z') });
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const data = JSON.parse(String(init.body));
+    if (url.endsWith('/pipeline')) {
+      return Response.json([{ result: JSON.stringify({ userId: 'b' }) },
+        { result: JSON.stringify({ id: 'b', username: 'test', partnerId: 'a' }) }]);
+    }
+    if (url === env.UPSTASH_REDIS_REST_URL) {
+      if (data[0] === 'SET') return Response.json({ result: 'OK' });
+      return Response.json({ result: [JSON.stringify({ name: '小瑶' }), 'test1', 'test', [], []] });
+    }
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
+      { text: '阿甲和阿乙昨天都还没记账，本喵等你们补账啦！' },
+    ] } }] });
+  });
+
+  const proxiedOk = await preview({
+    request: new Request('http://127.0.0.1:9000/api/chat/daily-preview', {
+      method: 'POST',
+      headers: {
+        origin,
+        'x-forwarded-host': 'ledger-45ghsawf.edgeone.dev',
+        'x-requested-with': 'fetch',
+        cookie: 'daxi_session=b.' + 'z'.repeat(43),
+      },
+    }),
+    env,
+  });
+  assert.equal(proxiedOk.status, 200);
+
+  const spoofedOrigin = await preview({
+    request: new Request('http://127.0.0.1:9000/api/chat/daily-preview', {
+      method: 'POST',
+      headers: {
+        origin: 'https://evil.invalid',
+        'x-forwarded-host': 'ledger-45ghsawf.edgeone.dev',
+        'x-requested-with': 'fetch',
+        cookie: 'daxi_session=b.' + 'z'.repeat(43),
+      },
+    }),
+    env,
+  });
+  assert.equal(spoofedOrigin.status, 403);
+});
