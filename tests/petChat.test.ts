@@ -10,10 +10,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
-  ChatModal, computeChatSwipeVisuals, computeUnreadChatState,
+  ChatModal, computeAnchoredScrollTop, computeChatSwipeVisuals, computeUnreadChatState,
   isChatSwipeDismissTrigger, isTapToDismissKeyboard, petExitNotices, petReplyStaggerMs,
   resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
   shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard, shouldLockChatSwipe,
+  shouldLockVerticalKeyboardDismiss,
 } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
 import {
@@ -1091,6 +1092,21 @@ test('chat keyboard force-scroll only triggers on open transition and tap-dismis
   assert.equal(shouldDismissKeyboardOnDrag({ startX: 100, startY: 200, currentX: 100, currentY: 208, hasSelection: false }), false);
   assert.equal(shouldDismissKeyboardOnDrag({ startX: 100, startY: 200, currentX: 100, currentY: 209, hasSelection: false }), true);
   assert.equal(shouldDismissKeyboardOnDrag({ startX: 100, startY: 200, currentX: 100, currentY: 230, hasSelection: true }), false);
+
+  // Vertical keyboard-dismiss locks only vertical drags without active selection, sparing right-swipes.
+  assert.equal(shouldLockVerticalKeyboardDismiss(0, 8, false), false);
+  assert.equal(shouldLockVerticalKeyboardDismiss(2, 12, false), true);
+  assert.equal(shouldLockVerticalKeyboardDismiss(2, -12, false), true);
+  assert.equal(shouldLockVerticalKeyboardDismiss(20, 5, false), false);
+  assert.equal(shouldLockVerticalKeyboardDismiss(0, 20, true), false);
+
+  // Anchored collapse keeps distance from bottom fixed as clientHeight grows with closing keyboard.
+  assert.equal(computeAnchoredScrollTop(1500, 330, 0), 1170);
+  assert.equal(computeAnchoredScrollTop(1500, 720, 0), 780);
+  assert.equal(computeAnchoredScrollTop(1500, 330, 250), 920);
+  assert.equal(computeAnchoredScrollTop(1500, 720, 250), 530);
+  assert.equal(computeAnchoredScrollTop(500, 720, 100), 0);
+  assert.equal(computeAnchoredScrollTop(1500, 720, 2000), 0);
 });
 
 

@@ -146,6 +146,24 @@ export function shouldDismissKeyboardOnDrag(params: {
   if (params.hasSelection) return false;
   return Math.hypot(params.currentX - params.startX, params.currentY - params.startY) > 8;
 }
+
+export function shouldLockVerticalKeyboardDismiss(
+  dx: number,
+  dy: number,
+  hasSelection: boolean,
+): boolean {
+  if (hasSelection) return false;
+  return Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx);
+}
+
+export function computeAnchoredScrollTop(
+  scrollHeight: number,
+  clientHeight: number,
+  distanceFromBottom: number,
+): number {
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  return Math.min(maxScroll, Math.max(0, maxScroll - Math.max(0, distanceFromBottom)));
+}
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -221,7 +239,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const isClosingRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
   const snapTimerRef = useRef<number | null>(null);
-  const [viewport, setViewport] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(null);
+  const [viewport, setViewport] = useState<{
+    top: number;
+    height: number;
+    keyboardOpen: boolean;
+    trackingCollapse?: boolean;
+  } | null>(null);
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
 
   const clearSwipeInlineStyles = (el: HTMLElement) => {
     el.style.transform = '';
@@ -579,7 +604,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const hasReachedUnreadRef = useRef(false);
   const prevKeyboardOpenRef = useRef(false);
   const feedTapStartRef = useRef<{ x: number; y: number } | null>(null);
-  const feedTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const collapseAnchorRef = useRef<{
+    distanceFromBottom: number;
+    active: boolean;
+    deadline: number;
+  } | null>(null);
   const forcePinTimersRef = useRef<number[]>([]);
   const forcePinRafRef = useRef<number | null>(null);
   const skipNextFocusSnapRef = useRef(false);
@@ -663,8 +692,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     scrollToFirstUnread(true);
   };
 
+  const applyCollapseAnchor = () => {
+    const anchor = collapseAnchorRef.current;
+    const el = scrollRef.current;
+    if (!anchor?.active || !el) return false;
+    if (Date.now() > anchor.deadline) {
+      collapseAnchorRef.current = null;
+      return false;
+    }
+    const target = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, anchor.distanceFromBottom);
+    el.scrollTop = target;
+    handleScroll();
+    return true;
+  };
+
+  const captureCollapseAnchor = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (collapseAnchorRef.current?.active && Date.now() <= collapseAnchorRef.current.deadline) return;
+    const distanceFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+    collapseAnchorRef.current = {
+      distanceFromBottom,
+      active: true,
+      deadline: Date.now() + 900,
+    };
+  };
+
   const forceScrollToBottom = () => {
     clearForcePinTimers();
+    collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
     isNearBottomRef.current = true;
     scrollToBottom(false);
@@ -685,6 +741,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleInputFocus = () => {
+    collapseAnchorRef.current = null;
     if (skipNextFocusSnapRef.current) {
       skipNextFocusSnapRef.current = false;
       isNearBottomRef.current = true;
@@ -699,43 +756,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
 
-  const dismissComposerFocus = () => {
+  const dismissComposerFocus = (anchorForKeyboardCollapse = false) => {
     const input = inputRef.current;
-    if (!input || document.activeElement !== input) return;
+    const isFocused = Boolean(input && document.activeElement === input);
+    if (anchorForKeyboardCollapse && (viewportRef.current?.keyboardOpen || isFocused)) {
+      captureCollapseAnchor();
+    }
+    if (!input || !isFocused) return;
     setPicking(false);
     input.blur();
-  };
-
-  const handleFeedTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    clearForcePinTimers();
-    if (e.touches.length !== 1) {
-      feedTouchStartRef.current = null;
-      return;
-    }
-    const t = e.touches[0];
-    feedTouchStartRef.current = { x: t.clientX, y: t.clientY };
-  };
-
-  const handleFeedTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    const start = feedTouchStartRef.current;
-    if (!start || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const hasSelection = Boolean(window.getSelection?.()?.toString().length);
-    if (shouldDismissKeyboardOnDrag({
-      startX: start.x,
-      startY: start.y,
-      currentX: t.clientX,
-      currentY: t.clientY,
-      hasSelection,
-    })) {
-      feedTouchStartRef.current = null;
-      dismissComposerFocus();
-    }
-  };
-
-  const handleFeedWheel = () => {
-    clearForcePinTimers();
-    dismissComposerFocus();
   };
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -762,7 +791,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       isInteractiveTarget,
     })) {
       if (isInteractiveTarget || hasSelection) return;
-      dismissComposerFocus();
+      dismissComposerFocus(Boolean(viewportRef.current?.keyboardOpen));
     }
   };
 
@@ -813,12 +842,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (window.innerHeight > maxHeight || Math.abs(window.innerWidth - vv.width) > 120) {
         maxHeight = Math.max(window.innerHeight, vv.height);
       }
-      const keyboardOpen = maxHeight - vv.height > 120;
+      const keyboardGap = Math.max(0, maxHeight - vv.height);
+      const keyboardOpen = keyboardGap > 120;
       const isZoomed = typeof vv.scale === 'number' && vv.scale > 1.01;
+      const anchor = collapseAnchorRef.current;
+      const trackingCollapse = Boolean(anchor?.active && Date.now() <= anchor.deadline && keyboardGap > 4);
       setViewport({
-        top: keyboardOpen || isZoomed ? Math.max(0, Math.round(vv.offsetTop)) : 0,
+        top: keyboardOpen || trackingCollapse || isZoomed ? Math.max(0, Math.round(vv.offsetTop)) : 0,
         height: Math.max(0, Math.round(vv.height)),
         keyboardOpen,
+        trackingCollapse,
       });
     };
     syncViewport();
@@ -834,13 +867,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
   }, [isOpen]);
 
-  // Keep the latest message visible above the composer when the iOS keyboard opens or images finish loading.
+  // Keep the latest message visible above the composer when the iOS keyboard opens or images finish loading,
+  // and keep messages gliding down with the closing keyboard like WeChat.
   useEffect(() => {
     if (!isOpen) return;
     const scrollEl = scrollRef.current;
     const contentEl = contentRef.current;
     if (!scrollEl || !contentEl || typeof ResizeObserver === 'undefined') return;
     const keepPinned = () => {
+      if (applyCollapseAnchor()) return;
       if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
         scrollToBottom(false);
         handleScroll();
@@ -851,6 +886,91 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     ro.observe(contentEl);
     return () => ro.disconnect();
   }, [isOpen]);
+
+  // Non-passive scroll-area listeners: block finger-scroll during keyboard dismissal so messages
+  // glide down with the collapsing keyboard instead of following the finger (WeChat-style).
+  useEffect(() => {
+    if (!isOpen) return;
+    const el = scrollRef.current;
+    if (!el) return;
+
+    type DragState = {
+      startX: number;
+      startY: number;
+      mode: 'undecided' | 'dismiss-keyboard' | 'scroll' | 'horizontal';
+    };
+    let drag: DragState | null = null;
+
+    const onTouchStart = (e: TouchEvent) => {
+      clearForcePinTimers();
+      if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
+        collapseAnchorRef.current = null;
+      }
+      if (e.touches.length !== 1) {
+        drag = null;
+        return;
+      }
+      const t = e.touches[0];
+      drag = { startX: t.clientX, startY: t.clientY, mode: 'undecided' };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!drag || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - drag.startX;
+      const dy = t.clientY - drag.startY;
+      if (drag.mode === 'undecided') {
+        if (dx > 8 && dx > Math.abs(dy) * 1.35) {
+          drag.mode = 'horizontal';
+          return;
+        }
+        const hasSelection = Boolean(window.getSelection?.()?.toString().length);
+        if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
+        const isSoftKeyboardUp = Boolean(viewportRef.current?.keyboardOpen || viewportRef.current?.trackingCollapse);
+        if (isSoftKeyboardUp) {
+          drag.mode = 'dismiss-keyboard';
+          if (e.cancelable) e.preventDefault();
+          dismissComposerFocus(true);
+        } else {
+          drag.mode = 'scroll';
+          dismissComposerFocus(false);
+        }
+        return;
+      }
+      if (drag.mode === 'dismiss-keyboard') {
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+
+    const resetDrag = () => {
+      drag = null;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      clearForcePinTimers();
+      const isSoftKeyboardUp = Boolean(viewportRef.current?.keyboardOpen || viewportRef.current?.trackingCollapse);
+      if (isSoftKeyboardUp) {
+        if (e.cancelable) e.preventDefault();
+        dismissComposerFocus(true);
+      } else {
+        dismissComposerFocus(false);
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', resetDrag, { passive: true });
+    el.addEventListener('touchcancel', resetDrag, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', resetDrag);
+      el.removeEventListener('touchcancel', resetDrag);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [isOpen, clearForcePinTimers]);
 
   React.useLayoutEffect(() => {
     if (!isOpen) {
@@ -903,16 +1023,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!isOpen) {
       prevKeyboardOpenRef.current = false;
       feedTapStartRef.current = null;
-      feedTouchStartRef.current = null;
+      collapseAnchorRef.current = null;
       clearForcePinTimers();
       return;
     }
     const keyboardOpen = Boolean(viewport?.keyboardOpen);
+    const trackingCollapse = Boolean(viewport?.trackingCollapse);
     const keyboardJustOpened = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
     prevKeyboardOpenRef.current = keyboardOpen;
 
     if (keyboardJustOpened) {
       forceScrollToBottom();
+      return;
+    }
+    if (collapseAnchorRef.current?.active) {
+      applyCollapseAnchor();
+      if (!keyboardOpen && !trackingCollapse) {
+        collapseAnchorRef.current = null;
+      }
       return;
     }
     if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
@@ -921,7 +1049,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       handleScroll();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, clearForcePinTimers]);
+  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -966,7 +1094,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       ref={sectionRef}
       className="fs-exclude w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-hidden"
       style={
-        viewport && (viewport.keyboardOpen || viewport.top > 0)
+        viewport && (viewport.keyboardOpen || viewport.trackingCollapse || viewport.top > 0)
           ? {
               flex: 'none',
               height: `${viewport.height}px`,
@@ -1020,11 +1148,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             <div
               ref={scrollRef}
               onScroll={handleScroll}
-              onTouchStart={handleFeedTouchStart}
-              onTouchMove={handleFeedTouchMove}
-              onTouchEnd={() => { feedTouchStartRef.current = null; }}
-              onTouchCancel={() => { feedTouchStartRef.current = null; }}
-              onWheel={handleFeedWheel}
               onPointerDown={handleFeedPointerDown}
               onPointerCancel={() => { feedTapStartRef.current = null; }}
               onClick={handleFeedClick}
@@ -1200,33 +1323,36 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   ))}
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                {petName && (
-                  <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
-                    onClick={() => insertMention(petName, true)}
-                    className="flex max-w-[43%] items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
-                    <PetFace small /><span className="truncate">@{petName}</span>
+              {!viewport?.keyboardOpen && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                  {petName && (
+                    <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
+                      onClick={() => insertMention(petName, true)}
+                      className="flex max-w-[43%] items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
+                      <PetFace small /><span className="truncate">@{petName}</span>
+                    </button>
+                  )}
+                  <button type="button" aria-label="快捷记账" onPointerDown={e => e.preventDefault()}
+                    onClick={insertBookingPrefix}
+                    className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-2 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
+                    <span className="size-6 rounded-full bg-emerald-400/15 flex items-center justify-center shrink-0">
+                      <ReceiptText className="size-3.5 text-emerald-200" />
+                    </span>
+                    <span>记账</span>
                   </button>
-                )}
-                <button type="button" aria-label="快捷记账" onPointerDown={e => e.preventDefault()}
-                  onClick={insertBookingPrefix}
-                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-2 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
-                  <span className="size-6 rounded-full bg-emerald-400/15 flex items-center justify-center shrink-0">
-                    <ReceiptText className="size-3.5 text-emerald-200" />
-                  </span>
-                  <span>记账</span>
-                </button>
-                {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
-                  : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
-                  : !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
-                  : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
-                  : null}
-              </div>
+                  {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
+                    : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
+                    : !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
+                    : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
+                    : null}
+                </div>
+              )}
               <form onSubmit={handleSubmit} className="flex items-end gap-2">
                 <textarea
                   ref={inputRef}
                   rows={1}
                   maxLength={500}
+                  enterKeyHint="send"
                   value={draftText}
                   onChange={e => {
                     setDraftText(e.target.value);
