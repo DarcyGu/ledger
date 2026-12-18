@@ -98,13 +98,13 @@ test('Gemini gets pseudonyms only, aliases are restored after cleaning the singl
   assert.match(hitUrl, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
   assert.doesNotMatch(JSON.stringify(request), /阿青|小满|pet:a:b/);
   assert.equal(request.generationConfig.maxOutputTokens, 2048);
-  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(request.generationConfig.thinkingConfig.thinkingLevel, 'medium');
   assert.equal(request.generationConfig.temperature, undefined);
   assert.equal(result.source, 'gemini');
   assert.equal(result.text, '阿青的咖啡把预算挤爆了， 小满没花钱，蹭蹭你的好运！');
 });
 
-test('catComment uses hydrogen high first and falls back to flash lite high when out of quota', async t => {
+test('catComment uses hydrogen medium first and falls back to flash lite high on quota or timeout', async t => {
   const hits: Array<{ url: string; body: any }> = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     hits.push({ url, body: JSON.parse(String(init.body)) });
@@ -129,12 +129,39 @@ test('catComment uses hydrogen high first and falls back to flash lite high when
   assert.equal(hits.length, 2);
   assert.match(hits[0].url, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
   assert.match(hits[1].url, new RegExp(`/models/${DAILY_FALLBACK_MODEL}:generateContent$`));
-  assert.equal(hits[0].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(hits[0].body.generationConfig.thinkingConfig.thinkingLevel, 'medium');
   assert.equal(hits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
   assert.equal(hits[0].body.generationConfig.temperature, undefined);
   assert.equal(hits[1].body.generationConfig.temperature, undefined);
   assert.equal(result.source, 'gemini');
   assert.match(result.text, /^阿青.*小满/);
+
+  // Primary timeout should immediately fall back to flash-lite high without wasting retry attempts on hydrogen.
+  const timeoutHits: Array<{ url: string; body: any }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    timeoutHits.push({ url, body: JSON.parse(String(init.body)) });
+    if (timeoutHits.length === 1) {
+      return new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(new Error('timeout')));
+      });
+    }
+    return Response.json({
+      candidates: [{
+        finishReason: 'STOP',
+        content: { parts: [{ text: '阿甲的咖啡稍微超了一点，阿乙没花钱真稳，今晚谁先给我加餐呀？' }] },
+      }],
+    });
+  });
+  const timeoutResult = await catComment('test-key', date, pair, names, [spent, none], {
+    maxAttempts: 3,
+    retryDelayMs: 5000,
+    timeoutMs: 1000,
+  });
+  assert.equal(timeoutHits.length, 2);
+  assert.match(timeoutHits[0].url, new RegExp(`/models/${DAILY_PRIMARY_MODEL}:generateContent$`));
+  assert.match(timeoutHits[1].url, new RegExp(`/models/${DAILY_FALLBACK_MODEL}:generateContent$`));
+  assert.equal(timeoutHits[1].body.generationConfig.thinkingConfig.thinkingLevel, 'high');
+  assert.equal(timeoutResult.source, 'gemini');
 });
 
 test('missing or unauthorized keys fail fast without fallback or extra retries', async t => {

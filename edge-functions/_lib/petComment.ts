@@ -63,7 +63,14 @@ export function voice(date: string, pair: string) {
   return { angle: angles[i % angles.length], style };
 }
 
-export function prompt(date: string, pair: string, days: [Day, Day]) {
+export const DAILY_PRIMARY_MODEL = 'gemini-4-hydrogen';
+export const DAILY_PRIMARY_THINKING = 'medium' as const;
+export const DAILY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+export const DAILY_FALLBACK_THINKING = 'high' as const;
+
+type DailyThinkingLevel = 'low' | 'medium' | 'high';
+
+export function prompt(date: string, pair: string, days: [Day, Day], thinkingLevel: DailyThinkingLevel = DAILY_PRIMARY_THINKING) {
   const { angle } = voice(date, pair);
   const system = [
     '你是两个人共同养的暹罗猫，可用第一人称、“本喵”或猫咪视角说话。用自然的中文在双人聊天里点评昨天的消费，像家里真的有只猫在翻账本。',
@@ -87,12 +94,9 @@ export function prompt(date: string, pair: string, days: [Day, Day]) {
   return {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: JSON.stringify({ 昨天: date, 账本: data }) }] }],
-    generationConfig: { thinkingConfig: { thinkingLevel: 'high' }, maxOutputTokens: 2048 },
+    generationConfig: { thinkingConfig: { thinkingLevel }, maxOutputTokens: 2048 },
   };
 }
-
-export const DAILY_PRIMARY_MODEL = 'gemini-4-hydrogen';
-export const DAILY_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 function isHardQuotaError(raw: string): boolean {
   return /exceeded your current quota|billing|quota.*exceeded|limit:\s*0|free_tier/i.test(raw);
@@ -130,13 +134,16 @@ export async function catComment(
   }
   const maxAttempts = Math.max(1, Math.min(5, options.maxAttempts ?? 3));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
-  const timeoutMs = Math.max(1000, options.timeoutMs ?? 30000);
+  const timeoutMs = Math.max(1000, options.timeoutMs ?? 25000);
 
   let activeModel: string = DAILY_PRIMARY_MODEL;
+  let activeThinking: DailyThinkingLevel = DAILY_PRIMARY_THINKING;
   let usedFallback = false;
   let lastReason = 'invalid_output';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const attemptModel = activeModel;
+    const attemptThinking = activeThinking;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const start = Date.now();
@@ -145,11 +152,11 @@ export async function catComment(
     let switchImmediately = false;
 
     try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${attemptModel}:generateContent`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(prompt(date, pair, days)),
+        body: JSON.stringify(prompt(date, pair, days, attemptThinking)),
       });
       if (response.ok) {
         const candidate = (await response.json()).candidates?.[0];
@@ -165,6 +172,7 @@ export async function catComment(
         if (response.status === 429 && !usedFallback) {
           usedFallback = true;
           activeModel = DAILY_FALLBACK_MODEL;
+          activeThinking = DAILY_FALLBACK_THINKING;
           const errBody = await response.text().catch(() => '');
           if (isHardQuotaError(errBody)) {
             switchImmediately = true;
@@ -175,14 +183,20 @@ export async function catComment(
       }
     } catch {
       reason = controller.signal.aborted ? 'timeout' : 'request_failed';
+      if (reason === 'timeout' && !usedFallback) {
+        usedFallback = true;
+        activeModel = DAILY_FALLBACK_MODEL;
+        activeThinking = DAILY_FALLBACK_THINKING;
+        switchImmediately = true;
+      }
     } finally {
       clearTimeout(timeout);
     }
 
     lastReason = reason;
-    console.warn('[pet-daily] Gemini attempt failed', attempt + '/' + maxAttempts, reason, Date.now() - start, 'ms');
+    console.warn('[pet-daily] Gemini attempt failed', attempt + '/' + maxAttempts, reason, Date.now() - start, 'ms', attemptModel, attemptThinking);
     if (switchImmediately) {
-      // Hard quota on primary model: give the fallback model a full fresh attempt immediately.
+      // Primary model out of quota or timed out: give the fallback model a fresh attempt immediately.
       if (attempt >= maxAttempts) {
         attempt--;
         switchImmediately = false;
