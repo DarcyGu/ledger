@@ -1,6 +1,7 @@
 // Shared with the composer. Only the server decides whether to commit an entry.
 export const PET_IDLE_MS = 10 * 60 * 1000;
-export const PET_REPLY_MS = 35000;
+// Allow a previous generation, a full batch and recovery after a lost lease.
+export const PET_REPLY_MS = 100_000;
 
 export function addressPet(text: string, pet: string, partner: string) {
   const token = (name: string) => {

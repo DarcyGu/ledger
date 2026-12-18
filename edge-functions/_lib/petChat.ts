@@ -1,6 +1,6 @@
 import {
   authenticateUpstashRequest, authorizeRoom, chatReadKey, chatRoomKey, expensesHashKey,
-  jsonResponse, petRoomKey, readEnv, redisCmd, sessionKey, sessionLookup, sha256Hex, userKeyById,
+  jsonResponse, petQueueKeys, petRoomKey, readEnv, redisCmd, sessionKey, sessionLookup, sha256Hex, userKeyById,
   validateChatMessagePayload, validateExpensePayload, type ChatMessageRecord, type EdgeRequestContext, type UpstashConfig, type UpstashEnv,
 } from './upstashLedger.ts';
 import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, getUserRealtimeTopic, runInBackground } from './supabaseRealtime.ts';
@@ -9,8 +9,8 @@ import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
 import { petSenderId, sanitizeSharedPetState } from './petConfig.ts';
 import { addressPet, isExplicitBookingCommand, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
 import {
-  askPet, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
-  type Fact, type ForgetTopic, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
+  askPetTurns, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
+  type PetAnswer, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
 } from './petChatAI.ts';
 import { actionGuidance } from './petChatPolicy.ts';
 import { petModelKey } from './petDaily.ts';
@@ -19,16 +19,17 @@ const readPair = authorizeRoom + `
   return {'ok', me.username, partner.username, room}
 `;
 
-// Lost realtime notifications should cost one round trip and at most one
-// message, even for a full room with two large profile photos.
+// IDs stay in the queue until their answers and memory changes commit together.
+// A short-lived lease serializes workers, even across different edge nodes.
 const checkReply = authorizeRoom + `
-  local current = redis.call('GET', KEYS[6])
-  if current == ARGV[3] then return {'pending'} end
-  if current == 'failed:' .. ARGV[3] then return {'failed'} end
-  local failPrefix = 'failed:' .. ARGV[3] .. ':'
-  if current and string.sub(current, 1, #failPrefix) == failPrefix then
-    return {'failed', string.sub(current, #failPrefix + 1)}
+  if redis.call('HEXISTS', KEYS[7], ARGV[3]) == 1 then
+    if redis.call('EXISTS', KEYS[6]) == 0 then
+      return {'wake', me.username, partner.username}
+    end
+    return {'pending'}
   end
+  local failure = redis.call('HGET', KEYS[8], ARGV[3])
+  if failure then return {'failed', failure} end
   local matching = {}
   for _, raw in ipairs(redis.call('LRANGE', KEYS[5], -100, -1)) do
     if string.find(raw, ARGV[3], 1, true) then
@@ -44,7 +45,7 @@ const checkReply = authorizeRoom + `
   return {'stale'}
 `;
 
-export async function getPetReply(cfg: UpstashConfig, request: Request, query: URLSearchParams) {
+export async function getPetReply(cfg: UpstashConfig, request: Request, query: URLSearchParams, ctx?: EdgeRequestContext) {
   const lookup = await sessionLookup(request);
   if (!lookup) return denied('unauthorized');
   const uid = lookup.hint || request.headers.get('x-ledger-user');
@@ -53,9 +54,19 @@ export async function getPetReply(cfg: UpstashConfig, request: Request, query: U
   if (!uid || !pid || !id || !/^[\w-]{1,64}$/.test(uid) || !/^[\w-]{1,64}$/.test(pid) ||
       !/^msg-[\da-f-]{36}$/.test(id)) return jsonResponse({ error: '无效的消息' }, 400);
   const room = chatRoomKey(uid, pid);
-  const [state, raw] = await redisCmd<string[]>(cfg, 'EVAL', checkReply, 6, sessionKey(lookup.tokenHash),
-    userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid), room, room + ':pending',
+  const [state, raw, partnerName] = await redisCmd<string[]>(cfg, 'EVAL', checkReply, 8, sessionKey(lookup.tokenHash),
+    userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid), room, room + ':pending', ...petQueueKeys(room).slice(1),
     uid, pid, id, petSenderId(uid, pid));
+  if (state === 'wake') {
+    // Recover an interrupted dispatch or expired worker. The signed wakeup
+    // cannot add a turn or supply its text. Only Redis supplies queued inputs.
+    if (ctx) runInBackground(ctx, () => dispatchPetReply(cfg, ctx, {
+      tokenHash: lookup.tokenHash, me: { id: uid, username: raw }, partner: { id: pid, username: partnerName },
+      input: { id, senderId: uid, senderName: raw, isMine: true, createdAt: new Date().toISOString() },
+      question: '', day: new Date().toISOString().slice(0, 10),
+    }));
+    return jsonResponse({ state: 'pending', reply: null, replies: [] }, 200);
+  }
   if (state === 'unauthorized' || state === 'unpaired') return denied(state);
   if (state === 'failed') {
     return jsonResponse({ state, ...(raw ? { reason: raw } : {}), reply: null, replies: [] }, 200);
@@ -85,17 +96,24 @@ const send = authorizeRoom + `
   local receipt = data.bookingReceipt or (talk and data.talkReceipt) or nil
   local item = data.message
   if active and data.stop then
-    redis.call('DEL', KEYS[6], KEYS[7])
+    redis.call('DEL', KEYS[6], KEYS[7], KEYS[12], KEYS[13])
     item.petUntil = 0
   elseif active then
     item.petUntil = data.untilMs
     redis.call('SET', KEYS[6], data.untilMs, 'PX', data.idle)
     if talk and not receipt then
       item.petPending = true
-      redis.call('SET', KEYS[7], item.id, 'EX', 45)
+      redis.call('RPUSH', KEYS[12], item.id)
+      redis.call('HSET', KEYS[13], item.id, cjson.encode({
+        id=item.id, senderId=item.senderId, createdAt=item.createdAt, question=data.question,
+        day=data.day, sessionKey=KEYS[1], petName=ARGV[3]
+      }))
+      redis.call('PEXPIRE', KEYS[12], data.idle)
+      redis.call('PEXPIRE', KEYS[13], data.idle)
     end
   end
   local res = {message=item, digest=data.digest}
+  if item.petPending and redis.call('EXISTS', KEYS[7]) == 1 then res.busy = true end
   if data.bookingReceipt then
     if data.expenses then
       local date = data.expenses[1].date
@@ -118,7 +136,7 @@ const send = authorizeRoom + `
     res.reply = data.bookingReceipt
   elseif talk and data.talkReceipt then
     if data.clear then
-      redis.call('DEL', KEYS[10], KEYS[7])
+      redis.call('DEL', KEYS[10], KEYS[7], KEYS[12], KEYS[13])
       redis.call('HSET', KEYS[10], '_cutoff', data.now)
     end
     res.reply = data.talkReceipt
@@ -175,7 +193,7 @@ const readContext = authorizeRoom + `
   return {'ok', room, redis.call('LRANGE',KEYS[5],-80,-1), aData[1], bData[1],
     redis.call('HVALS',KEYS[9]), redis.call('HVALS',KEYS[10]),
     redis.call('HGET',KEYS[9],'_cutoff') or '0', redis.call('HGET',KEYS[10],'_cutoff') or '0',
-    aData[2], bData[2]}
+    aData[2], bData[2], redis.call('HVALS',KEYS[11]), redis.call('HKEYS',KEYS[12])}
 `;
 
 const queryLedgerLua = authorizeRoom + `
@@ -221,46 +239,84 @@ const queryLedgerLua = authorizeRoom + `
   return {'ok', aRes, bRes}
 `;
 
-// If two people send at once, only the latest generation may publish. It
-// has both messages in context. Never post after unpairing or stopping.
+type QueuedTurn = {
+  id: string;
+  senderId: string;
+  createdAt: string;
+  question: string;
+  day: string;
+  sessionKey: string;
+  petName: string;
+};
+
+// Group only matching local dates so that "today" is correct on either side
+// of midnight. The batch size bounds one Gemini call, never the number of bubbles.
+const claimTurns = authorizeRoom + `
+  if room == '' or redis.call('EXISTS', KEYS[5]) == 1 then return {'idle'} end
+  local turns = {}
+  local day = nil
+  while #turns < 6 do
+    local id = redis.call('LINDEX', KEYS[6], #turns)
+    if not id then break end
+    local raw = redis.call('HGET', KEYS[7], id)
+    local turn = raw and cjson.decode(raw)
+    local auth = turn and redis.call('GET', turn.sessionKey)
+    if not auth or cjson.decode(auth).userId ~= turn.senderId or turn.petName ~= cjson.decode(room).name then
+      if #turns > 0 then break end
+      redis.call('LPOP', KEYS[6])
+      redis.call('HDEL', KEYS[7], id)
+    else
+      if day and day ~= turn.day then break end
+      day = turn.day
+      table.insert(turns, turn)
+    end
+  end
+  if #turns == 0 then return {'idle'} end
+  redis.call('SET', KEYS[5], ARGV[3], 'EX', 40)
+  return {'ok', cjson.encode(turns), me.username, partner.username}
+`;
+
+// Commit only the claimed FIFO prefix. Later arrivals remain queued. A stopped
+// chat, lost lease or duplicate Cloud Function cannot publish an old result.
 const commitReply = authorizeRoom + `
   if room == '' or redis.call('GET',KEYS[6]) ~= ARGV[3] then return {'stale'} end
   if cjson.decode(room).name ~= ARGV[4] then return {'stale'} end
-  if ARGV[7] and ARGV[7] ~= '' then
-    for _, rem in ipairs(cjson.decode(ARGV[7])) do
-      if rem.target == 'partner' then
-        redis.call('HDEL', KEYS[8], rem.topic)
-      else
-        redis.call('HDEL', KEYS[7], rem.topic)
-      end
-    end
+  local answers = cjson.decode(ARGV[5])
+  for i, answer in ipairs(answers) do
+    if redis.call('LINDEX', KEYS[10], i-1) ~= answer.id then return {'stale'} end
+    local turn = cjson.decode(redis.call('HGET', KEYS[11], answer.id))
+    local auth = redis.call('GET', turn.sessionKey)
+    if not auth or cjson.decode(auth).userId ~= turn.senderId then return {'stale'} end
   end
-  for _, fact in ipairs(cjson.decode(ARGV[6])) do
-    local row = cjson.encode({ topic = fact.topic, quote = fact.quote, at = fact.at })
-    if fact.target == 'partner' then
-      redis.call('HSET', KEYS[8], fact.topic, row)
-    elseif fact.target == 'shared' then
-      redis.call('HSET', KEYS[7], fact.topic, row)
-      redis.call('HSET', KEYS[8], fact.topic, row)
-    else
-      redis.call('HSET', KEYS[7], fact.topic, row)
+  local function archive(target)
+    if target == 'partner' then return KEYS[8] end
+    if target == 'shared' then return KEYS[9] end
+    return KEYS[7]
+  end
+  for _, answer in ipairs(answers) do
+    for _, rem in ipairs(answer.forgetTopics) do
+      redis.call('HDEL', archive(rem.target), rem.topic)
     end
+    for _, fact in ipairs(answer.facts) do
+      local row = cjson.encode({topic=fact.topic, quote=fact.quote, at=fact.at, sourceId=answer.senderId})
+      redis.call('HSET', archive(fact.target), fact.topic, row)
+    end
+    for _, msg in ipairs(answer.messages) do redis.call('RPUSH', KEYS[5], cjson.encode(msg)) end
+    if answer.failure then
+      redis.call('HSET', KEYS[12], answer.id, answer.failure)
+      redis.call('EXPIRE', KEYS[12], 120)
+    end
+    redis.call('LPOP', KEYS[10])
+    redis.call('HDEL', KEYS[11], answer.id)
   end
   redis.call('DEL',KEYS[6])
-  local payload = cjson.decode(ARGV[5])
-  if type(payload) == 'table' and payload[1] ~= nil then
-    for _, msg in ipairs(payload) do
-      redis.call('RPUSH', KEYS[5], cjson.encode(msg))
-    end
-  else
-    redis.call('RPUSH', KEYS[5], ARGV[5])
-  end
-  return {'ok'}
+  return {'ok', redis.call('LLEN', KEYS[10])}
 `;
 
 type Person = { id: string; username: string };
 type Saved = {
   digest: string;
+  busy?: boolean;
   message: ChatMessageRecord;
   reply?: ChatMessageRecord;
   expenses?: (PetEntry & { id: string; date: string; createdAt: string })[];
@@ -344,15 +400,17 @@ function denied(status: string) {
 }
 
 async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: string[], me: Person, partner: Person,
-  input: ChatMessageRecord, question: string, day: string) {
+  turns: QueuedTurn[], lease: string) {
+  const { day, question } = turns[0];
+  const input = turns[turns.length - 1];
   const prefix = keys[4];
-  const facts = [prefix + ':memory:' + me.id, prefix + ':memory:' + partner.id];
+  const facts = [prefix + ':memory:' + me.id, prefix + ':memory:' + partner.id, prefix + ':shared-memory'];
   const bounds = getPeriodBounds(day);
-  const [status, raw, rawMessages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB] = await redisCmd<
-    [string, string, string[], string[], string[], string[], string[], string, string, LuaSums, LuaSums]>(cfg,
-    'EVAL', readContext, 10, ...keys, expensesHashKey(me.id), expensesHashKey(partner.id), ...facts,
+  const [status, raw, rawMessages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB, shared, queuedIds] = await redisCmd<
+    [string, string, string[], string[], string[], string[], string[], string, string, LuaSums, LuaSums, string[], string[]]>(cfg,
+    'EVAL', readContext, 12, ...keys, expensesHashKey(me.id), expensesHashKey(partner.id), ...facts, petQueueKeys(prefix)[1],
     // A Sydney partner can already be on the next calendar day in Beijing.
-    me.id, partner.id, input.id, localDay(Date.parse(input.createdAt), -840)!,
+    me.id, partner.id, lease, localDay(Date.parse(input.createdAt), -840)!,
     bounds.day, bounds.yesterday, bounds.weekStart, bounds.weekEnd, bounds.thisMonth, bounds.prevMonth, bounds.thisYear);
   if (status !== 'ok') return;
   const pet = sanitizeSharedPetState(JSON.parse(raw));
@@ -366,7 +424,8 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       }
     })
     .filter(r => r && typeof r === 'object');
-  const chat = decode(rawMessages).filter(m => m.id !== input.id && Date.parse(m.createdAt) > Math.max(+cutoffA, +cutoffB));
+  const pending = new Set(queuedIds);
+  const chat = decode(rawMessages).filter(m => !pending.has(m.id) && Date.parse(m.createdAt) > Math.max(+cutoffA, +cutoffB));
   const mineBills = decode(mine);
   const theirBills = decode(theirs);
   const summaries: [PeriodSummaries, PeriodSummaries] = [
@@ -387,7 +446,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       ...queryKeys,
       me.id,
       partner.id,
-      input.id,
+      lease,
       query.owner,
       query.startDate,
       query.endDate,
@@ -424,47 +483,53 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     };
   };
 
-  let result: { text: string; messages?: string[]; facts: Fact[]; forgetTopics?: ForgetTopic[] };
-  const inputTime = Date.parse(input.createdAt);
+  let results: (PetAnswer | null)[];
+  let failure = '';
   try {
-    result = await askPet(petModelKey(ctx.env ?? {}), {
+    results = await askPetTurns(petModelKey(ctx.env ?? {}), {
       pet, day, question, names: [me.username, partner.username], ids: [me.id, partner.id],
-      chat, bills: [mineBills, theirBills], memories: [decode(own), decode(other)],
-      rate, now: Number.isFinite(inputTime) ? inputTime : Date.now(), summaries, queryLedger,
-    }, inputTime);
+      chat, bills: [mineBills, theirBills], memories: [decode(own), decode(other)], sharedMemories: decode(shared),
+      queued: true, rate, now: Date.parse(input.createdAt), summaries, queryLedger,
+    }, turns.map(t => ({ id: t.id, senderId: t.senderId, question: t.question, at: Date.parse(t.createdAt) })));
   } catch (err) {
-    const code = err instanceof Error ? err.message : '';
-    if (code === 'quota_exhausted' || code === 'rate_limited') {
-      result = {
-        text: code === 'quota_exhausted'
-          ? '今天的 AI 对话额度已经用完啦，我先歇会儿，等额度恢复再找我聊吧～'
-          : '这会儿 AI 限流或额度紧张，稍微等一会再喊我试试呀～',
-        facts: [],
-        forgetTopics: [],
-      };
-    } else {
-      throw err;
+    failure = safeFailure(err);
+    console.warn('[pet-chat]', failure);
+    results = turns.map(() => null);
+    // Only one quota notice per failed batch.
+    if (failure === 'quota_exhausted' || failure === 'rate_limited') {
+      const text = failure === 'quota_exhausted'
+        ? '今天的 AI 对话额度已经用完啦，我先歇会儿，等额度恢复再找我聊吧～'
+        : '这会儿 AI 限流或额度紧张，稍微等一会再喊我试试呀～';
+      results[results.length - 1] = { text, messages: [text], facts: [], forgetTopics: [] };
     }
   }
+
   const senderId = petSenderId(me.id, partner.id);
-  const replies = result.messages && result.messages.length > 0 ? result.messages : [result.text];
-  const now = Date.now();
-  const messages = replies.map((t, idx) => ({
-    id: idx === 0 ? 'reply:' + input.id : 'reply:' + input.id + ':' + idx,
-    senderId,
-    senderName: pet.name,
-    text: t,
-    replyTo: input.id,
-    createdAt: new Date(now + idx * 50).toISOString(),
-  }));
-  const [committed] = await redisCmd<string[]>(cfg, 'EVAL', commitReply, 8, ...keys, facts[0], facts[1],
-    me.id, partner.id, input.id, pet.name, JSON.stringify(messages), JSON.stringify(result.facts),
-    JSON.stringify(result.forgetTopics ?? []));
-  if (committed !== 'ok') return;
-  await broadcastSupabaseEvents(ctx.env, {
-    topics: await getTopicsForUserAndPartner(me.id, partner.id, ctx.env),
-    event: 'chat:message', actorId: senderId, reason: 'pet:reply', extraPayload: { message: messages[0], messages },
+  let timestamp = Math.max(Date.now(), ...chat.map(m => (Date.parse(m.createdAt) || 0) + 1));
+  const answers = turns.map((turn, i) => {
+    const result = results[i];
+    return {
+      id: turn.id, senderId: turn.senderId,
+      facts: result?.facts ?? [], forgetTopics: result?.forgetTopics ?? [],
+      failure: result ? undefined : failure || 'invalid_output',
+      messages: (result?.messages ?? []).map((text, idx) => ({
+        id: 'reply:' + turn.id + (idx ? ':' + idx : ''),
+        senderId, senderName: pet.name, text, replyTo: turn.id,
+        createdAt: new Date(timestamp++).toISOString(),
+      })),
+    };
   });
+  const [committed, remaining] = await redisCmd<[string, number]>(cfg, 'EVAL', commitReply, 12,
+    ...keys, ...facts, ...petQueueKeys(prefix), me.id, partner.id, lease, pet.name, JSON.stringify(answers));
+  if (committed !== 'ok') return;
+  const messages = answers.flatMap(answer => answer.messages);
+  if (messages.length) {
+    await broadcastSupabaseEvents(ctx.env, {
+      topics: await getTopicsForUserAndPartner(me.id, partner.id, ctx.env),
+      event: 'chat:message', actorId: senderId, reason: 'pet:reply', extraPayload: { message: messages[0], messages },
+    });
+  }
+  return { remaining, failure };
 }
 
 export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContext, body: Record<string, unknown>) {
@@ -532,11 +597,11 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
     : undefined;
   const room = chatRoomKey(uid, pid);
   const pending = room + ':pending';
-  const [state, saved] = await redisCmd<string[]>(cfg, 'EVAL', send, 11, ...base, room, room + ':active', pending,
-    room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid),
+  const [state, saved] = await redisCmd<string[]>(cfg, 'EVAL', send, 13, ...base, room, room + ':active', pending,
+    room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid), ...petQueueKeys(room).slice(0, 2),
     uid, pid, pet?.name ?? '', JSON.stringify({
       message, digest, now, untilMs: now + PET_IDLE_MS, idle: PET_IDLE_MS, mentioned: address.mentioned,
-      stop, talk, expenses, clear, bookingReceipt, talkReceipt,
+      stop, talk, expenses, clear, bookingReceipt, talkReceipt, question: address.body, day: day ?? createdAt.slice(0, 10),
     }));
   if (state !== 'ok' && state !== 'replay') return denied(state);
   const result: Saved = JSON.parse(saved);
@@ -559,7 +624,7 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
         }),
       ]);
     });
-    if (sent.petPending) runInBackground(ctx, async () => {
+    if (sent.petPending && !result.busy) runInBackground(ctx, async () => {
       const job: PetReplyJobPayload = {
         tokenHash: lookup.tokenHash,
         me,
@@ -686,14 +751,9 @@ export function validatePetReplyJobPayload(raw: unknown): PetReplyJobPayload | n
   };
 }
 
-async function markPetReplyFailed(cfg: UpstashConfig, pendingKey: string, messageId: string, safeCode: string) {
-  const failValue = `failed:${messageId}:${safeCode}`;
-  await redisCmd(cfg, 'EVAL', `
-    if redis.call('GET', KEYS[1]) == ARGV[1] then
-      redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)
-    end
-    return 1
-  `, 1, pendingKey, messageId, failValue);
+function safeFailure(error: unknown) {
+  const code = error instanceof Error ? error.message : '';
+  return SAFE_ERROR_CODE_RE.test(code) ? code : 'request_failed';
 }
 
 export async function runPetReplyJob(
@@ -703,23 +763,41 @@ export async function runPetReplyJob(
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const room = chatRoomKey(job.me.id, job.partner.id);
   const pending = room + ':pending';
-  const keys = [
-    sessionKey(job.tokenHash),
-    userKeyById(job.me.id),
-    userKeyById(job.partner.id),
-    petRoomKey(job.me.id, job.partner.id),
-    room,
-    pending,
-  ];
+  const petKey = petRoomKey(job.me.id, job.partner.id);
+  const [queue, entries] = petQueueKeys(room);
+  const started = Date.now();
+  let reason = '';
   try {
-    await generate(cfg, ctx, keys, job.me, job.partner, job.input, job.question, job.day);
-    return { ok: true };
+    // Each job is just a wakeup. Always take the oldest inputs from Redis,
+    // even if the two Cloud Function requests arrived in reverse order.
+    while (true) {
+      const lease = crypto.randomUUID();
+      const [state, raw, name, otherName] = await redisCmd<string[]>(cfg, 'EVAL', claimTurns, 7,
+        sessionKey(job.tokenHash), userKeyById(job.me.id), userKeyById(job.partner.id), petKey,
+        pending, queue, entries, job.me.id, job.partner.id, lease);
+      if (state !== 'ok') break;
+      const turns = JSON.parse(raw) as QueuedTurn[];
+      const people = [{ id: job.me.id, username: name }, { id: job.partner.id, username: otherName }];
+      if (people[0].id !== turns[0].senderId) people.reverse();
+      const [me, partner] = people;
+      const keys = [turns[0].sessionKey, userKeyById(me.id), userKeyById(partner.id), petKey, room, pending];
+      const result = await generate(cfg, ctx, keys, me, partner, turns, lease);
+      if (!result) break;
+      if (result.failure) reason = result.failure;
+      if (!result.remaining) break;
+      // Leave room for a complete Gemini call within the 120s Cloud Function.
+      if (Date.now() - started > 80_000 && !shouldRunPetReplyLocally(new URL(ctx.request.url))) {
+        await dispatchPetReply(cfg, ctx, job);
+        break;
+      }
+    }
+    return reason ? { ok: false, reason } : { ok: true };
   } catch (error) {
-    const code = error instanceof Error ? error.message : '';
-    const safeCode = SAFE_ERROR_CODE_RE.test(code) ? code : 'request_failed';
-    console.warn('[pet-chat]', safeCode);
-    await markPetReplyFailed(cfg, pending, job.input.id, safeCode);
-    return { ok: false, reason: safeCode };
+    const code = safeFailure(error);
+    console.warn('[pet-chat]', code);
+    // Leave uncommitted turns for lease recovery. A late transport error
+    // must never overwrite a newer worker or an already published answer.
+    return { ok: false, reason: code };
   }
 }
 
@@ -738,7 +816,6 @@ async function dispatchPetReply(cfg: UpstashConfig, ctx: EdgeRequestContext, job
     await runPetReplyJob(cfg, ctx, job);
     return;
   }
-  const pendingKey = chatRoomKey(job.me.id, job.partner.id) + ':pending';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PET_REPLY_DISPATCH_TIMEOUT_MS);
   try {
@@ -761,7 +838,7 @@ async function dispatchPetReply(cfg: UpstashConfig, ctx: EdgeRequestContext, job
     if (!resp.ok) {
       const safeCode = `http_${resp.status}`;
       console.warn('[pet-chat] cloud dispatch failed', safeCode);
-      await markPetReplyFailed(cfg, pendingKey, job.input.id, safeCode);
+      await runPetReplyJob(cfg, ctx, job);
       return;
     }
     const contentType = resp.headers.get('content-type') ?? '';
@@ -777,7 +854,7 @@ async function dispatchPetReply(cfg: UpstashConfig, ctx: EdgeRequestContext, job
   } catch (err) {
     const safeCode = controller.signal.aborted ? 'timeout' : 'network_error';
     console.warn('[pet-chat] cloud dispatch error', safeCode, err instanceof Error ? err.name : '');
-    await markPetReplyFailed(cfg, pendingKey, job.input.id, safeCode);
+    if (!controller.signal.aborted) await runPetReplyJob(cfg, ctx, job);
   } finally {
     clearTimeout(timer);
   }

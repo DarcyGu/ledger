@@ -62,6 +62,9 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   const mentionChat = await post(a, '@小瑶 鸡排 11');
   assert.equal(mentionChat.expense, undefined);
   assert.equal(mentionChat.message.petPending, true);
+  // The @pet test above triggered one ordinary chat. Isolate its prompt.
+  assert.equal(prompts.length, 1);
+  prompts.length = 0;
   const first = await post(a, '记账 鸡排 11', 'operation-0001');
   const retry = await post(a, '记账 鸡排 11', 'operation-0001');
   assert.equal(first.expense.id, retry.expense.id);
@@ -159,11 +162,144 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   assert.equal((await post(b, '你好')).message.petPending, undefined);
   unavailable = true;
   const failed = await post(b, '@小瑶 你好');
-  assert.deepEqual(await (await poll(failed.message.id)).json(), { state: 'failed', reply: null });
+  assert.deepEqual(await (await poll(failed.message.id)).json(), { state: 'failed', reason: 'http_429', reply: null, replies: [] });
   assert.equal(JSON.parse(db('LINDEX', room, -1)).id, failed.message.id);
   unavailable = false;
   disconnect = true;
   await post(a, '@小瑶 在吗？');
   assert.equal(JSON.parse(db('LINDEX', room, -1)).senderId, a);
   await post(b, '@小瑶 饭团 8', 'operation-0002', 409);
+});
+
+test('one room drains both senders in order, handles a dropped answer and never replays a committed turn',
+  { skip: !socket, timeout: 15_000 }, async t => {
+  const db = (...args: string[]) => JSON.parse(execFileSync('redis-cli',
+    ['-2', '--json', '-s', socket!, ...args], { encoding: 'utf8' }));
+  const env = { UPSTASH_REDIS_REST_URL: 'https://test.invalid', UPSTASH_REDIS_REST_TOKEN: 'local', PET_GEMINI_API_KEY: 'local' };
+  const dad = crypto.randomUUID(), mom = crypto.randomUUID(), room = chatRoomKey(dad, mom);
+  const cookies = new Map<string, string>();
+  for (const [id, username, partnerId, role] of [[dad, '阿青', mom, '爸爸'], [mom, '小满', dad, '妈妈']]) {
+    const token = crypto.randomUUID().replaceAll('-', '') + 'x'.repeat(11);
+    cookies.set(id, 'daxi_session=' + id + '.' + token);
+    db('SET', userKeyById(id), JSON.stringify({ id, username, partnerId }));
+    db('SET', sessionKey(await sha256Hex(token)), JSON.stringify({ userId: id }));
+    db('HSET', room + ':memory:' + id, '关系', JSON.stringify({ topic: '关系', at: 1, quote: '我是你' + role }));
+  }
+  db('SET', petRoomKey(dad, mom), JSON.stringify({ name: '小瑶' }));
+  const jobs: Promise<unknown>[] = [];
+  const post = async (from: string, text: string, operationId: string = crypto.randomUUID()) => {
+    const request = new Request('https://test.invalid/api/chat', {
+      method: 'POST', headers: { cookie: cookies.get(from)!, 'x-requested-with': 'fetch' },
+      body: JSON.stringify({ text, operationId, partnerId: from === dad ? mom : dad, timezoneOffset: -480 }),
+    });
+    const res = await onRequestPost({ env, request, waitUntil: job => jobs.push(job) });
+    assert.equal(res.status, 201);
+    return res.json();
+  };
+  const poll = async (id: string) => {
+    const request = new Request('https://test.invalid/api/chat?replyTo=' + id + '&partnerId=' + mom,
+      { headers: { cookie: cookies.get(dad)! } });
+    return (await onRequestGet({ request, env, waitUntil: job => jobs.push(job) })).json();
+  };
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const cancelling = Promise.withResolvers<void>();
+  const drainCancelled = Promise.withResolvers<void>();
+  const prompts: any[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (url === env.UPSTASH_REDIS_REST_URL) return Response.json({ result: db(...body) });
+    if (!url.startsWith('https://generativelanguage.googleapis.com/')) throw Error('Unexpected fetch');
+    const prompt = JSON.parse(body.contents[0].parts[0].text);
+    prompts.push(prompt);
+    if (prompts.length === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    if (prompt.当前消息 === '以后叫我草莓') {
+      cancelling.resolve();
+      await drainCancelled.promise;
+    }
+    const row = (id: string, question: string) => ({
+      kind: 'chat', id, replies: question === '在吗' ? ['一', '二', '三', '四'] : ['回应' + question],
+      // Deliberately reverse the strawberry target to check server-side subject binding.
+      memories: question === '妈妈爱吃草莓' ? [{ topic: '饮食', quote: question, target: 'me' }] : [],
+    });
+    const answers = prompt.待回复消息?.map((item: any) => row(item.id, item.内容)).reverse();
+    if (prompts.length === 2) {
+      answers.splice(1, 1);
+      answers.push(answers[0], row('unknown', '错的'));
+    }
+    const text = JSON.stringify(answers ? { answers } : row('single', prompt.当前消息));
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] });
+  });
+
+  const first = await post(dad, '@小瑶 在吗');
+  await started.promise;
+  const second = await post(dad, '妈妈爱吃草莓', 'strawberry-00001');
+  const same = await post(dad, '妈妈爱吃草莓', 'strawberry-00001');
+  assert.equal(second.message.id, same.message.id);
+  const third = await post(mom, '爸爸爱喝咖啡');
+  const booking = await post(mom, '记账 午饭11');
+  assert.equal(booking.expense.userId, mom);
+  const fourth = await post(dad, '以后高冷一点');
+  assert.equal((await poll(first.message.id)).state, 'pending');
+  assert.equal((await poll(third.message.id)).state, 'pending');
+  assert.equal(prompts.length, 1);
+  release.resolve();
+  await Promise.all(jobs);
+
+  const rows = () => db('LRANGE', room, '0', '-1').map((row: string) => JSON.parse(row));
+  const replies = rows().filter((m: any) => m.replyTo && m.replyTo !== booking.message.id);
+  assert.deepEqual(replies.map((m: any) => m.replyTo), [
+    ...Array(4).fill(first.message.id), second.message.id, third.message.id, fourth.message.id,
+  ]);
+  assert.deepEqual(replies.slice(4).map((m: any) => m.text), ['回应妈妈爱吃草莓', '回应爸爸爱喝咖啡', '回应以后高冷一点']);
+  assert.equal(prompts.length, 3);
+  assert.deepEqual(prompts[1].待回复消息.map((m: any) => m.发言人), ['甲方(阿青·爸爸)', '乙方(小满·妈妈)', '甲方(阿青·爸爸)']);
+  assert.deepEqual(prompts[2].待回复消息.map((m: any) => m.内容), ['爸爸爱喝咖啡']);
+  assert.ok(prompts[1].刚才的聊天.some((m: any) => m.内容 === '四'));
+  assert.equal(db('LLEN', room + ':pet-queue'), 0);
+  assert.equal(db('HLEN', room + ':pet-turns'), 0);
+  assert.equal((await poll(first.message.id)).replies.length, 4);
+  assert.equal((await poll(third.message.id)).reply.text, '回应爸爸爱喝咖啡');
+  const dadArchive = room + ':memory:' + dad, momArchive = room + ':memory:' + mom;
+  assert.equal(JSON.parse(db('HGET', momArchive, '事实:饮食:草莓')).sourceId, dad);
+  assert.equal(JSON.parse(db('HGET', dadArchive, '事实:饮食:咖啡')).sourceId, mom);
+  assert.equal(db('HEXISTS', dadArchive, '事实:饮食:草莓'), 0);
+  assert.equal(db('HEXISTS', momArchive, '事实:饮食:咖啡'), 0);
+  assert.equal(JSON.parse(db('HGET', room + ':shared-memory', '人设')).sourceId, dad);
+
+  await post(mom, '我喜欢吃什么？');
+  await Promise.all(jobs);
+  const latest = prompts.at(-1);
+  assert.equal(latest.主人[0].名字, '小满');
+  assert.equal(latest.主人[0].记忆档案.find((f: any) => f.内容 === '妈妈爱吃草莓').告知者, '乙方(阿青·爸爸)');
+  assert.ok(latest.主人[1].记忆.includes('爸爸爱喝咖啡'));
+  assert.equal(latest.共同记忆[0].内容, '以后高冷一点');
+  assert.ok(!JSON.stringify(prompts).includes(dad) && !JSON.stringify(prompts).includes(mom));
+
+  // Simulate an interrupted worker and concurrent polling from two clients.
+  db('SET', room + ':pending', 'crashed');
+  const next = await post(mom, '我不爱吃草莓了');
+  db('DEL', room + ':pending');
+  await Promise.all([poll(next.message.id), poll(next.message.id)]);
+  await Promise.all(jobs);
+  assert.equal(rows().filter((m: any) => m.replyTo === next.message.id).length, 1);
+  assert.equal(JSON.parse(db('HGET', momArchive, '事实:饮食:草莓')).quote, '我不爱吃草莓了');
+  assert.equal(JSON.parse(db('HGET', momArchive, '事实:饮食:草莓')).sourceId, mom);
+
+  const cancelled = await post(mom, '以后叫我草莓');
+  await cancelling.promise;
+  const queued = await post(dad, '以后叫我咖啡');
+  await post(dad, '退出自动回复');
+  drainCancelled.resolve();
+  await Promise.all(jobs);
+  assert.equal((await poll(cancelled.message.id)).state, 'stale');
+  assert.equal((await poll(queued.message.id)).state, 'stale');
+  assert.equal(db('HEXISTS', momArchive, '称呼'), 0);
+  assert.equal(db('HEXISTS', dadArchive, '称呼'), 0);
+  assert.equal(db('EXISTS', room + ':pending', room + ':pet-queue', room + ':pet-turns'), 0);
+  assert.equal((await post(mom, '在吗')).message.petPending, undefined);
+  await Promise.all(jobs);
 });

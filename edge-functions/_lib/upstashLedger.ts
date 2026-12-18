@@ -684,7 +684,7 @@ export async function unpairUser(
 
   if (oldPartnerId) {
     const room = chatRoomKey(currentUser.id, oldPartnerId);
-    commands.push(['DEL', room + ':active', room + ':pending']);
+    commands.push(['DEL', room + ':active', room + ':pending', ...petQueueKeys(room)]);
     const partner = await getUserById(cfg, oldPartnerId);
     if (partner && partner.partnerId === currentUser.id) {
       const nextPartner: StoredUserRecord = { ...partner };
@@ -1020,6 +1020,10 @@ export const authorizeRoom = `
 export function chatRoomKey(userIdA: string, userIdB: string): string {
   const [a, b] = [userIdA, userIdB].sort();
   return `ledger:chat:${a}:${b}`;
+}
+
+export function petQueueKeys(room: string) {
+  return [room + ':pet-queue', room + ':pet-turns', room + ':pet-failed'] as const;
 }
 
 export function chatReadKey(userId: string, partnerId: string): string {

@@ -18,7 +18,7 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
 
   try {
     const query = new URL(context.request.url).searchParams;
-    if (query.has('replyTo')) return await getPetReply(cfg, context.request, query);
+    if (query.has('replyTo')) return await getPetReply(cfg, context.request, query, context);
     const auth = await authenticateUpstashRequest(cfg, context.request);
     if (!auth) {
       return jsonResponse({ error: '请先登录' }, 401);

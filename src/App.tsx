@@ -289,6 +289,7 @@ export default function App({ onInitialReady }: AppProps) {
   const inFlightOpsRef = useRef<Set<string>>(new Set());
   const staggerHoldRef = useRef<Map<string, ChatMessage>>(new Map());
   const staggerTimersRef = useRef<number[]>([]);
+  const staggerUntilRef = useRef(0);
   const authUserRef = useRef(authUser);
   authUserRef.current = authUser;
   const authTokenRef = useRef(authToken);
@@ -499,6 +500,7 @@ export default function App({ onInitialReady }: AppProps) {
       window.clearTimeout(timer);
     }
     staggerTimersRef.current = [];
+    staggerUntilRef.current = 0;
     staggerHoldRef.current.clear();
     setStaggeringPetReply(false);
     setChatMessages([]);
@@ -661,6 +663,7 @@ export default function App({ onInitialReady }: AppProps) {
       window.clearTimeout(timer);
     }
     staggerTimersRef.current = [];
+    staggerUntilRef.current = 0;
     staggerHoldRef.current.clear();
     setStaggeringPetReply(false);
   }, []);
@@ -679,20 +682,22 @@ export default function App({ onInitialReady }: AppProps) {
       const fresh = incoming.filter((m) => !existingIds.has(m.id) && !staggerHoldRef.current.has(m.id));
       if (!fresh.length) return;
 
-      if (!isChatOpenRef.current || fresh.length <= 1) {
+      if (!isChatOpenRef.current || (fresh.length === 1 && !staggerHoldRef.current.size)) {
         setChatMessages((prev) => mergeChatMessages(prev, fresh));
         return;
       }
 
-      const [first, ...rest] = fresh;
-      setChatMessages((prev) => mergeChatMessages(prev, [first]));
-
+      // Append a later response (even a single bubble) behind typing already
+      // in progress. Independent timers per batch used to interleave replies.
+      const alreadyTyping = staggerHoldRef.current.size > 0;
+      const rest = alreadyTyping ? fresh : fresh.slice(1);
+      if (!alreadyTyping) setChatMessages((prev) => mergeChatMessages(prev, [fresh[0]]));
       for (const msg of rest) {
         staggerHoldRef.current.set(msg.id, msg);
       }
       setStaggeringPetReply(true);
 
-      let cumulativeDelay = 0;
+      let cumulativeDelay = Math.max(0, staggerUntilRef.current - Date.now());
       for (const msg of rest) {
         cumulativeDelay += petReplyStaggerMs(msg.text);
         const timer = window.setTimeout(() => {
@@ -703,11 +708,14 @@ export default function App({ onInitialReady }: AppProps) {
             markChatRead(Number.isFinite(msgTs) ? Math.max(Date.now(), msgTs) : Date.now());
           }
           if (staggerHoldRef.current.size === 0) {
+            staggerTimersRef.current = [];
+            staggerUntilRef.current = 0;
             setStaggeringPetReply(false);
           }
         }, cumulativeDelay);
         staggerTimersRef.current.push(timer);
       }
+      staggerUntilRef.current = Date.now() + cumulativeDelay;
     },
     [markChatRead],
   );
@@ -716,6 +724,7 @@ export default function App({ onInitialReady }: AppProps) {
     lastSyncedReadAtRef.current = 0;
     setCanPreviewDigest(false);
     clearStaggerQueue();
+    setSettledPetIds(new Set());
     setFailedPetId(undefined);
     setFailedPetReason(undefined);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
@@ -769,18 +778,29 @@ export default function App({ onInitialReady }: AppProps) {
   // including local development without Supabase, only while a reply is due.
   const [failedPetId, setFailedPetId] = useState<string>();
   const [failedPetReason, setFailedPetReason] = useState<string>();
+  const [settledPetIds, setSettledPetIds] = useState<Set<string>>(new Set());
   const pendingPet = useMemo(() => {
-    const last = [...chatMessages].reverse().find(m => m.petPending || m.petUntil === 0);
-    return last?.petPending && !chatMessages.some(m => m.replyTo === last.id) ? last : null;
-  }, [chatMessages]);
+    const answered = new Set(chatMessages.map(m => m.replyTo).filter(Boolean));
+    let first: ChatMessage | null = null;
+    let last: ChatMessage | null = null;
+    const cutoff = Date.now() - PET_REPLY_MS;
+    for (const m of chatMessages) {
+      if (m.petUntil === 0) first = last = null;
+      if (!m.petPending || Date.parse(m.createdAt) < cutoff) continue;
+      last = m;
+      if (!first && !answered.has(m.id) && !settledPetIds.has(m.id)) first = m;
+    }
+    return first ?? (last && last.id === failedPetId && !answered.has(last.id) ? last : null);
+  }, [chatMessages, settledPetIds, failedPetId]);
 
   useEffect(() => {
-    if (!pendingPet || !partner?.id || !authUser?.id) return;
+    if (!pendingPet || pendingPet.id === failedPetId || !partner?.id || !authUser?.id) return;
+    if ([...staggerHoldRef.current.values()].some(m => m.replyTo === pendingPet.id)) return;
     const start = Date.parse(pendingPet.createdAt);
     if (Date.now() - start > PET_REPLY_MS) return;
     let stopped = false;
     let timer: number;
-    const delays = [1200, 2600, 5000, 8500, 13000, 18000, 23000, 28000, 32500, 34500];
+    const delays = [1200, 2600, 5000, 8500, 13000, 18000, 23000, 28000, 33000, 38000, 42000, 47000, 54000, 62000, 72000, 84000, PET_REPLY_MS - 500];
     const schedule = () => {
       const next = delays.shift();
       if (next === undefined || stopped) return;
@@ -795,6 +815,9 @@ export default function App({ onInitialReady }: AppProps) {
             deliverPetBatch(batch);
             return;
           }
+          if (state === 'failed' || state === 'stale' || delays.length === 0) {
+            setSettledPetIds(prev => new Set(prev).add(pendingPet.id));
+          }
           if (state === 'failed') {
             setFailedPetId(pendingPet.id);
             setFailedPetReason(reason);
@@ -802,19 +825,21 @@ export default function App({ onInitialReady }: AppProps) {
           }
           if (state === 'stale' || delays.length === 0) {
             const result = await fetchChatMessagesApi(authToken);
-            if (!stopped && result.partner.id === partner.id) {
+            if (result.partner.id === partnerRef.current?.id && authUserRef.current?.id === authUser.id) {
               setChatMessages(prev => mergeChatMessages(prev, result.messages.filter(m => !staggerHoldRef.current.has(m.id))));
             }
             return;
           }
-        } catch { /* A later attempt or the next foreground sync can recover. */ }
+        } catch {
+          if (!stopped && !delays.length) setSettledPetIds(prev => new Set(prev).add(pendingPet.id));
+        }
         while (delays.length > 1 && delays[0] < Date.now() - start) delays.shift();
         schedule();
       }, Math.max(0, start + next - Date.now()));
     };
     schedule();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [pendingPet?.id, authUser?.id, partner?.id, authToken, deliverPetBatch]);
+  }, [pendingPet?.id, failedPetId, authUser?.id, partner?.id, authToken, deliverPetBatch]);
 
   const unreadChatCount = useMemo(() => {
     if (!isCloudMode || !partner?.id || isChatOpen) return 0;
@@ -987,9 +1012,9 @@ export default function App({ onInitialReady }: AppProps) {
             if (normalizedList.length === 0) {
               return;
             }
-            const hasMultiPetBatch =
-              normalizedList.length > 1 && normalizedList.every((item) => item.senderId === expectedPetId);
-            if (hasMultiPetBatch) {
+            const petReplies = Array.isArray(payload?.messages) &&
+              normalizedList.every(item => item.senderId === expectedPetId);
+            if (petReplies) {
               deliverPetBatch(normalizedList);
               if (isChatOpenRef.current) {
                 const firstTs = new Date(normalizedList[0].createdAt).getTime();

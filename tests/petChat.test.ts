@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addressPet, localDay, parsePetBooking, petCurrencyTotals, PET_IDLE_MS } from '../edge-functions/_lib/petChatIntent.ts';
 import {
   explicitMemory, formatPeriodStat, getPeriodBounds, petChatPrompt,
-  recall, askPet, renderWearStatus, summarizeBillsFromList, summarizeGeminiError, type ChatContext,
+  recall, askPet, askPetTurns, renderWearStatus, summarizeBillsFromList, summarizeGeminiError, type ChatContext,
 } from '../edge-functions/_lib/petChatAI.ts';
 import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts';
 import { createElement } from 'react';
@@ -1143,6 +1143,7 @@ test('sendRoomMessage falls back to runPetReplyJob when /api/internal/pet-reply 
   };
   let htmlFallbackHit = false;
   let localFailureMarked = false;
+  let queued: Record<string, unknown>;
   const pet = createInitialSharedPetState({
     name: '麻薯', actorId: 'u1', actorName: '阿青', partnerId: 'u2', partnerDailyBudget: 50,
   });
@@ -1162,6 +1163,7 @@ test('sendRoomMessage falls back to runPetReplyJob when /api/internal/pet-reply 
             message: Record<string, unknown>;
             untilMs: number;
           };
+          queued = { ...payload.message, question: '你好', sessionKey: 'session', day: '2026-12-18' };
           return Response.json({
             result: ['ok', JSON.stringify({
               digest: payload.digest,
@@ -1169,14 +1171,17 @@ test('sendRoomMessage falls back to runPetReplyJob when /api/internal/pet-reply 
             })],
           });
         }
-        if (script.includes("if room == '' or redis.call('GET', KEYS[6]) ~= ARGV[3] then return {'stale'} end")) {
+        if (script.includes("local turns = {}")) {
+          return Response.json({ result: ['ok', JSON.stringify([queued]), '阿青', '小满'] });
+        }
+        if (script.includes("local function scan(key)")) {
           return Response.json({
-            result: ['ok', JSON.stringify(pet), [], [], [], [], [], '0', '0', [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]], [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]],
+            result: ['ok', JSON.stringify(pet), [], [], [], [], [], '0', '0', [], [], [], [queued.id]],
           });
         }
-        if (script.includes("redis.call('SET', KEYS[1], ARGV[2], 'EX', 45)")) {
-          localFailureMarked = String(cmd[cmd.length - 1]).includes(':missing_key');
-          return Response.json({ result: 1 });
+        if (script.includes("local answers = cjson.decode")) {
+          localFailureMarked = JSON.parse(String(cmd.at(-1)))[0].failure === 'missing_key';
+          return Response.json({ result: ['ok', 0] });
         }
       }
       return Response.json({ result: 1 });
@@ -1219,3 +1224,29 @@ test('sendRoomMessage falls back to runPetReplyJob when /api/internal/pet-reply 
 
 
 
+
+test('a batch binds each fact to its source and subject and handles same-topic deletion independently', async t => {
+  const pet = createInitialSharedPetState({ name: '小瑶', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const ctx: ChatContext = {
+    pet, day: '2026-12-19', question: '我是你爸爸', ids: ['a', 'b'], names: ['阿青', '小满'],
+    chat: [], bills: [[], []], memories: [
+      [{ topic: '事实:工作', quote: '我是老师', at: 1 }], [{ topic: '事实:工作', quote: '我是医生', at: 2 }],
+    ],
+  };
+  const questions = ['我是你爸爸', '妈妈爱吃草莓', '忘掉我的工作', '我爱吃橙子', '叫我小满'];
+  const turns = questions.map((question, i) => ({ id: 'actual-id-' + i, question, at: i + 10, senderId: i < 3 ? 'a' : 'b' }));
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    const data = JSON.parse(body.contents[0].parts[0].text);
+    assert.equal(data.待回复消息.length, 5);
+    assert.doesNotMatch(body.contents[0].parts[0].text, /actual-id-/);
+    const answers = data.待回复消息.map(({ id }: {id: string}, i: number) => ({
+      id, kind: 'chat', replies: ['好呀'], forgetTopics: i === 2 ? ['工作'] : [],
+      memories: i === 1 ? [{ topic: '伪造', quote: '我是你爸爸' }] : [],
+    }));
+    return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ answers }) }] } }] });
+  });
+  const replies = await askPetTurns('test', ctx, turns);
+  assert.deepEqual(replies.map(r => r!.facts.map(f => f.target)), [['me'], ['partner'], [], ['partner'], ['partner']]);
+  assert.deepEqual(replies[2]!.forgetTopics, [{ topic: '事实:工作', target: 'me' }]);
+});
