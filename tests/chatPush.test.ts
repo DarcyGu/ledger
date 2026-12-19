@@ -42,7 +42,7 @@ test('worker shows only a generic count, updates badge and opens the chat', asyn
   });
   await dispatch('push', { data: { json: () => ({ count: 3, at: 42, text: '私密内容' }) } });
   await dispatch('notificationclick', { notification: { tag: 'ledger-chat', close() {} } });
-  assert.equal(JSON.stringify(events), JSON.stringify([['达西记账', '你有新消息', { count: 3, at: 42 }], 3, '/#chat']));
+  assert.equal(JSON.stringify(events), JSON.stringify([['你有新消息', null, { count: 3, at: 42 }], 3, '/#chat']));
 });
 
 test('chatPushJob preserves the saved public origin on internal cloud function requests', async t => {

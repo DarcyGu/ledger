@@ -8,8 +8,8 @@
       const existing = await self.registration.getNotifications({ tag }).catch(() => []);
       const newer = existing.find(n => n.data?.at > at);
       const data = newer?.data || { count, at };
-      await self.registration.showNotification('达西记账', {
-        body: '你有新消息', tag, data, icon: '/pwa-192x192.png',
+      await self.registration.showNotification('你有新消息', {
+        tag, data, icon: '/pwa-192x192.png',
       });
       await self.navigator.setAppBadge?.(data.count).catch(() => {});
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
