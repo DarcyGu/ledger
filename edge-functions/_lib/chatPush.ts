@@ -12,13 +12,13 @@ export const queueChatPush = `
   end
 `;
 
-export const ticketKey = (origin: string, ticket: string) => 'ledger:push:ticket:' + origin + ':' + ticket;
+export const ticketKey = (ticket: string) => 'ledger:push:ticket:' + ticket;
 
 export function chatPushJob(ctx: EdgeRequestContext, room: string) {
   const url = new URL('/api/internal/chat-push', ctx.request.url);
   const ticket = crypto.randomUUID();
   return {
-    keys: [room + ':push', ticketKey(url.origin, ticket)],
+    keys: [room + ':push', ticketKey(ticket)],
     async dispatch() {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);

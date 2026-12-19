@@ -8,7 +8,7 @@ export async function onRequestPost({ request, env }: EdgeRequestContext) {
   const origin = new URL(request.url).origin;
   const ticket = (await request.json().catch(() => null))?.ticket;
   if (typeof ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(ticket)) return new Response(null, { status: 403 });
-  const raw = await redisCmd<string | null>(cfg, 'GETDEL', ticketKey(origin, ticket));
+  const raw = await redisCmd<string | null>(cfg, 'GETDEL', ticketKey(ticket));
   if (!raw) return new Response(null, { status: 403 });
   // Allow live read receipts to arrive and coalesce a burst into one notification.
   await new Promise(resolve => setTimeout(resolve, 1200));
