@@ -12,6 +12,7 @@ import {
   askPetTurns, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
   type PetAnswer, type LedgerQueryInput, type PeriodStat, type PeriodSummaries, type RecentBill,
 } from './petChatAI.ts';
+import { chatPushJob, queueChatPush } from './chatPush.ts';
 import { actionGuidance } from './petChatPolicy.ts';
 import { petModelKey } from './petDaily.ts';
 
@@ -85,7 +86,7 @@ export async function getPetReply(cfg: UpstashConfig, request: Request, query: U
 
 // The room session is extended by human messages only. The same Redis
 // transaction stores the message, optional expense, receipt and retry token.
-const send = authorizeRoom + `
+const send = authorizeRoom + queueChatPush + `
   local prior = redis.call('GET', KEYS[8])
   if prior then return {'replay', prior} end
   if room ~= '' and cjson.decode(room).name ~= ARGV[3] then return {'changed'} end
@@ -143,10 +144,12 @@ const send = authorizeRoom + `
   end
   redis.call('RPUSH', KEYS[5], cjson.encode(item))
   if res.reply then redis.call('RPUSH', KEYS[5], cjson.encode(res.reply)) end
-  redis.call('SET', KEYS[11], data.now)
+  if data.now > (tonumber(redis.call('GET', KEYS[11])) or 0) then
+    redis.call('SET', KEYS[11], data.now)
+  end
   local saved = cjson.encode(res)
   redis.call('SET', KEYS[8], saved, 'EX', 86400)
-  return {'ok', saved}
+  return {'ok', saved, queuePush((res.reply or item).createdAt, ARGV[1])}
 `;
 
 // Pull the recent 15 entries and exact period totals in one Lua pass, off the POST path.
@@ -281,7 +284,7 @@ const claimTurns = authorizeRoom + `
 
 // Commit only the claimed FIFO prefix. Later arrivals remain queued. A stopped
 // chat, lost lease or duplicate Cloud Function cannot publish an old result.
-const commitReply = authorizeRoom + `
+const commitReply = authorizeRoom + queueChatPush + `
   if room == '' or redis.call('GET',KEYS[6]) ~= ARGV[3] then return {'stale'} end
   if cjson.decode(room).name ~= ARGV[4] then return {'stale'} end
   local answers = cjson.decode(ARGV[5])
@@ -296,6 +299,7 @@ const commitReply = authorizeRoom + `
     if target == 'shared' then return KEYS[9] end
     return KEYS[7]
   end
+  local latest
   for _, answer in ipairs(answers) do
     for _, rem in ipairs(answer.forgetTopics) do
       redis.call('HDEL', archive(rem.target), rem.topic)
@@ -304,7 +308,10 @@ const commitReply = authorizeRoom + `
       local row = cjson.encode({topic=fact.topic, quote=fact.quote, at=fact.at, sourceId=answer.senderId})
       redis.call('HSET', archive(fact.target), fact.topic, row)
     end
-    for _, msg in ipairs(answer.messages) do redis.call('RPUSH', KEYS[5], cjson.encode(msg)) end
+    for _, msg in ipairs(answer.messages) do
+      redis.call('RPUSH', KEYS[5], cjson.encode(msg))
+      latest = msg.createdAt
+    end
     if answer.failure then
       redis.call('HSET', KEYS[12], answer.id, answer.failure)
       redis.call('EXPIRE', KEYS[12], 120)
@@ -313,7 +320,7 @@ const commitReply = authorizeRoom + `
     redis.call('HDEL', KEYS[11], answer.id)
   end
   redis.call('DEL',KEYS[6])
-  return {'ok', redis.call('LLEN', KEYS[10])}
+  return {'ok', redis.call('LLEN', KEYS[10]), latest and queuePush(latest) or 0}
 `;
 
 type Person = { id: string; username: string };
@@ -523,11 +530,13 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       })),
     };
   });
-  const [committed, remaining] = await redisCmd<[string, number]>(cfg, 'EVAL', commitReply, 12,
-    ...keys, ...facts, ...petQueueKeys(prefix), me.id, partner.id, lease, pet.name, JSON.stringify(answers));
+  const push = chatPushJob(ctx, prefix);
+  const [committed, remaining, queued] = await redisCmd<[string, number, number]>(cfg, 'EVAL', commitReply, 14,
+    ...keys, ...facts, ...petQueueKeys(prefix), ...push.keys, me.id, partner.id, lease, pet.name, JSON.stringify(answers));
   if (committed !== 'ok') return;
   const messages = answers.flatMap(answer => answer.messages);
   if (messages.length) {
+    if (queued) runInBackground(ctx, push.dispatch);
     await broadcastSupabaseEvents(ctx.env, {
       topics: await getTopicsForUserAndPartner(me.id, partner.id, ctx.env),
       event: 'chat:message', actorId: senderId, reason: 'pet:reply', extraPayload: { message: messages[0], messages },
@@ -605,8 +614,9 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
     : undefined;
   const room = chatRoomKey(uid, pid);
   const pending = room + ':pending';
-  const [state, saved] = await redisCmd<string[]>(cfg, 'EVAL', send, 13, ...base, room, room + ':active', pending,
-    room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid), ...petQueueKeys(room).slice(0, 2),
+  const push = chatPushJob(ctx, room);
+  const [state, saved, queued] = await redisCmd<[string, string, number]>(cfg, 'EVAL', send, 15, ...base, room, room + ':active', pending,
+    room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid), ...petQueueKeys(room).slice(0, 2), ...push.keys,
     uid, pid, pet?.name ?? '', JSON.stringify({
       message, digest, now, untilMs: now + PET_IDLE_MS, idle: PET_IDLE_MS, mentioned: address.mentioned,
       stop, talk, expenses, clear, bookingReceipt, talkReceipt, question: address.body, day: day ?? createdAt.slice(0, 10),
@@ -616,6 +626,7 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   if (digest !== result.digest) return jsonResponse({ error: '请重新发送这条消息' }, 409);
   const sent = { ...result.message, senderName: name };
   if (state === 'ok') {
+    if (queued) runInBackground(ctx, push.dispatch);
     const clientId = extractClientId(ctx.request);
     runInBackground(ctx, async () => {
       const topics = await getTopicsForUserAndPartner(me.id, partner.id, ctx.env);

@@ -656,7 +656,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       typeof readAt === 'number' && Number.isFinite(readAt) && readAt > 0
         ? Math.min(Math.floor(readAt), maxAllowed)
         : 0;
-    const nextReadAt = Math.max(existing, serverNow, safeLatestMsgTs, safeRequested);
+    const nextReadAt = Math.max(existing, safeRequested || Math.max(serverNow, safeLatestMsgTs));
     this.chatReadMap.set(readKey, nextReadAt);
     return nextReadAt;
   }

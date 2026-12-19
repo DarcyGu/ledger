@@ -1,3 +1,4 @@
+import { notifyChat } from '../../_lib/chatPush.ts';
 import { chatRoomKey, getUpstashConfig, redisCmd, type UpstashConfig } from '../../../edge-functions/_lib/upstashLedger.ts';
 import { broadcastSupabaseEvents, getTopicsForUserAndPartner } from '../../../edge-functions/_lib/supabaseRealtime.ts';
 import { isPreviewSite } from '../../../edge-functions/_lib/digestPreview.ts';
@@ -10,20 +11,24 @@ const postOnce = checkRoom + `
   redis.call('RPUSH', KEYS[5], ARGV[3])
   redis.call('LTRIM', KEYS[5], -200, -1)
   redis.call('SET', KEYS[4], 'sent', 'EX', 259200)
-  return 1
+  return 1 + redis.call('EXISTS', KEYS[5] .. ':push')
 `;
 
-async function postRoom(cfg: UpstashConfig, env: DigestEnv, day: string, a: string, b: string, getRate: () => Promise<number>) {
+async function postRoom(cfg: UpstashConfig, env: DigestEnv, origin: string, day: string, a: string, b: string, getRate: () => Promise<number>) {
   const digest = await buildDaily(cfg, env, day, a, b, { kind: 'scheduled', getRate });
   if (!digest) return;
   const { message } = digest;
   const { room, sent: marker } = dailyKeys(a, b, day);
   const sent = await redisCmd(cfg, 'EVAL', postOnce, 5, ...room, marker, chatRoomKey(a, b), a, b, JSON.stringify(message));
-  if (sent !== 1) return;
-  await broadcastSupabaseEvents(env, {
-    topics: await getTopicsForUserAndPartner(a, b, env),
-    event: 'chat:message', actorId: message.senderId, reason: 'pet:daily', extraPayload: { message },
-  });
+  if (sent !== 1 && sent !== 2) return;
+  await Promise.all([
+    broadcastSupabaseEvents(env, {
+      topics: await getTopicsForUserAndPartner(a, b, env),
+      event: 'chat:message', actorId: message.senderId, reason: 'pet:daily', extraPayload: { message },
+    }),
+    sent === 2 && notifyChat(cfg, origin, { a, b, timestamp: message.createdAt })
+      .catch(() => console.warn('[chat-push] daily delivery failed')),
+  ]);
 }
 
 function safeEqual(a: string, b: string) {
@@ -79,7 +84,7 @@ export async function onRequestPost({ request, env = {} }: Context) {
       for (let i = 0; i < rooms.length; i += 4) {
         const results = await Promise.allSettled(rooms.slice(i, i + 4).map(room => {
           const [, , a, b] = room.split(':');
-          if (a < b) return postRoom(cfg, env, day, a, b, getRate);
+          if (a < b) return postRoom(cfg, env, new URL(request.url).origin, day, a, b, getRate);
         }));
         failures += results.filter(result => result.status === 'rejected').length;
       }

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, Send } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, Send } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, isLedgerReceipt, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
@@ -21,6 +21,7 @@ interface ChatModalProps {
   petFailed?: boolean;
   petFailReason?: string;
   lastReadAt?: number;
+  onReadThrough?: (timestamp: number) => void;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: { text: string; operationId: string }) => void | Promise<void>;
   onRetryMessage?: (operationId: string) => void | Promise<void>;
@@ -29,8 +30,9 @@ interface ChatModalProps {
 export function computeUnreadChatState(
   messages: ChatMessage[],
   lastReadAt?: number | null,
+  includeFirstVisit = false,
 ) {
-  if (!lastReadAt || lastReadAt <= 0 || !Number.isFinite(lastReadAt)) {
+  if (lastReadAt == null || lastReadAt < 0 || (!includeFirstVisit && lastReadAt === 0) || !Number.isFinite(lastReadAt)) {
     return { unreadMessages: [] as ChatMessage[], firstUnreadId: undefined, unreadCount: 0 };
   }
   const unreadMessages = messages.filter((m) => {
@@ -62,7 +64,9 @@ export function resolveEntryUnreadSnapshot(
   messages: ChatMessage[],
   lastReadAt?: number | null,
 ): EntryUnreadSnapshot {
-  const { unreadMessages, firstUnreadId, unreadCount } = computeUnreadChatState(messages, lastReadAt);
+  // A confirmed first visit has a zero cursor. All received messages then
+  // count, just as they do on the launcher, even before the first receipt.
+  const { unreadMessages, firstUnreadId, unreadCount } = computeUnreadChatState(messages, lastReadAt, true);
   return {
     locked: true,
     unreadIds: unreadMessages.map((m) => m.id),
@@ -205,6 +209,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   partner,
   petName, audMode = false, pendingPet, staggeringReply = false, petFailed, petFailReason,
   lastReadAt,
+  onReadThrough,
   onPreviewDaily,
   onSendMessage,
   onRetryMessage,
@@ -420,8 +425,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   // Keep the temporary bubble out of the app's chat history and read receipts.
   const visibleMessages = preview ? [...messages, preview.message] : messages;
 
-  // Only evaluate unread markers against real chat messages captured on entry
-  // so live partner/pet replies and daily previews never trigger "以下为新消息".
+  // Freeze the divider on entry or explicit jump. Scrolling into live messages
+  // advances the read cursor without ever inserting a divider.
   const { firstUnreadId, unreadCount } = React.useMemo(() => {
     return resolveVisibleUnreadState(messages, entryUnread);
   }, [messages, entryUnread]);
@@ -443,6 +448,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
+  const jumpBelowRef = useRef<string | null>(null);
+  const pending = React.useMemo(
+    () => computeUnreadChatState(messages, lastReadAt, true).unreadMessages,
+    [messages, lastReadAt],
+  );
+  const below = React.useMemo(() => {
+    const marked = new Set(entryUnread.unreadIds);
+    return pending.filter(m => !marked.has(m.id));
+  }, [pending, entryUnread]);
+  // The touch and resize listeners live longer than an individual render.
+  const readRef = useRef({ pending, onReadThrough });
+  readRef.current = { pending, onReadThrough };
 
   const cancelManualMomentum = React.useCallback(() => {
     if (manualMomentumRafRef.current !== null) {
@@ -490,7 +507,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
     const targetScrollTop = Math.min(maxScroll, Math.max(0, targetRect.top - containerRect.top + el.scrollTop - 12));
     // Update near-bottom before smooth scrolling so ResizeObserver cannot yank back to bottom.
-    isNearBottomRef.current = maxScroll - targetScrollTop < 80;
+    isNearBottomRef.current = maxScroll - targetScrollTop <= 4;
     if (smooth) {
       el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
     } else {
@@ -502,7 +519,25 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isNearBottomRef.current = distanceFromBottom < 80;
+    isNearBottomRef.current = distanceFromBottom <= 4;
+
+    const { pending, onReadThrough } = readRef.current;
+    if (hasInitiallyScrolledRef.current && pending.length && onReadThrough && !document.hidden && !isClosingRef.current) {
+      let lastSeen = pending.length - 1;
+      if (!isNearBottomRef.current) {
+        const bottom = el.getBoundingClientRect().bottom;
+        // Find the last bubble that reached the viewport, excluding its timestamp.
+        let low = 0, high = pending.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          const bubble = document.getElementById('chat-msg-' + pending[mid].id)?.lastElementChild;
+          if (bubble && bubble.getBoundingClientRect().top < bottom - 12) low = mid + 1;
+          else high = mid;
+        }
+        lastSeen = low - 1;
+      }
+      if (lastSeen >= 0) onReadThrough(Date.parse(pending[lastSeen].createdAt));
+    }
 
     if (hasReachedUnreadRef.current || unreadCountRef.current <= 0 || !firstUnreadRef.current) {
       setShowJumpToUnread(false);
@@ -522,10 +557,29 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleJumpToFirstUnread = () => {
     clearForcePinTimers();
+    cancelManualMomentum();
     hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
-    scrollToFirstUnread(true);
+    scrollToFirstUnread(!prefersReducedMotion);
   };
+
+  const handleJumpBelow = () => {
+    if (!below.length) return;
+    clearForcePinTimers();
+    cancelManualMomentum();
+    const firstUnreadId = below[0].id;
+    jumpBelowRef.current = firstUnreadId;
+    hasReachedUnreadRef.current = true;
+    setShowJumpToUnread(false);
+    setEntryUnread({ locked: true, firstUnreadId, unreadIds: below.map(m => m.id), unreadCount: below.length });
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const resume = () => { if (!document.hidden) handleScroll(); };
+    document.addEventListener('visibilitychange', resume);
+    return () => document.removeEventListener('visibilitychange', resume);
+  }, [isOpen]);
 
   const applyCollapseAnchor = () => {
     const anchor = collapseAnchorRef.current;
@@ -811,8 +865,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!scrollEl || !contentEl || typeof ResizeObserver === 'undefined') return;
     const keepPinned = () => {
       if (applyCollapseAnchor()) return;
-      if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
-        scrollToBottom(false);
+      if (hasInitiallyScrolledRef.current) {
+        if (isNearBottomRef.current) scrollToBottom(false);
         handleScroll();
       }
     };
@@ -993,6 +1047,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   React.useLayoutEffect(() => {
     if (!isOpen) {
       hasInitiallyScrolledRef.current = false;
+      jumpBelowRef.current = null;
       hasReachedUnreadRef.current = false;
       setShowJumpToUnread(false);
       return;
@@ -1007,7 +1062,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       hasInitiallyScrolledRef.current = true;
       handleScroll();
       const raf = window.requestAnimationFrame(() => {
-        scrollToBottom(false);
+        if (isNearBottomRef.current) scrollToBottom(false);
         handleScroll();
       });
       const timer = window.setTimeout(() => {
@@ -1022,6 +1077,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       };
     }
 
+    if (jumpBelowRef.current && jumpBelowRef.current === firstUnreadId) {
+      jumpBelowRef.current = null;
+      scrollToFirstUnread(!prefersReducedMotion);
+      handleScroll();
+      return;
+    }
     if (isNearBottomRef.current) {
       scrollToBottom(false);
       handleScroll();
@@ -1035,7 +1096,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     } else {
       handleScroll();
     }
-  }, [isOpen, firstUnreadId, visibleMessages.length, isLoading, preview, typing, notices.size]);
+  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1290,28 +1351,33 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 </div>
               </div>
 
-              {/* Floating Quick Navigation Pill */}
               <AnimatePresence>
-                {showJumpToUnread && unreadCount > 0 && (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20">
+                {[
+                  { above: true, count: showJumpToUnread ? unreadCount : 0, jump: handleJumpToFirstUnread, Icon: ChevronUp },
+                  { above: false, count: hasInitiallyScrolledRef.current ? below.length : 0, jump: handleJumpBelow, Icon: ChevronDown },
+                ].map(({ above, count, jump, Icon }) => count > 0 && (
+                  <motion.div
+                    key={above ? 'above' : 'below'}
+                    initial={{ opacity: 0, y: above ? -8 : 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
+                    className={`pointer-events-none absolute inset-x-0 z-20 ${above ? 'top-3' : 'bottom-3'}`}
+                  >
                     <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 flex justify-end">
-                      <motion.button
-                        initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                        transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
+                      <button
                         type="button"
-                        onClick={handleJumpToFirstUnread}
-                        aria-label={`滚动到第一条未读消息，共有 ${unreadCount} 条新消息`}
-                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={jump}
+                        aria-label={`${above ? '上方' : '下方'}有 ${count} 条新消息，跳到第一条`}
+                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 min-h-9 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
                       >
-                        <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
-                        <span>{unreadCount} 条新消息</span>
-                        <ChevronUp className="w-3.5 h-3.5 text-emerald-400" />
-                      </motion.button>
+                        <span>{count} 条新消息</span>
+                        <Icon className="w-3.5 h-3.5 text-emerald-400" />
+                      </button>
                     </div>
-                  </div>
-                )}
+                  </motion.div>
+                ))}
               </AnimatePresence>
             </div>
 

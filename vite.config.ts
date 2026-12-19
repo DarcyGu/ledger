@@ -52,6 +52,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/chat-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}', 'assets/pet/*.webp'],
           globIgnores: ['splash/**'],
           cleanupOutdatedCaches: true,
