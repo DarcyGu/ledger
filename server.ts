@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { getStore } from '@edgeone/pages-blob';
 import express, {
   type NextFunction,
   type Request as ExpressRequest,
@@ -54,6 +55,7 @@ import {
   onRequestGet as edgeChatGet,
   onRequestPost as edgeChatPost,
 } from './edge-functions/api/chat.ts';
+import { onRequestPost as chatMediaPost, onRequestGet as chatMediaGet } from './cloud-functions/api/chat/media.ts';
 import { onRequestPost as chatPresencePost } from './edge-functions/api/chat/presence.ts';
 import { onRequestPost as chatPushPost } from './cloud-functions/api/chat/push.ts';
 import { onRequestPost as deliverChatPush } from './cloud-functions/api/internal/chat-push.ts';
@@ -75,6 +77,12 @@ import {
 } from './edge-functions/_lib/supabaseRealtime.ts';
 
 dotenv.config();
+
+// Pages provides credentials automatically. The standalone Express server
+// can target a separate test project with explicit, server-only credentials.
+const mediaStore = process.env.EDGEONE_BLOB_PROJECT_ID && process.env.EDGEONE_BLOB_TOKEN
+  ? getStore({ name: 'chat-media', projectId: process.env.EDGEONE_BLOB_PROJECT_ID, token: process.env.EDGEONE_BLOB_TOKEN })
+  : undefined;
 
 interface AuthenticatedRequest extends ExpressRequest {
   authUser?: {
@@ -187,6 +195,7 @@ async function runEdgeHandler(
 
   const webResponse = await handler({
     request: webRequest,
+    mediaStore,
     env: {
       PET_GEMINI_API_KEY: process.env.PET_GEMINI_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
@@ -209,8 +218,7 @@ async function runEdgeHandler(
   webResponse.headers.forEach((value, key) => {
     res.setHeader(key, value);
   });
-  const text = await webResponse.text();
-  res.send(text);
+  res.send(Buffer.from(await webResponse.arrayBuffer()));
 }
 
 function parseExpensePayload(
@@ -519,6 +527,10 @@ async function startServer() {
     }
     if (p === '/chat' && m === 'POST') {
       void runEdgeHandler(req, res, edgeChatPost);
+      return;
+    }
+    if (p === '/chat/media' && (m === 'GET' || m === 'POST')) {
+      void runEdgeHandler(req, res, m === 'GET' ? chatMediaGet : chatMediaPost);
       return;
     }
     if (p === '/chat/presence' && m === 'POST') {

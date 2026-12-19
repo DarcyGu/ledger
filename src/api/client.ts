@@ -1,3 +1,4 @@
+import type { ChatMedia } from '../types/chatMedia';
 import type {
   ChatMessage,
   ChatSharePayload,
@@ -103,7 +104,7 @@ async function requestJson<T>(
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
   const bounded = pet || url.startsWith('/api/chat/') || !options.method || url.startsWith('/api/auth/');
-  const timeoutMs = url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
+  const timeoutMs = url === '/api/chat/media' ? 40000 : url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
@@ -343,8 +344,12 @@ export function fetchPetReplyApi(replyTo: string, partnerId: string, token?: str
     '/api/chat?' + query, {}, token);
 }
 
+export function chatMediaApi<T>(data: Record<string, unknown>, token?: string | null) {
+  return requestJson<T>('/api/chat/media', { method: 'POST', body: JSON.stringify(data) }, token);
+}
+
 export function sendChatMessageApi(
-  payload: { text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
+  payload: { media?: Pick<ChatMedia, 'id' | 'kind'> & { letPetSee?: boolean }; text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
     timezoneOffset: number; sentAt: number; operationId?: string },
   token?: string | null,
 ) {

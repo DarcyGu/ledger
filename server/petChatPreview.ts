@@ -12,6 +12,7 @@ import {
   chatRoomKey, expensesHashKey, petRoomKey, sessionKey, sha256Hex, userKeyById, type EdgeRequestContext,
 } from '../edge-functions/_lib/upstashLedger.ts';
 import { petModelKey } from '../edge-functions/_lib/petDaily.ts';
+import type { MediaStore } from '../edge-functions/_lib/chatMedia.ts';
 import { localDay } from '../edge-functions/_lib/petChatIntent.ts';
 
 const key = petModelKey(existsSync('.env') ? dotenv.parse(readFileSync('.env')) : {});
@@ -44,7 +45,7 @@ globalThis.fetch = async (url, init) => {
     if (body.messages[0].event !== 'chat:read') for (const client of clients) client.write('data: refresh\n\n');
     return Response.json({});
   }
-  if (url !== 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent') {
+  if (!/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.[15]-flash-lite:generateContent$/.test(String(url))) {
     throw Error('本地演示禁止访问其他 API');
   }
   const start = Date.now();
@@ -81,6 +82,25 @@ app.use((req, res, next) => {
   res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': "connect-src 'self'; frame-ancestors 'none'" });
   next();
 });
+// The synthetic preview keeps media in process memory, never in the deployed Blob store.
+const uploads = new Map<string, { key: string; mime?: string; until: number }>();
+const blobs = new Map<string, Blob>();
+const mediaStore: MediaStore = {
+  async createUploadUrl(key, options) {
+    const ticket = randomBytes(24).toString('hex');
+    const expiresAt = Date.now() + 180000;
+    uploads.set(ticket, { key, mime: options?.contentType, until: expiresAt });
+    return { url: '/local-upload/' + ticket, key, expiresAt };
+  },
+  async get(key) { return blobs.get(key)?.stream() ?? null; },
+};
+app.put('/local-upload/:ticket', express.raw({ type: '*/*', limit: '2mb' }), (req, res) => {
+  const ticket = uploads.get(req.params.ticket);
+  if (!ticket || ticket.until < Date.now() || ticket.mime !== req.headers['content-type']) return res.sendStatus(403);
+  uploads.delete(req.params.ticket);
+  blobs.set(ticket.key, new Blob([req.body]));
+  return res.sendStatus(200);
+});
 app.get('/events', (req, res) => {
   res.type('text/event-stream').flushHeaders();
   clients.add(res);
@@ -91,6 +111,7 @@ const routes: Record<string, Record<string, Handler>> = {};
 for (const path of ['bootstrap', 'chat', 'chat/read', 'pet', 'expenses', 'expenses/[id]', 'pet/feed', 'pet/update', 'pet/claim', 'pet/budget', 'pet/coins']) {
   routes['/' + path] = await import('../edge-functions/api/' + path + '.ts');
 }
+routes['/chat/media'] = await import('../cloud-functions/api/chat/media.ts');
 app.use('/api', express.json(), async (req, res) => {
   try {
     if (req.path === '/realtime/config') return res.json({ enabled: false });
@@ -100,12 +121,16 @@ app.use('/api', express.json(), async (req, res) => {
     if (!fn) return res.sendStatus(403);
     const id = req.socket.localPort === 3012 ? 'alpha' : 'beta';
     const request = new Request('http://' + req.headers.host + req.originalUrl, {
-      method: req.method, headers: { cookie: sessions[id], 'x-requested-with': 'fetch', 'x-ledger-user': id },
+      method: req.method, headers: { ...(req.headers.range ? { range: req.headers.range } : {}), cookie: sessions[id], 'x-requested-with': 'fetch', 'x-ledger-user': id },
       body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
     });
-    const result = await fn({ request, env, params: { id: req.path.split('/').at(-1)! },
+    const result = await fn({ request, env, mediaStore, params: { id: req.path.split('/').at(-1)! },
       waitUntil: job => { void job.catch(() => console.warn('本地后台请求失败')); } });
-    res.status(result.status).type('json').send(await result.text());
+    for (const name of ['content-type', 'accept-ranges', 'content-range']) {
+      const value = result.headers.get(name);
+      if (value) res.set(name, value);
+    }
+    res.status(result.status).send(Buffer.from(await result.arrayBuffer()));
   } catch {
     res.status(503).json({ error: '本地请求失败' });
   }

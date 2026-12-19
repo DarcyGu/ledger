@@ -41,6 +41,8 @@ import {
 } from './api/client';
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
+import type { ChatDraft } from './types/chatMedia';
+import { uploadAttachment } from './utils/chatMedia';
 import { ChatModal, computeUnreadChatState, petReplyStaggerMs } from './components/ChatModal';
 import { useChatNotifications } from './hooks/useChatNotifications';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -281,13 +283,12 @@ export default function App({ onInitialReady }: AppProps) {
   isChatOpenRef.current = isChatOpen;
   const chatMessagesRef = useRef(chatMessages);
   chatMessagesRef.current = chatMessages;
-  const outgoingPayloadsRef = useRef<Map<string, {
-    text: string;
+  const uploadTail = useRef<Promise<void> | null>(null);
+  const outgoingPayloadsRef = useRef<Map<string, ChatDraft & {
     partnerId: string;
     audMode: boolean;
     timezoneOffset: number;
     sentAt: number;
-    operationId: string;
   }>>(new Map());
   const inFlightOpsRef = useRef<Set<string>>(new Set());
   const staggerHoldRef = useRef<Map<string, ChatMessage>>(new Map());
@@ -509,6 +510,7 @@ export default function App({ onInitialReady }: AppProps) {
     setChatMessages([]);
     setOutgoingChatMessages([]);
     outgoingPayloadsRef.current.clear();
+    uploadTail.current = null;
     inFlightOpsRef.current.clear();
     setActivePage(prev => prev === 'pet' || prev === 'chat' ? 'calendar' : prev);
     setOwnerFilter('mine');
@@ -1236,8 +1238,25 @@ export default function App({ onInitialReady }: AppProps) {
       if (!payload || inFlightOpsRef.current.has(operationId)) return;
       const epoch = sessionEpoch.current;
       inFlightOpsRef.current.add(operationId);
+      const { attachment, ...request } = payload;
+      const earlier = uploadTail.current;
+      let release: (() => void) | undefined;
+      const completion = attachment || earlier
+        ? new Promise<void>(resolve => { release = resolve; }) : null;
+      if (completion) uploadTail.current = completion;
       try {
-        const res = await sendChatMessageApi(payload, authTokenRef.current);
+        const sent = attachment ? await uploadAttachment(attachment, payload.partnerId, authTokenRef.current, progress => {
+          setOutgoingChatMessages(prev => prev.map(m => m.operationId === operationId
+            ? { ...m, uploadProgress: progress } : m));
+        }) : undefined;
+        if (attachment && sent) {
+          // A retry after a lost chat response reuses the original blob and operation ID.
+          payload.attachment = { media: sent, letPetSee: attachment.letPetSee };
+        }
+        if (earlier) await earlier;
+        if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
+        const media = sent && { id: sent.id, kind: sent.kind, letPetSee: attachment?.letPetSee };
+        const res = await sendChatMessageApi({ ...request, media }, authTokenRef.current);
         commitChatSendResponse(payload.partnerId, epoch, res, operationId);
       } catch (err) {
         if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
@@ -1250,6 +1269,9 @@ export default function App({ onInitialReady }: AppProps) {
           ),
         );
       } finally {
+        if (earlier) await earlier;
+        release?.();
+        if (uploadTail.current === completion) uploadTail.current = null;
         inFlightOpsRef.current.delete(operationId);
       }
     },
@@ -1257,11 +1279,12 @@ export default function App({ onInitialReady }: AppProps) {
   );
 
   const handleSendChatMessageOptimistic = useCallback(
-    (payload: { text: string; operationId: string }) => {
+    (payload: ChatDraft) => {
       if (!isCloudMode || !partner?.id || !authUser?.id) return;
       const sentAt = Date.now();
       const requestPayload = {
         text: payload.text,
+        attachment: payload.attachment,
         partnerId: partner.id,
         audMode,
         timezoneOffset: new Date().getTimezoneOffset(),
@@ -1276,6 +1299,8 @@ export default function App({ onInitialReady }: AppProps) {
         senderAvatar: authUser.avatar ?? null,
         isMine: true,
         text: payload.text,
+        media: payload.attachment?.media,
+        localFile: payload.attachment?.file,
         createdAt: new Date(sentAt).toISOString(),
         deliveryStatus: 'sending',
         operationId: payload.operationId,
@@ -1893,6 +1918,7 @@ export default function App({ onInitialReady }: AppProps) {
             isOpen
             onClose={closeChatPage}
             messages={displayChatMessages}
+            token={authToken}
             petName={petState?.name}
             audMode={audMode}
             pendingPet={pendingPet}

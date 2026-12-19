@@ -24,6 +24,7 @@ export interface UpstashEnv {
 }
 
 export interface EdgeRequestContext {
+  mediaStore?: import('./chatMedia.ts').MediaStore;
   request: Request;
   env?: UpstashEnv;
   params?: Record<string, string>;
@@ -80,6 +81,7 @@ export interface ChatSharePayload {
 }
 
 export interface PetChatMetadata {
+  media?: import('../../src/types/chatMedia.ts').ChatMedia;
   petBatch?: import('./petChatIntent.ts').PetBatch;
   petUntil?: number;
   petPending?: boolean;
@@ -1054,6 +1056,7 @@ interface StoredChatMessage extends PetChatMetadata {
 export function validateChatMessagePayload(
   body: unknown,
   allowedOwnerIds?: Set<string>,
+  hasMedia = false,
 ):
   | { ok: true; text?: string; share?: ChatSharePayload | null }
   | { ok: false; error: string } {
@@ -1159,7 +1162,7 @@ export function validateChatMessagePayload(
     share = parsedShare;
   }
 
-  if (!text && !share) {
+  if (!text && !share && !hasMedia) {
     return { ok: false, error: '请输入消息或选择要分享的内容' };
   }
 
@@ -1229,6 +1232,7 @@ export async function listUpstashChatMessages(
         senderName: isLedger ? '快捷记账' : isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
         senderAvatar: isPet || isLedger ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
+        media: parsed.media,
         petUntil: parsed.petUntil,
         petPending: parsed.petPending,
         petBatch: isPet || isLedger ? parsed.petBatch : undefined,

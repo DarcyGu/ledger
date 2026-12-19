@@ -1,6 +1,10 @@
+import { MediaActions, MediaBubble, useChatMedia } from './ChatMedia';
+import { MediaComposer } from './MediaComposer';
+import type { ChatDraft, OutgoingMedia } from '../types/chatMedia';
 import React, { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, Send } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, isLedgerReceipt, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
 import type { ChatMessage, PartnerInfo } from '../types/expense';
@@ -20,10 +24,11 @@ interface ChatModalProps {
   staggeringReply?: boolean;
   petFailed?: boolean;
   petFailReason?: string;
+  token?: string | null;
   lastReadAt?: number;
   onReadThrough?: (timestamp: number) => void;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
-  onSendMessage: (payload: { text: string; operationId: string }) => void | Promise<void>;
+  onSendMessage: (payload: ChatDraft) => void | Promise<void>;
   onRetryMessage?: (operationId: string) => void | Promise<void>;
 }
 
@@ -88,6 +93,27 @@ export function resolveVisibleUnreadState(
     unreadMessages,
     firstUnreadId: unreadMessages[0]?.id,
     unreadCount: unreadMessages.length,
+  };
+}
+
+// A restored iOS visual viewport can still describe the previous keyboard.
+// Only an active composer or its short dismissal animation owns that inset.
+export function resolveChatViewport({
+  layoutHeight, visibleHeight, offsetTop, scale, focused, dismissing,
+}: {
+  layoutHeight: number; visibleHeight: number; offsetTop: number; scale: number;
+  focused: boolean; dismissing: boolean;
+}) {
+  const zoomed = scale > 1.01;
+  const gap = layoutHeight - visibleHeight;
+  const trackingCollapse = !focused && dismissing && gap > 4;
+  const keyboardOpen = (focused || trackingCollapse) && !zoomed && gap > 120;
+  const constrained = zoomed || trackingCollapse || (focused && gap > 4);
+  return {
+    constrained, keyboardOpen, trackingCollapse,
+    // Keyboard panning can start a frame earlier than the height change.
+    top: focused || constrained ? Math.max(0, Math.round(offsetTop)) : 0,
+    height: Math.round(constrained ? visibleHeight : layoutHeight),
   };
 }
 
@@ -209,7 +235,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   partner,
   petName, audMode = false, pendingPet, staggeringReply = false, petFailed, petFailReason,
   lastReadAt,
-  onReadThrough,
+  onReadThrough, token,
   onPreviewDaily,
   onSendMessage,
   onRetryMessage,
@@ -224,7 +250,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
   prefersReducedMotionRef.current = prefersReducedMotion;
   const isClosingRef = useRef(false);
-  const viewportTopRef = useRef(0);
   const closeTimerRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState<{
     top: number;
@@ -236,8 +261,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   viewportRef.current = viewport;
 
   const clearEnterInlineStyles = (el: HTMLElement) => {
-    const top = viewportTopRef.current;
-    el.style.transform = top > 0 ? `translate3d(0, ${top}px, 0)` : '';
+    el.style.transform = '';
     el.style.opacity = '';
     el.style.transition = '';
     el.style.willChange = '';
@@ -347,6 +371,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
   }, [isOpen, isLoading, lastReadAt, messages]);
 
+  const media = useChatMedia(partner.id, token, messages.some(m => m.media?.kind === 'voice'));
   const [draftText, setDraftText] = useState('');
   const [caret, setCaret] = useState(0);
   const [picking, setPicking] = useState(false);
@@ -372,6 +397,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     input.style.height = input.scrollHeight + 'px';
   }, [draftText, isOpen]);
   const insertMention = (name: string, button = false) => {
+    flushSync(() => media.setPanel(null));
     const resetEmptyBooking = button && !partial && /^\s*记账\s*$/u.test(draftText);
     const pos = partial ? caret - partial[1].length - 1 : button ? 0 : caret;
     const after = resetEmptyBooking ? '' : draftText.slice(partial ? caret : pos).trimStart();
@@ -382,10 +408,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setPicking(false);
     setDraftText(value);
     setCaret(cursor);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursor, cursor));
   };
   const insertBookingPrefix = () => {
+    flushSync(() => media.setPanel(null));
     const cleanBody = address.mentioned ? address.body : draftText.trimStart();
     const value = !cleanBody
       ? '记账 '
@@ -397,7 +424,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setPicking(false);
     setDraftText(value);
     setCaret(cursor);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursor, cursor));
   };
 
@@ -611,6 +638,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     cancelManualMomentum();
     const el = scrollRef.current;
     if (!el) return;
+    if (Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 1) return;
     // Briefly toggling overflowY cancels in-flight iOS WebKit kinetic inertia immediately.
     const prevOverflowY = el.style.overflowY;
     el.style.overflowY = 'hidden';
@@ -643,6 +671,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleInputFocus = () => {
+    media.setPanel(null);
     collapseAnchorRef.current = null;
     forceScrollToBottom();
   };
@@ -670,6 +699,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleFeedClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (media.panel && media.panel !== 'voice') media.setPanel(null);
     const start = feedTapStartRef.current;
     feedTapStartRef.current = null;
     const input = inputRef.current;
@@ -716,13 +746,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (media.action) { media.setAction(null); return; }
+        if (media.panel) { media.setPanel(null); return; }
         if (candidates.length) { setPicking(false); return; }
         requestAnimatedClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, requestAnimatedClose, candidates.length]);
+  }, [isOpen, requestAnimatedClose, candidates.length, media.panel, media.action]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -770,47 +802,47 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const vv = window.visualViewport;
     if (!vv) return restoreRootScroll;
 
+    const input = inputRef.current;
+    let focused = !!input && document.activeElement === input;
+    let collapseTimer: number | undefined;
+    const endCollapse = () => {
+      window.clearTimeout(collapseTimer);
+      collapseTimer = undefined;
+    };
     let maxHeight = Math.max(window.innerHeight, vv.height);
-    let lastKeyboardOpen = false;
-    let lastTrackingCollapse = false;
-    let appliedViewportTransform = false;
+    let layoutWidth = window.innerWidth;
+    const section = sectionRef.current;
+    let previous: ReturnType<typeof resolveChatViewport> | undefined;
+    let frame: number | undefined;
+    let sampleUntil = 0;
 
     const applyViewportFrame = () => {
-      if (vv.height > maxHeight) maxHeight = vv.height;
-      // Avoid stale maxHeight after orientation change.
-      if (window.innerHeight > maxHeight || Math.abs(window.innerWidth - vv.width) > 120) {
-        maxHeight = Math.max(window.innerHeight, vv.height);
+      if (vv.height <= 0) return;
+      // A rotation changes the layout width. Pinch zoom changes only vv.width.
+      if (Math.abs(window.innerWidth - layoutWidth) > 40) {
+        layoutWidth = window.innerWidth;
+        maxHeight = window.innerHeight;
       }
-      const keyboardGap = Math.max(0, maxHeight - vv.height);
-      const keyboardOpen = keyboardGap > 120;
-      const isZoomed = typeof vv.scale === 'number' && vv.scale > 1.01;
-      const anchor = collapseAnchorRef.current;
-      const trackingCollapse = Boolean(anchor?.active && Date.now() <= anchor.deadline && keyboardGap > 4);
-      const active = keyboardOpen || trackingCollapse || isZoomed || keyboardGap > 4;
-      const top = active ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-      const height = Math.max(0, Math.round(vv.height));
+      maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
+      const next = resolveChatViewport({
+        layoutHeight: maxHeight, visibleHeight: vv.height, offsetTop: vv.offsetTop,
+        scale: vv.scale, focused, dismissing: collapseTimer !== undefined,
+      });
+      const { constrained, keyboardOpen, trackingCollapse, top, height } = next;
+      if (!trackingCollapse && collapseTimer !== undefined) endCollapse();
 
-      viewportTopRef.current = top;
-      const el = sectionRef.current;
-      if (el) {
-        if (active) {
-          el.style.flex = 'none';
-          el.style.height = `${height}px`;
-          el.style.maxHeight = `${height}px`;
-        } else {
-          el.style.flex = '';
-          el.style.height = '';
-          el.style.maxHeight = '';
-        }
-        if (!isClosingRef.current) {
-          if (top > 0) {
-            el.style.transform = `translate3d(0, ${top}px, 0)`;
-            appliedViewportTransform = true;
-          } else if (appliedViewportTransform) {
-            el.style.transform = '';
-            appliedViewportTransform = false;
-          }
-        }
+      const flagsChanged = keyboardOpen !== (previous?.keyboardOpen ?? false) ||
+        trackingCollapse !== (previous?.trackingCollapse ?? false);
+      const sizeChanged = height !== previous?.height || constrained !== previous?.constrained;
+      const moved = top !== previous?.top;
+      if (!sizeChanged && !moved && !flagsChanged) return;
+      previous = next;
+
+      // Reserve transform for horizontal page transitions. The top inset must
+      // follow the visible screen immediately, even while entering chat.
+      if (section) {
+        if (moved) section.style.top = top ? `${top}px` : '';
+        if (sizeChanged) section.style.maxHeight = constrained ? `${height}px` : '';
       }
 
       if (collapseAnchorRef.current?.active) {
@@ -823,35 +855,72 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         handleScroll();
       }
 
-      const nextViewport = { top, height, keyboardOpen, trackingCollapse };
-      viewportRef.current = nextViewport;
-
-      // Only trigger a React render when boolean UI flags actually change (no per-frame re-render storm).
-      if (keyboardOpen !== lastKeyboardOpen || trackingCollapse !== lastTrackingCollapse) {
-        lastKeyboardOpen = keyboardOpen;
-        lastTrackingCollapse = trackingCollapse;
-        setViewport(nextViewport);
-      }
+      viewportRef.current = next;
+      if (flagsChanged) setViewport(next);
     };
 
-    applyViewportFrame();
-    vv.addEventListener('resize', applyViewportFrame);
-    vv.addEventListener('scroll', applyViewportFrame);
-    window.addEventListener('resize', applyViewportFrame);
-    window.addEventListener('orientationchange', applyViewportFrame);
-    return () => {
-      viewportTopRef.current = 0;
-      const el = sectionRef.current;
-      if (el) {
-        el.style.flex = '';
-        el.style.height = '';
-        el.style.maxHeight = '';
-        if (!isClosingRef.current && appliedViewportTransform) el.style.transform = '';
+    // Scroll and resize can arrive separately or omit an intermediate frame.
+    // Sample through the keyboard movement, then return to event-driven updates.
+    const scheduleFrame = () => {
+      if (frame !== undefined || document.hidden) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = undefined;
+        applyViewportFrame();
+        if (performance.now() < sampleUntil) scheduleFrame();
+      });
+    };
+    const trackKeyboard = () => {
+      sampleUntil = performance.now() + 450;
+      scheduleFrame();
+    };
+    const onFocus = () => {
+      endCollapse();
+      focused = true;
+      trackKeyboard();
+    };
+    const onBlur = () => {
+      focused = false;
+      // Some iOS keyboard dismissals never deliver the last viewport resize.
+      // Follow the animation, then release the inline height unconditionally.
+      if (previous?.keyboardOpen) {
+        endCollapse();
+        collapseTimer = window.setTimeout(() => {
+          collapseTimer = undefined;
+          applyViewportFrame();
+        }, 450);
       }
-      vv.removeEventListener('resize', applyViewportFrame);
-      vv.removeEventListener('scroll', applyViewportFrame);
-      window.removeEventListener('resize', applyViewportFrame);
-      window.removeEventListener('orientationchange', applyViewportFrame);
+      trackKeyboard();
+    };
+    const onResume = () => {
+      if (document.hidden) return;
+      endCollapse();
+      focused = !!input && document.activeElement === input;
+      applyViewportFrame();
+    };
+    applyViewportFrame();
+    input?.addEventListener('focus', onFocus);
+    input?.addEventListener('blur', onBlur);
+    window.addEventListener('pageshow', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    vv.addEventListener('resize', scheduleFrame);
+    vv.addEventListener('scroll', scheduleFrame);
+    window.addEventListener('resize', scheduleFrame);
+    window.addEventListener('orientationchange', scheduleFrame);
+    return () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      if (section) {
+        section.style.top = '';
+        section.style.maxHeight = '';
+      }
+      endCollapse();
+      input?.removeEventListener('focus', onFocus);
+      input?.removeEventListener('blur', onBlur);
+      window.removeEventListener('pageshow', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+      vv.removeEventListener('resize', scheduleFrame);
+      vv.removeEventListener('scroll', scheduleFrame);
+      window.removeEventListener('resize', scheduleFrame);
+      window.removeEventListener('orientationchange', scheduleFrame);
       restoreRootScroll();
     };
   }, [isOpen]);
@@ -1096,7 +1165,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     } else {
       handleScroll();
     }
-  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size]);
+  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1146,14 +1215,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     inputRef.current?.focus({ preventScroll: true });
   };
 
-  const canSend = draftText.trim().length > 0;
+  const shareWithPet = !!petName && (address.mentioned || (active && !address.other));
+  function sendAttachments(items: OutgoingMedia[]) {
+    const caption = address.mentioned || address.other || items[0].media.kind === 'photo' ? draftText.trim() : '';
+    if (caption) setDraftText('');
+    setPicking(false);
+    dismissUnread();
+    isNearBottomRef.current = true;
+    hasInitiallyScrolledRef.current = true;
+    items.forEach((item, i) => {
+      void onSendMessage({
+        text: i ? '' : caption, operationId: crypto.randomUUID(),
+        attachment: { ...item, letPetSee: shareWithPet },
+      });
+    });
+  }
 
   if (!isOpen) return null;
 
   return (
     <section
       ref={sectionRef}
-      className="fs-exclude w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-hidden"
+      className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-clip"
       data-private="chat"
       aria-label={`与 ${partner.username} 聊天`}
     >
@@ -1280,9 +1363,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               {msg.share && <LedgerShareCard share={msg.share} />}
                               {receipt && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
 
+                              {msg.media && <MediaBubble ui={media} msg={msg} retry={onRetryMessage} />}
                               {msg.text && !(receipt && msg.petBatch) && (
                                 <div className="flex items-center gap-2 max-w-full">
-                                  {msg.isMine && msg.deliveryStatus === 'failed' && msg.operationId && (
+                                  {!msg.media && msg.isMine && msg.deliveryStatus === 'failed' && msg.operationId && (
                                     <button
                                       type="button"
                                       onClick={() => void onRetryMessage?.(msg.operationId!)}
@@ -1293,7 +1377,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                       <RotateCw className="w-4 h-4" />
                                     </button>
                                   )}
-                                  {msg.isMine && msg.deliveryStatus === 'sending' && (
+                                  {!msg.media && msg.isMine && msg.deliveryStatus === 'sending' && (
                                     <Loader2
                                       aria-label="正在发送"
                                       className="w-4 h-4 text-slate-400/80 animate-spin shrink-0"
@@ -1385,7 +1469,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             <div
               className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
                 viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
-              } sm:pb-4 shrink-0 touch-none`}
+              } sm:pb-4 shrink-0 touch-pan-y`}
             >
               <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
 
@@ -1425,7 +1509,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     : null}
                 </div>
               )}
-              <form onSubmit={handleSubmit} className="flex items-end gap-2">
+              <MediaComposer ui={media} send={sendAttachments} focus={() => inputRef.current?.focus({ preventScroll: true })}>
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -1451,22 +1535,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                 />
 
-                <button
-                  type="submit"
-                  disabled={!canSend}
-                  aria-label="发送消息"
-                  onPointerDown={e => e.preventDefault()}
-                  onMouseDown={e => e.preventDefault()}
-                  className={`min-h-[44px] px-4 rounded-2xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:opacity-85 transition-colors ${
-                    canSend
-                      ? 'bg-emerald-500 text-white shadow-sm'
-                      : 'bg-white/15 text-slate-400'
-                  }`}
-                >
-                  <Send className="w-4 h-4" />
-                  <span>发送</span>
-                </button>
-              </form>
+              </MediaComposer>
+              <MediaActions ui={media} />
+              {media.toast}
               </div>
             </div>
     </section>

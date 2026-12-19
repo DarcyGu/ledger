@@ -63,6 +63,9 @@ export interface ChatSharePayload {
 }
 
 export interface ChatMessage {
+  media?: import('./chatMedia').ChatMedia;
+  localFile?: Blob;
+  uploadProgress?: number;
   petBatch?: import('../../edge-functions/_lib/petChatIntent').PetBatch;
   petUntil?: number;
   petPending?: boolean;

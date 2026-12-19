@@ -13,7 +13,7 @@ import {
   ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop,
   computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
   petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
-  shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
+  resolveChatViewport, shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
   shouldLockVerticalKeyboardDismiss,
 } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
@@ -1199,6 +1199,36 @@ test('sendRoomMessage keeps ordinary sends on edge and dispatches signed petPend
   const dispatchedJob = validatePetReplyJobPayload(JSON.parse(pendingCalls[0].body));
   assert.ok(dispatchedJob);
   assert.equal(await verifyPetReplyRequest(env, pendingCalls[0].headers, dispatchedJob), true);
+});
+
+test('chat ignores an old keyboard height and offset unless typing, closing the keyboard, or zooming', () => {
+  const frame = {
+    layoutHeight: 852, visibleHeight: 493, offsetTop: 112, scale: 1, focused: false, dismissing: false,
+  };
+  assert.deepEqual(resolveChatViewport(frame), {
+    constrained: false, keyboardOpen: false, trackingCollapse: false, top: 0, height: 852,
+  });
+  assert.deepEqual(resolveChatViewport({ ...frame, focused: true }), {
+    constrained: true, keyboardOpen: true, trackingCollapse: false, top: 112, height: 493,
+  });
+  assert.deepEqual(resolveChatViewport({ ...frame, dismissing: true, visibleHeight: 790 }), {
+    constrained: true, keyboardOpen: false, trackingCollapse: true, top: 112, height: 790,
+  });
+  assert.deepEqual(resolveChatViewport({ ...frame, dismissing: true, visibleHeight: 852 }), resolveChatViewport(frame));
+  assert.deepEqual(resolveChatViewport({ ...frame, scale: 2 }), {
+    constrained: true, keyboardOpen: false, trackingCollapse: false, top: 112, height: 493,
+  });
+});
+
+test('chat pins its header if the keyboard pans before reporting a smaller viewport', () => {
+  const frame = { layoutHeight: 852, scale: 1, focused: true, dismissing: false };
+  for (const [visibleHeight, offsetTop] of [[852, 0], [852, 21], [678, 36], [493, 49], [493, 0]]) {
+    const viewport = resolveChatViewport({ ...frame, visibleHeight, offsetTop });
+    assert.equal(viewport.top - offsetTop, 0);
+    assert.equal(viewport.height, visibleHeight);
+  }
+  const closed = resolveChatViewport({ ...frame, focused: false, visibleHeight: 852, offsetTop: 21 });
+  assert.equal(closed.top, 0);
 });
 
 test('chat keyboard force-scroll only triggers on open transition and tap-dismiss excludes drags, selections and buttons', () => {
