@@ -20,21 +20,34 @@ export async function onRequestPost({ request, env }: EdgeRequestContext) {
     const sub = body?.subscription;
     if (!validSubscription(sub)) return jsonResponse({ error: '不支持此推送服务' }, 400);
     const deviceKey = chatRoomKey(id, partnerId) + ':push';
+    const notifiedKey = deviceKey + '-notified';
     const field = await sha256Hex(sub.endpoint);
     const session = sessionKey(auth.tokenHash);
     if (body.action === 'disable') {
       await redisCmd(cfg, 'EVAL', `
         local raw = redis.call('HGET', KEYS[1], ARGV[1])
-        if raw and cjson.decode(raw).session == ARGV[2] then redis.call('HDEL', KEYS[1], ARGV[1]) end
+        if raw and cjson.decode(raw).session == ARGV[2] then
+          redis.call('HDEL', KEYS[1], ARGV[1])
+          redis.call('HDEL', KEYS[2], ARGV[1])
+        end
         return 1
-      `, 1, deviceKey, field, session);
+      `, 2, deviceKey, notifiedKey, field, session);
+    } else if (body.action === 'ack') {
+      await redisCmd(cfg, 'EVAL', `
+        local raw = redis.call('HGET', KEYS[1], ARGV[1])
+        if raw and cjson.decode(raw).session == ARGV[2] then
+          redis.call('HDEL', KEYS[2], ARGV[1])
+        end
+        return 1
+      `, 2, deviceKey, notifiedKey, field, session);
     } else if (body.action === 'enable') {
       const subscription = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } };
       const saved = await redisCmd(cfg, 'EVAL', `
         if redis.call('HLEN', KEYS[1]) >= 20 and redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 then return 0 end
         redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+        redis.call('HDEL', KEYS[2], ARGV[1])
         return 1
-      `, 1, deviceKey, field, JSON.stringify({ origin, userId: id, session, subscription }));
+      `, 2, deviceKey, notifiedKey, field, JSON.stringify({ origin, userId: id, session, subscription }));
       if (!saved) return jsonResponse({ error: '已达到通知设备上限' }, 409);
     } else return jsonResponse({ error: '无效操作' }, 400);
     return jsonResponse({ ok: true }, 200);

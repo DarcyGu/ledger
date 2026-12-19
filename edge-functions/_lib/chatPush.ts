@@ -16,19 +16,30 @@ export const ticketKey = (ticket: string) => 'ledger:push:ticket:' + ticket;
 
 // EdgeOne Cloud Functions see an internal origin that changes per deployment,
 // so the public origin must come from the browser's Origin header.
-export function publicOrigin(request: Request): string {
-  const origin = request.headers.get('origin');
-  if (origin) {
-    try { return new URL(origin).origin; } catch { /* fall through */ }
+function normalizePublicOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
   }
+}
+
+export function publicOrigin(request: Request): string {
+  const origin = normalizePublicOrigin(request.headers.get('origin') ?? undefined);
+  if (origin) return origin;
   return new URL(request.url).origin;
 }
 
-export function chatPushJob(ctx: EdgeRequestContext, room: string) {
+export function chatPushJob(ctx: EdgeRequestContext, room: string, originOverride?: string) {
   const url = new URL('/api/internal/chat-push', ctx.request.url);
-  const origin = publicOrigin(ctx.request);
+  const origin = normalizePublicOrigin(originOverride) ?? publicOrigin(ctx.request);
   const ticket = crypto.randomUUID();
   return {
+    origin,
+    ticket,
     keys: [room + ':push', ticketKey(ticket)],
     async dispatch() {
       const controller = new AbortController();

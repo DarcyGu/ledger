@@ -84,7 +84,7 @@ export async function onRequestPost({ request, env = {} }: Context) {
       for (let i = 0; i < rooms.length; i += 4) {
         const results = await Promise.allSettled(rooms.slice(i, i + 4).map(room => {
           const [, , a, b] = room.split(':');
-          if (a < b) return postRoom(cfg, env, new URL(request.url).origin, day, a, b, getRate);
+          if (a < b) return postRoom(cfg, env, '', day, a, b, getRate);
         }));
         failures += results.filter(result => result.status === 'rejected').length;
       }

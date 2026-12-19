@@ -372,7 +372,7 @@ export function chatPushKeyApi(token?: string | null) {
   }, token);
 }
 
-export function updateChatPushApi(action: 'enable' | 'disable', subscription: PushSubscription, token?: string | null) {
+export function updateChatPushApi(action: 'enable' | 'disable' | 'ack', subscription: PushSubscription, token?: string | null) {
   return requestJson<{ ok: true }>('/api/chat/push', {
     method: 'POST', body: JSON.stringify({ action, subscription: subscription.toJSON() }),
   }, token);

@@ -5,6 +5,7 @@ import {
 } from '../../edge-functions/_lib/upstashLedger.ts';
 import { petSenderId } from '../../edge-functions/_lib/petConfig.ts';
 import { ledgerSenderId } from '../../edge-functions/_lib/petChatIntent.ts';
+import { ticketKey } from '../../edge-functions/_lib/chatPush.ts';
 
 const vapidKey = (origin: string) => 'ledger:push:vapid:' + origin;
 
@@ -39,60 +40,96 @@ export function validSubscription(value: unknown): value is PushSubscription {
 }
 
 export interface PushJob { a: string; b: string; timestamp: string; sender?: string }
-interface Device { userId: string; subscription: PushSubscription }
+interface Device { origin: string; userId: string; subscription: PushSubscription }
 
-// Resolve active sessions and read cursors together. The push worker only needs
-// sender IDs and dates, never message bodies, attachments or account names.
+const RENOTIFY_COOLDOWN_MS = 5 * 60 * 1000;
+
+function shouldSuppressRepeatNotification(rawState: string, seen: number, nowMs: number): boolean {
+  if (!rawState) return false;
+  const [seenPart, sentAtPart] = rawState.split(':');
+  if (seenPart !== String(seen)) return false;
+  const sentAt = Number(sentAtPart);
+  return !(Number.isFinite(sentAt) && sentAt > 0 && nowMs - sentAt >= RENOTIFY_COOLDOWN_MS);
+}
+
+// Resolve active sessions, per-origin VAPID keys, and read cursors together.
+// Only sender IDs, dates and quiet flags are read; never message contents.
 const snapshot = `
   local function paired(key, pid)
     local user = redis.call('GET', key)
     return user and cjson.decode(user).partnerId == pid
   end
+  local function validOrigin(o)
+    return type(o) == 'string' and (string.sub(o, 1, 8) == 'https://' or string.sub(o, 1, 7) == 'http://')
+  end
   if not paired(KEYS[1], ARGV[2]) or not paired(KEYS[2], ARGV[1]) then return nil end
   local devices = {}
+  local vapids = {}
   local entries = redis.call('HGETALL', KEYS[3])
   for i = 1, #entries, 2 do
     local d = cjson.decode(entries[i+1])
     local session = redis.call('GET', d.session)
     if not session or cjson.decode(session).userId ~= d.userId then
       redis.call('HDEL', KEYS[3], entries[i])
-    elseif d.origin == ARGV[3] and d.userId ~= ARGV[4]
+      redis.call('HDEL', KEYS[7], entries[i])
+    elseif (ARGV[3] == '' or d.origin == ARGV[3]) and validOrigin(d.origin) and d.userId ~= ARGV[4]
         and redis.call('ZCOUNT', d.session .. ':active', ARGV[5], '+inf') == 0 then
-      table.insert(devices, {entries[i], entries[i+1]})
+      if vapids[d.origin] == nil then
+        vapids[d.origin] = redis.call('GET', 'ledger:push:vapid:' .. d.origin) or false
+      end
+      if vapids[d.origin] then
+        table.insert(devices, {entries[i], entries[i+1], redis.call('HGET', KEYS[7], entries[i]) or ''})
+      end
     end
   end
   if #devices == 0 then return nil end
   local messages = {}
-  for _, raw in ipairs(redis.call('LRANGE', KEYS[7], 0, -1)) do
+  for _, raw in ipairs(redis.call('LRANGE', KEYS[6], 0, -1)) do
     local ok, m = pcall(cjson.decode, raw)
     if ok and type(m) == 'table' and m.senderId and m.createdAt then
-      table.insert(messages, {m.senderId, m.createdAt})
+      local isLegacyReceipt = string.sub(m.senderId, 1, 4) == 'pet:'
+        and ((m.petBatch ~= nil and m.petBatch ~= cjson.null)
+          or (m.replyTo ~= nil and m.replyTo ~= cjson.null and m.share ~= nil and m.share ~= cjson.null))
+      local notify = not m.quiet and string.sub(m.senderId, 1, 7) ~= 'ledger:' and not isLegacyReceipt
+      table.insert(messages, {m.senderId, m.createdAt, notify})
     end
   end
-  return {devices, redis.call('GET', KEYS[4]), redis.call('GET', KEYS[5]) or '0',
-    redis.call('GET', KEYS[6]) or '0', messages}
+  return {devices, vapids, redis.call('GET', KEYS[4]) or '0',
+    redis.call('GET', KEYS[5]) or '0', messages}
 `;
 
 export async function notifyChat(cfg: UpstashConfig, origin: string, job: PushJob) {
   const { a, b, sender, timestamp } = job;
+  const nowMs = Date.now();
   const room = chatRoomKey(a, b);
   const deviceKey = room + ':push';
-  const data = await redisCmd<[[string, string][], string, string, string, [string, string][]] | null>(
-    cfg, 'EVAL', snapshot, 7, userKeyById(a), userKeyById(b), deviceKey, vapidKey(origin),
-    chatReadKey(a, b), chatReadKey(b, a), room, a, b, origin, sender ?? '', Date.now(),
+  const notifiedKey = deviceKey + '-notified';
+  const data = await redisCmd<[[string, string, string][], Record<string, string | false>, string, string, [string, string, boolean][]] | null>(
+    cfg, 'EVAL', snapshot, 7, userKeyById(a), userKeyById(b), deviceKey,
+    chatReadKey(a, b), chatReadKey(b, a), room, notifiedKey, a, b, origin, sender ?? '', nowMs,
   );
-  if (!data?.[1]) return;
-  const [devices, keys, seenA, seenB, messages] = data;
-  const vapid: VapidKeys = JSON.parse(keys);
+  if (!data?.[0]?.length) return;
+  const [devices, vapids, seenA, seenB, messages] = data;
   const senders = new Set([a, b, petSenderId(a, b), ledgerSenderId(a, b)]);
-  await Promise.all(devices.map(async ([field, raw]) => {
-    const { userId, subscription } = JSON.parse(raw) as Device;
+  await Promise.all(devices.map(async ([field, raw, lastNotifiedState]) => {
+    const { origin: deviceOrigin, userId, subscription } = JSON.parse(raw) as Device;
     if ((userId !== a && userId !== b) || !validSubscription(subscription)) return;
+    let normalizedOrigin = '';
+    try { normalizedOrigin = new URL(deviceOrigin).origin; } catch { return; }
+    if (normalizedOrigin !== deviceOrigin) return;
+    const rawVapid = vapids?.[deviceOrigin];
+    if (typeof rawVapid !== 'string') return;
     const seen = Number(userId === a ? seenA : seenB);
+    // Notify once while unread stays at the same read cursor; allow another
+    // push if a new message arrives >= 5 minutes later, or after read / click.
+    if (shouldSuppressRepeatNotification(lastNotifiedState, seen, nowMs)) return;
     const unread = messages.filter(([id, date]) => id !== userId && senders.has(id) && Date.parse(date) > seen);
+    const notifiable = unread.filter(([, , notify]) => notify);
     // An open chat may already have acknowledged this delivery. A later batch
     // has its own ticket and includes all earlier unread messages in its count.
-    if (!unread.length || unread.at(-1)?.[1] !== timestamp) return;
+    // Quiet quick-booking messages never supersede an earlier notifiable message.
+    if (!notifiable.length || notifiable.at(-1)?.[1] !== timestamp) return;
+    const vapid: VapidKeys = JSON.parse(rawVapid);
     try {
       const payload = await buildPushPayload({
         data: { count: unread.length, at: Date.parse(timestamp) },
@@ -101,14 +138,34 @@ export async function notifyChat(cfg: UpstashConfig, origin: string, job: PushJo
       const response = await fetch(subscription.endpoint, {
         ...payload, redirect: 'error', signal: AbortSignal.timeout(6000),
       });
-      if (response.status === 404 || response.status === 410) {
+      if (response.ok) {
+        await redisCmd(cfg, 'HSET', notifiedKey, field, `${seen}:${nowMs}`);
+      } else if (response.status === 404 || response.status === 410) {
         await redisCmd(cfg, 'EVAL', `
-          if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then redis.call('HDEL', KEYS[1], ARGV[1]) end
+          if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then
+            redis.call('HDEL', KEYS[1], ARGV[1])
+            redis.call('HDEL', KEYS[2], ARGV[1])
+          end
           return 1
-        `, 1, deviceKey, field, raw);
-      } else if (!response.ok) console.warn('[chat-push] provider', response.status);
+        `, 2, deviceKey, notifiedKey, field, raw);
+      } else console.warn('[chat-push] provider', response.status);
     } catch {
       console.warn('[chat-push] device delivery failed');
     }
   }));
+}
+
+export async function deliverChatPushTicket(
+  cfg: UpstashConfig,
+  origin: string,
+  ticket: unknown,
+  delayMs = 1200,
+): Promise<boolean> {
+  if (typeof ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(ticket)) return false;
+  const raw = await redisCmd<string | null>(cfg, 'GETDEL', ticketKey(ticket));
+  if (!raw) return false;
+  // Allow live read receipts to arrive and coalesce a burst into one notification.
+  if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+  await notifyChat(cfg, origin, JSON.parse(raw));
+  return true;
 }

@@ -852,17 +852,21 @@ export default function App({ onInitialReady }: AppProps) {
     seen: lastReadChatAt,
   });
 
+  const acknowledgeChatPush = chatNotifications.acknowledge;
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     const receive = (e: MessageEvent) => {
-      if (e.data?.type === 'open-chat') window.location.hash = 'chat';
+      if (e.data?.type === 'open-chat') {
+        window.location.hash = 'chat';
+        void acknowledgeChatPush();
+      }
       if (e.data?.type === 'chat-push' || e.data?.type === 'open-chat') {
         void refreshChat().catch(() => {});
       }
     };
     navigator.serviceWorker.addEventListener('message', receive);
     return () => navigator.serviceWorker.removeEventListener('message', receive);
-  }, [refreshChat]);
+  }, [acknowledgeChatPush, refreshChat]);
 
   const syncing = useRef(false);
   const syncCloudQuietly = useCallback(
