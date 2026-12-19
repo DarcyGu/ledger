@@ -4,7 +4,6 @@ import type { PetCatalogItem } from '../types/pet';
 import { PetAccessory, PetArtwork } from './PetArtwork';
 
 interface SiameseCatSceneProps {
-  level: number;
   items: PetCatalogItem[];
   interactive?: boolean;
   externalHappyKey?: number;
@@ -12,7 +11,6 @@ interface SiameseCatSceneProps {
 }
 
 export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
-  level,
   items,
   interactive = true,
   externalHappyKey = 0,
@@ -36,6 +34,10 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   const itemAt = (slot: PetCatalogItem['slot']) => items.find(item => item.slot === slot)?.id;
   const bed = itemAt('bed') ?? 'bed_wicker';
   const accessories = items.filter(item => item.category === 'accessory');
+  // Only the viewer's right ear is tucked under the Santa hat.
+  const portraitTop = itemAt('head') === 'acc_santa_hat'
+    ? 'M0 0H252V68Q330 62 391 108L427 165H512'
+    : 'M0 0H512';
   const toy = itemAt('toy');
   const furniture = (['window', 'left', 'right'] as const).map(slot => {
     const id = itemAt(slot);
@@ -45,10 +47,6 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
       </div>
     );
   });
-
-  const isKitten = level < 3;
-  const isGracefulAdult = level >= 6;
-  const bodyScale = isKitten ? 0.92 : isGracefulAdult ? 1.03 : 1;
 
   const handleTapCat = () => {
     if (!interactive) return;
@@ -74,7 +72,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
             {/* Cat layers use the portrait's native 512 × 768 coordinates. */}
             <image id={catId} href="/assets/siamese/seal-point.png" width="512" height="768" />
             <clipPath id={`${catId}-body`}>
-              <path d="M0 0 H512 V575 H432 C425 690 382 718 305 752 V768 H0Z" />
+              <path d={`${portraitTop} V575 H432 C425 690 382 718 305 752 V768 H0Z`} />
             </clipPath>
             <clipPath id={`${catId}-tail`}>
               <path d="M429 578 C426 678 306 646 302 700 L311 768 H512 V578Z" />
@@ -89,10 +87,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
             </mask>
           </defs>
 
-          {/* Motion's CSS transform overrides an SVG transform attribute. Keep the scale
-              and bounce together, anchored in scene coordinates at the paws. */}
           <motion.g
-            style={{ scale: bodyScale, transformBox: 'view-box', originX: '180px', originY: '176px' }}
             animate={
               prefersReducedMotion
                 ? undefined

@@ -405,7 +405,7 @@ export const PetPage: React.FC<PetPageProps> = ({
               {!loading && <span className="w-full truncate text-sm">与{partner.username}共同养育</span>}
             </div>
           ))}
-          <SiameseCatScene level={level} petName={pet?.name} items={sceneItems}
+          <SiameseCatScene petName={pet?.name} items={sceneItems}
             interactive={!loading} externalHappyKey={happyPulseKey} />
           {!shopOpen && (ready ? (
             <div className="pet-controls">

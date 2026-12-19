@@ -9,9 +9,10 @@ export function PetArtwork({ id, className }: { id: string; className?: string }
   return <img className={className} src={petArtworkUrl(id)} data-art={id} alt="" draggable={false} />;
 }
 
-// Anchors in the original 512 × 768 portrait. The whole group follows the cat
-// when it grows, breathes or jumps. Rotate around the bridge of the nose or hat brim.
+// Anchors in the original 512 × 768 portrait. The accessories follow the cat
+// as it breathes or jumps. Rotate around the bridge of the nose or hat brim.
 const placements = {
+  acc_santa_hat: { x: 117, y: -42, width: 400, height: 243, transform: 'rotate(3 256 106)' },
   acc_bow: { x: 179, y: 318, width: 155, height: 118, transform: 'rotate(-3 257 337)' },
   acc_scarf: { x: 79, y: 258, width: 352, height: 258, transform: 'rotate(-2 258 330)' },
   acc_glasses: { x: 142, y: 168, width: 231, height: 97, transform: 'rotate(-5 257 217)' },
@@ -24,12 +25,15 @@ export function PetAccessory({ id }: { id: string }) {
   const anchor = placements[id as keyof typeof placements];
   if (!anchor) return null;
   const image = <image href={petArtworkUrl(id)} {...anchor} preserveAspectRatio="none" />;
-  if (id === 'acc_scarf') {
-    // The back of the knitted collar is visible in the shop, hidden by the chin when worn.
+  if (id === 'acc_scarf' || id === 'acc_santa_hat') {
+    // Tuck the brim behind the exposed ear and the collar behind the chin.
+    const visiblePart = id === 'acc_santa_hat'
+      ? 'M80 -60H540V240H210C215 133 202 72 80 43Z'
+      : 'M65 265C130 305 175 333 257 330S378 288 440 257V530H65Z';
     return (
       <g className="room-wearable">
         <clipPath id={key}>
-          <path d="M65 265C130 305 175 333 257 330S378 288 440 257V530H65Z" />
+          <path d={visiblePart} />
         </clipPath>
         <g clipPath={`url(#${key})`}>{image}</g>
       </g>
