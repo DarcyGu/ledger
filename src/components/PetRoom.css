@@ -1,15 +1,14 @@
 /* The room uses the stage as its coordinate space. Props can be swapped without
    moving the paws, which anchor the cat, cushion and foreground on every screen. */
 .pet-room {
-  /* Size the cat and bed for the smaller shop preview in both views.
-     Leave headroom for hats and growth. Only the floor moves when shopping. */
-  --bed-width: min(76vw, var(--preview-height) * .66, 480px);
+  /* Keep the cat and bed at the same scale in the room and shop, including headroom for hats. */
+  --bed-width: min(72vw, var(--preview-height) * .62, 450px);
   --shop-paws: max(var(--preview-height) * .2, var(--bed-width) * .23 + var(--shop-overlap) + 8px);
-  --cat-height: min(62vw, 31dvh, 420px, (var(--preview-height) - var(--shop-paws) - var(--nav-top) - 48px) * .93);
+  --cat-height: min(55vw, 27.5dvh, 370px, (var(--preview-height) - var(--shop-paws) - var(--nav-top) - 48px) * .85);
   --paws: max(30cqh, calc(var(--safe-bottom) + 124px + var(--bed-width) * .25));
   --horizon: calc(var(--paws) + 4cqh);
-  --furniture-size: min(29cqw, 24cqh);
-  --furniture-height: min(37cqw, 27cqh);
+  --furniture-size: min(32cqw, 27cqh);
+  --furniture-height: min(43cqw, 33cqh);
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -48,18 +47,21 @@
   filter: blur(2px);
 }
 .room-right::before { inset-inline: 20%; }
-.room-left { right: calc(50% + min(19.5cqw, 18cqh)); }
-.room-right { left: calc(50% + min(20cqw, 18cqh)); }
-.room-right[data-art="decor_plant_monstera"] { height: min(30cqw, 22cqh); }
+.room-left { right: calc(50% + min(16.5cqw, 16cqh)); }
+.room-right { left: calc(50% + min(16.5cqw, 16cqh)); }
+.room-right[data-art="decor_christmas_tree"] {
+  bottom: calc(var(--horizon) + 1cqh);
+}
+.room-right[data-art="decor_plant_monstera"] { height: min(36cqw, 27cqh); }
 .room-right[data-art="decor_lamp_warm"] {
   filter: drop-shadow(0 3px 2px #61320b45) drop-shadow(0 -4px 10px #ffcb7247);
 }
 .room-window {
   --sill: calc(var(--horizon) + var(--furniture-height) + 1cqh);
-  right: calc(50% + min(21cqw, 17cqh));
+  right: calc(50% + min(19cqw, 16cqh));
   bottom: var(--sill);
-  height: max(0px, min(31cqw, 20cqh, calc(100cqh - var(--sill) - var(--nav-top) - 50px)));
-  width: min(25cqw, 17cqh);
+  height: max(0px, min(35cqw, 23cqh, calc(100cqh - var(--sill) - var(--nav-top) - 50px)));
+  width: min(28cqw, 20cqh);
 }
 /* Suspend the framed moon from the lintel when there is glass behind it. */
 .room-panorama ~ .room-window::before, .room-panorama ~ .room-window::after {
@@ -121,7 +123,7 @@
 }
 @media (orientation: landscape) and (max-height: 540px) {
   .pet-room {
-    --cat-height: min(51dvh, (100vw - var(--shop-width)) * .6);
+    --cat-height: min(46dvh, (100vw - var(--shop-width)) * .54);
     --bed-width: min(40vw, 64dvh, (100vw - var(--shop-width)) * .78);
   }
   .pet-content:not(.is-shopping) .pet-room {

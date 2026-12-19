@@ -64,7 +64,7 @@ test('unsupported commands never turn into a price preview, or override the real
     assert.match(actionGuidance(text)!, /左滑/, text);
     assert.equal(parsePetExpense(text, false, false), null, text);
   }
-  for (const text of ['自己换装', '换上围巾 30', '把蝴蝶结戴上', '帮我买下那个玩偶']) {
+  for (const text of ['自己换装', '换上围巾 30', '把蝴蝶结戴上', '帮我买下那个玩偶', '戴上圣诞帽', '帮我摆放圣诞树']) {
     assert.match(actionGuidance(text)!, /商店/, text);
     assert.equal(parsePetExpense(text, false, false), null, text);
   }
@@ -99,6 +99,10 @@ test('only equipped accessories describe the pet, never the bed or a requested i
   pet.equippedAccessories = ['acc_bow'];
   assert.equal(renderWearStatus('{穿戴}。饭团那笔还在。', pet), '我现在戴着蝴蝶结。饭团那笔还在。');
   assert.equal(renderWearStatus('我现在戴着红围巾。', pet), '我现在戴着蝴蝶结。');
+  pet.unlockedItems = ['acc_santa_hat', 'decor_christmas_tree'];
+  pet.equippedAccessories = ['acc_santa_hat'];
+  pet.equippedDecorations = ['decor_christmas_tree'];
+  assert.equal(renderWearStatus('{穿戴}', pet), '我现在戴着圣诞帽。');
 });
 
 test('mentions are exact tokens, not emails, prefixes, or partner messages', () => {

@@ -15,9 +15,10 @@ test('all shop prices use the new scale while the two defaults and daily feeding
   assert.deepEqual(Object.fromEntries(PET_CATALOG.map(item => [item.id, item.price])), {
     bg_mint: 0, bg_sunset: 1800, bg_snow: 2400,
     bed_wicker: 0, bed_cream: 600,
+    acc_santa_hat: 300,
     acc_bow: 300, acc_scarf: 450, acc_glasses: 600, acc_beret: 800, acc_crown: 1500,
     toy_yarn: 250, toy_mouse: 350, toy_kuromi: 520,
-    decor_plant_monstera: 550, decor_lamp_warm: 750,
+    decor_christmas_tree: 300, decor_plant_monstera: 550, decor_lamp_warm: 750,
     decor_window_moon: 950, decor_bed_cozy: 1300,
   });
 });
