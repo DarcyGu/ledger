@@ -64,7 +64,6 @@ const snapshot = `
   end
   if not paired(KEYS[1], ARGV[2]) or not paired(KEYS[2], ARGV[1]) then return nil end
   local devices = {}
-  local vapids = {}
   local entries = redis.call('HGETALL', KEYS[3])
   for i = 1, #entries, 2 do
     local d = cjson.decode(entries[i+1])
@@ -74,12 +73,7 @@ const snapshot = `
       redis.call('HDEL', KEYS[7], entries[i])
     elseif (ARGV[3] == '' or d.origin == ARGV[3]) and validOrigin(d.origin) and d.userId ~= ARGV[4]
         and redis.call('ZCOUNT', d.session .. ':active', ARGV[5], '+inf') == 0 then
-      if vapids[d.origin] == nil then
-        vapids[d.origin] = redis.call('GET', 'ledger:push:vapid:' .. d.origin) or false
-      end
-      if vapids[d.origin] then
-        table.insert(devices, {entries[i], entries[i+1], redis.call('HGET', KEYS[7], entries[i]) or ''})
-      end
+      table.insert(devices, {entries[i], entries[i+1], redis.call('HGET', KEYS[7], entries[i]) or ''})
     end
   end
   if #devices == 0 then return nil end
@@ -91,10 +85,10 @@ const snapshot = `
         and ((m.petBatch ~= nil and m.petBatch ~= cjson.null)
           or (m.replyTo ~= nil and m.replyTo ~= cjson.null and m.share ~= nil and m.share ~= cjson.null))
       local notify = not m.quiet and string.sub(m.senderId, 1, 7) ~= 'ledger:' and not isLegacyReceipt
-      table.insert(messages, {m.senderId, m.createdAt, notify})
+      table.insert(messages, {m.senderId, m.createdAt, notify and 1 or 0})
     end
   end
-  return {devices, vapids, redis.call('GET', KEYS[4]) or '0',
+  return {devices, redis.call('GET', KEYS[4]) or '0',
     redis.call('GET', KEYS[5]) or '0', messages}
 `;
 
@@ -104,27 +98,40 @@ export async function notifyChat(cfg: UpstashConfig, origin: string, job: PushJo
   const room = chatRoomKey(a, b);
   const deviceKey = room + ':push';
   const notifiedKey = deviceKey + '-notified';
-  const data = await redisCmd<[[string, string, string][], Record<string, string | false>, string, string, [string, string, boolean][]] | null>(
+  const data = await redisCmd<[[string, string, string][], string, string, [string, string, number | boolean | null][]] | null>(
     cfg, 'EVAL', snapshot, 7, userKeyById(a), userKeyById(b), deviceKey,
     chatReadKey(a, b), chatReadKey(b, a), room, notifiedKey, a, b, origin, sender ?? '', nowMs,
   );
   if (!data?.[0]?.length) return;
-  const [devices, vapids, seenA, seenB, messages] = data;
-  const senders = new Set([a, b, petSenderId(a, b), ledgerSenderId(a, b)]);
-  await Promise.all(devices.map(async ([field, raw, lastNotifiedState]) => {
-    const { origin: deviceOrigin, userId, subscription } = JSON.parse(raw) as Device;
-    if ((userId !== a && userId !== b) || !validSubscription(subscription)) return;
+  const [devices, seenA, seenB, messages] = data;
+  const parsedDevices: Array<{ field: string; raw: string; lastNotifiedState: string; device: Device }> = [];
+  for (const [field, raw, lastNotifiedState] of devices) {
+    let device: Device;
+    try { device = JSON.parse(raw) as Device; } catch { continue; }
+    if ((device.userId !== a && device.userId !== b) || !validSubscription(device.subscription)) continue;
     let normalizedOrigin = '';
-    try { normalizedOrigin = new URL(deviceOrigin).origin; } catch { return; }
-    if (normalizedOrigin !== deviceOrigin) return;
-    const rawVapid = vapids?.[deviceOrigin];
-    if (typeof rawVapid !== 'string') return;
+    try { normalizedOrigin = new URL(device.origin).origin; } catch { continue; }
+    if (normalizedOrigin !== device.origin) continue;
+    parsedDevices.push({ field, raw, lastNotifiedState, device });
+  }
+  if (!parsedDevices.length) return;
+  const uniqueOrigins = Array.from(new Set(parsedDevices.map(item => item.device.origin)));
+  const vapidValues = await redisCmd<(string | null)[]>(cfg, 'MGET', ...uniqueOrigins.map(vapidKey));
+  const vapids = new Map<string, string>();
+  uniqueOrigins.forEach((o, i) => {
+    if (typeof vapidValues?.[i] === 'string') vapids.set(o, vapidValues[i]!);
+  });
+  const senders = new Set([a, b, petSenderId(a, b), ledgerSenderId(a, b)]);
+  await Promise.all(parsedDevices.map(async ({ field, raw, lastNotifiedState, device }) => {
+    const rawVapid = vapids.get(device.origin);
+    if (!rawVapid) return;
+    const { userId, subscription } = device;
     const seen = Number(userId === a ? seenA : seenB);
     // Notify once while unread stays at the same read cursor; allow another
     // push if a new message arrives >= 5 minutes later, or after read / click.
     if (shouldSuppressRepeatNotification(lastNotifiedState, seen, nowMs)) return;
     const unread = messages.filter(([id, date]) => id !== userId && senders.has(id) && Date.parse(date) > seen);
-    const notifiable = unread.filter(([, , notify]) => notify);
+    const notifiable = unread.filter(([, , notify]) => notify === 1 || notify === true);
     // An open chat may already have acknowledged this delivery. A later batch
     // has its own ticket and includes all earlier unread messages in its count.
     // Quiet quick-booking messages never supersede an earlier notifiable message.

@@ -82,7 +82,10 @@ test('notifyChat fans out to all subscribed device origins with per-origin VAPID
     const p256dh = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url');
     return { endpoint: 'https://web.push.apple.com/' + crypto.randomUUID(), keys: { auth: randomBytes(16).toString('base64url'), p256dh } };
   };
-  const vapids = { [prodOrigin]: await mkVapid(prodOrigin), [testOrigin]: await mkVapid(testOrigin) };
+  const vapidMap = new Map<string, string>([
+    ['ledger:push:vapid:' + prodOrigin, await mkVapid(prodOrigin)],
+    ['ledger:push:vapid:' + testOrigin, await mkVapid(testOrigin)],
+  ]);
   const prodSub = await mkSub();
   const testSub = await mkSub();
   const notified = new Map<string, string>();
@@ -90,7 +93,7 @@ test('notifyChat fans out to all subscribed device origins with per-origin VAPID
   const t1 = '2026-12-19T01:00:01.000Z';
   const t2 = '2026-12-19T01:00:02.000Z';
   let seenB = '0';
-  let messages: [string, string, boolean][] = [[a, t1, true], [a, t2, false]];
+  let messages: [string, string, number][] = [[a, t1, 1], [a, t2, 0]];
 
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url === cfg.url) {
@@ -99,12 +102,15 @@ test('notifyChat fans out to all subscribed device origins with per-origin VAPID
         notified.set(cmd[2], cmd[3]);
         return Response.json({ result: 1 });
       }
+      if (cmd[0] === 'MGET') {
+        return Response.json({ result: cmd.slice(1).map((k: string) => vapidMap.get(k) ?? null) });
+      }
       if (cmd[0] === 'EVAL') {
         const devices: [string, string, string][] = [
           ['prod-dev', JSON.stringify({ origin: prodOrigin, userId: b, session: 's1', subscription: prodSub }), notified.get('prod-dev') ?? ''],
           ['test-dev', JSON.stringify({ origin: testOrigin, userId: b, session: 's2', subscription: testSub }), notified.get('test-dev') ?? ''],
         ];
-        return Response.json({ result: [devices, vapids, '0', seenB, messages] });
+        return Response.json({ result: [devices, '0', seenB, messages] });
       }
       throw Error('Unexpected redis command: ' + cmd[0]);
     }
@@ -126,7 +132,7 @@ test('notifyChat fans out to all subscribed device origins with per-origin VAPID
   // Second notifiable message within 5 minutes while unread cursor is unchanged must NOT push again.
   t.mock.timers.tick(4 * 60 * 1000);
   const t3 = '2026-12-19T01:04:05.000Z';
-  messages = [...messages, [a, t3, true]];
+  messages = [...messages, [a, t3, 1]];
   await notifyChat(cfg, '', { a, b, sender: a, timestamp: t3 });
   assert.equal(sent.length, 2);
 
@@ -139,7 +145,7 @@ test('notifyChat fans out to all subscribed device origins with per-origin VAPID
   // After 5 minutes from prod-dev's previous notification, a new message notifies prod-dev again (and skips recently-notified test-dev).
   t.mock.timers.tick(60 * 1000);
   const t4 = '2026-12-19T01:05:05.000Z';
-  messages = [...messages, [a, t4, true]];
+  messages = [...messages, [a, t4, 1]];
   await notifyChat(cfg, '', { a, b, sender: a, timestamp: t4 });
   assert.equal(sent.length, 4);
   assert.equal(sent[3], prodSub.endpoint);
@@ -147,7 +153,7 @@ test('notifyChat fans out to all subscribed device origins with per-origin VAPID
   // Advancing read cursor resets both devices immediately for subsequent messages.
   seenB = String(Date.parse(t4));
   const t5 = '2026-12-19T01:05:10.000Z';
-  messages = [...messages, [a, t5, true]];
+  messages = [...messages, [a, t5, 1]];
   await notifyChat(cfg, '', { a, b, sender: a, timestamp: t5 });
   assert.equal(sent.length, 6);
 });
