@@ -22,10 +22,14 @@ export async function decodePhoto(file: File) {
   }
 }
 
-export async function compressPhoto(source: HTMLImageElement | ImageBitmap, sticker: boolean, crop?: number): Promise<OutgoingMedia> {
+// Fractions of the original, orientation-corrected image. Preview size can change on rotation.
+export type CropRect = { left: number; top: number; right: number; bottom: number };
+
+export async function compressPhoto(source: HTMLImageElement | ImageBitmap, sticker: boolean, crop?: CropRect): Promise<OutgoingMedia> {
   const sw = source.width, sh = source.height;
-  const w = crop === undefined ? sw : Math.min(sw, sh);
-  const h = crop === undefined ? sh : w;
+  const x = Math.round((crop?.left ?? 0) * sw), y = Math.round((crop?.top ?? 0) * sh);
+  const w = Math.max(1, Math.round((crop?.right ?? 1) * sw) - x);
+  const h = Math.max(1, Math.round((crop?.bottom ?? 1) * sh) - y);
   const canvas = document.createElement('canvas');
   const draw = (edge: number, type: string, quality: number) => {
     const factor = Math.min(1, edge / Math.max(w, h));
@@ -36,8 +40,7 @@ export async function compressPhoto(source: HTMLImageElement | ImageBitmap, stic
       ctx.fillStyle = 'white';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
-    const offset = crop ?? 0;
-    ctx.drawImage(source, (sw - w) * offset, (sh - h) * offset, w, h, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, x, y, w, h, 0, 0, canvas.width, canvas.height);
     return new Promise<Blob>((resolve, reject) => canvas.toBlob(
       b => b ? resolve(b) : reject(Error('图片处理失败')), type, quality));
   };

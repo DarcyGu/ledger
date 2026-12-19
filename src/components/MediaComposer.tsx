@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Check, CirclePlus, Crop, Image as PhotoIcon, Keyboard, Loader2, Mic, Plus, Smile, X } from 'lucide-react';
 import { MAX_PHOTOS, type ChatMedia, type OutgoingMedia } from '../types/chatMedia';
-import { attachmentUrl, compressPhoto, decodePhoto } from '../utils/chatMedia';
+import { ImageCropper } from './ImageCropper';
+import { attachmentUrl, compressPhoto, decodePhoto, type CropRect } from '../utils/chatMedia';
 import { VoiceRecorder } from './VoiceRecorder';
 import { useHold, type ChatMediaController } from './ChatMedia';
 
-type Pick = { src: string; item: OutgoingMedia };
+type Pick = { src: string; item: OutgoingMedia; file: File; ratio: number; crop?: CropRect };
 type Selection = { picks: Pick[]; sticker: boolean };
 
 function StickerButton({ ui, media, arrange, send }: {
@@ -50,12 +51,12 @@ function StickerButton({ ui, media, arrange, send }: {
 }
 
 function SelectionPreview({ selection, close, submit, busy }: {
-  selection: Selection; close: () => void; submit: (items: OutgoingMedia[], crop?: number) => void; busy: boolean;
+  selection: Selection; close: () => void; submit: (items: Pick[]) => void; busy: boolean;
 }) {
   const { sticker, picks } = selection;
   const [index, setIndex] = useState(0);
   const [chosen, setChosen] = useState(() => picks.map(() => true));
-  const [crop, setCrop] = useState<number>();
+  const [crops, setCrops] = useState<(CropRect | undefined)[]>([]);
   const count = chosen.filter(Boolean).length;
   const item = picks[index];
   const disabled = busy || !count;
@@ -67,28 +68,25 @@ function SelectionPreview({ selection, close, submit, busy }: {
         <span className="font-semibold">{sticker ? '制作表情' : (index + 1) + ' / ' + picks.length}</span>
         <div className="w-12" />
       </div>
-      <div className="flex-1 min-h-0 flex items-center justify-center w-full max-w-xl px-4">
-        <img alt={sticker ? '表情预览' : '预览照片'} src={item.src} style={{ objectPosition: (crop ?? 0.5) * 100 + '% ' + (crop ?? 0.5) * 100 + '%' }}
-          className={crop !== undefined ? 'size-[min(80vw,40dvh,384px)] object-cover rounded-2xl' : 'size-full object-contain'} />
-      </div>
-      {sticker && <div className="w-4/5 max-w-sm pt-5 flex justify-center items-center gap-4 min-h-14">
-        <button type="button" className="flex gap-1.5 items-center text-sm shrink-0" onClick={() => setCrop(crop === undefined ? 0.5 : undefined)}>
-          <Crop size={18} />{crop === undefined ? '方形裁剪' : '恢复原图'}
-        </button>
-        {crop !== undefined && <input className="min-w-0 flex-1 accent-emerald-500" aria-label="裁剪位置" type="range" min={0} max={1} step={0.01} value={crop} onChange={e => setCrop(+e.target.value)} />}
-      </div>}
+      <ImageCropper key={item.src} src={item.src} ratio={item.ratio} crop={crops[index]} busy={busy}
+        change={crop => setCrops(prev => {
+          const next = [...prev];
+          next[index] = crop;
+          return next;
+        })} />
       {picks.length > 1 && <div className="flex gap-2 w-full max-w-lg overflow-x-auto px-4 py-3">
-        {picks.map((p, i) => <button key={p.src} type="button" onClick={() => setIndex(i)} aria-label={'预览第' + (i + 1) + '张'}
+        {picks.map((p, i) => <button key={p.src} type="button" disabled={busy} onClick={() => setIndex(i)} aria-label={'预览第' + (i + 1) + '张'}
           className={`relative size-16 shrink-0 rounded-lg overflow-hidden ${index === i ? 'ring-2 ring-emerald-400' : ''}`}>
           <img src={p.src} className={`size-full object-cover ${chosen[i] ? '' : 'opacity-40'}`} alt="" />
+          {crops[i] && <span className="absolute bottom-1 left-1 bg-black/70 rounded p-0.5"><Crop size={12} /></span>}
           {chosen[i] && <span className="absolute top-1 right-1 bg-emerald-500 rounded-full p-0.5"><Check size={13} /></span>}
         </button>)}
       </div>}
       <div className="w-full max-w-lg px-5 pt-4 flex items-center gap-3 justify-between">
-        {picks.length > 1 && <button type="button" aria-pressed={chosen[index]} onClick={() => setChosen(chosen.map((v,i) => i === index ? !v : v))}
+        {picks.length > 1 && <button type="button" disabled={busy} aria-pressed={chosen[index]} onClick={() => setChosen(chosen.map((v,i) => i === index ? !v : v))}
           className="text-sm py-2">{chosen[index] ? '取消选中' : '选中此照片'}</button>}
         {sticker && <span className="text-xs text-slate-400">仅添加到你的表情收藏</span>}
-        <button type="button" disabled={disabled} onClick={() => submit(picks.filter((_, i) => chosen[i]).map(p => p.item), crop)}
+        <button type="button" disabled={disabled} onClick={() => submit(picks.flatMap((p, i) => chosen[i] ? [{ ...p, crop: crops[i] }] : []))}
           className="ml-auto flex items-center justify-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 min-w-24 font-semibold text-[15px] disabled:opacity-50">
           {busy && <Loader2 className="animate-spin" size={18} />}
           {sticker ? '添加表情' : count > 1 ? '发送 (' + count + ')' : '发送照片'}
@@ -110,7 +108,9 @@ export function MediaComposer({ ui, children, focus, send }: {
   const sticker = useRef<HTMLInputElement>(null);
   const active = useRef(true);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  useEffect(() => () => selection?.picks.forEach(p => URL.revokeObjectURL(p.src)), [selection]);
+  useEffect(() => () => {
+    selection?.picks.forEach(p => URL.revokeObjectURL(p.src));
+  }, [selection]);
   useEffect(() => { setArrange(false); }, [panel]);
   useEffect(() => {
     if (!selection) return;
@@ -133,12 +133,12 @@ export function MediaComposer({ ui, children, focus, send }: {
         const image = await decodePhoto(file);
         try {
           const item = await compressPhoto(image, forSticker);
-          picks.push({ item, src: URL.createObjectURL(item.file!) });
+          picks.push({ item, file, ratio: image.width / image.height, src: URL.createObjectURL(item.file!) });
         } finally {
           if ('close' in image) image.close();
         }
       }
-      if (active.current) setSelection({ sticker: forSticker, picks });
+      if (active.current) setSelection({ picks, sticker: forSticker });
       else picks.forEach(p => URL.revokeObjectURL(p.src));
     } catch (e) {
       picks.forEach(p => URL.revokeObjectURL(p.src));
@@ -146,16 +146,26 @@ export function MediaComposer({ ui, children, focus, send }: {
     } finally { setLoading(false); }
   }
 
-  async function confirm(items: OutgoingMedia[], crop?: number) {
-    if (loading || !items.length) return;
+  async function confirm(picks: Pick[]) {
+    if (loading || !selection || !picks.length) return;
     setLoading(true);
     try {
-      if (selection?.sticker) {
-        const input = items[0];
-        if (crop !== undefined) {
-          const img = await decodePhoto(new File([input.file!], 'sticker', { type: input.file!.type }));
-          items[0] = await compressPhoto(img, true, crop);
+      const items: OutgoingMedia[] = [];
+      for (const { file, item, crop } of picks) {
+        if (!crop) {
+          items.push(item);
+          continue;
         }
+        // Decode originals one at a time so a small crop keeps its detail on mobile.
+        const source = await decodePhoto(file);
+        try {
+          items.push(await compressPhoto(source, selection.sticker, crop));
+        } finally {
+          if ('close' in source) source.close();
+        }
+        if (!active.current) return;
+      }
+      if (selection.sticker) {
         if (!await ui.favorite(items[0])) return;
       } else {
         send(items);
@@ -177,9 +187,9 @@ export function MediaComposer({ ui, children, focus, send }: {
   };
   const icon = 'grid place-items-center size-10 shrink-0 active:scale-90 transition-transform rounded-full text-slate-100 aria-pressed:text-emerald-300';
   return <>
-    <input hidden type="file" aria-label="从相册选照片" multiple accept="image/*,.heic,.heif" ref={album} onChange={e => void select(e.target)} />
+    <input hidden type="file" aria-label="从相册选照片" multiple accept="image/*" ref={album} onChange={e => void select(e.target)} />
     <input hidden type="file" aria-label="拍摄照片" capture="environment" accept="image/*" ref={camera} onChange={e => void select(e.target)} />
-    <input hidden type="file" aria-label="制作收藏表情" accept="image/*,.heic,.heif" ref={sticker} onChange={e => void select(e.target, true)} />
+    <input hidden type="file" aria-label="制作收藏表情" accept="image/*" ref={sticker} onChange={e => void select(e.target, true)} />
     <div className="flex gap-0.5 items-end -mx-1.5">
       <button type="button" className={icon} aria-label={panel === 'voice' ? '切换键盘' : '切换语音'} aria-pressed={panel === 'voice'}
         onClick={() => toggle('voice')}>{panel === 'voice' ? <Keyboard size={25} /> : <Mic size={24} strokeWidth={1.8} />}</button>
@@ -215,6 +225,6 @@ export function MediaComposer({ ui, children, focus, send }: {
       </div>
     </div>}
     {selection && <SelectionPreview selection={selection} close={() => setSelection(undefined)}
-      submit={(items, crop) => void confirm(items, crop)} busy={loading} />}
+      submit={confirm} busy={loading} />}
   </>;
 }
