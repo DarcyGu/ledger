@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthUser } from '../api/client';
+import type { useChatNotifications } from '../hooks/useChatNotifications';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
@@ -17,6 +18,7 @@ import { IosUserIcon } from './IosIcons';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 interface SettingsDrawerProps {
+  chatNotifications: ReturnType<typeof useChatNotifications>;
   isOpen: boolean;
   onClose: () => void;
   user: AuthUser | null;
@@ -37,6 +39,7 @@ interface SettingsDrawerProps {
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   isOpen,
+  chatNotifications,
   onClose,
   user,
   avatarUrl,
@@ -625,6 +628,32 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     </div>
                   </div>
                 </>
+              )}
+
+              {partner && chatNotifications.available && !(isIOS && !isInstalled) && (
+                <div className="space-y-1.5">
+                  <div className="px-1 text-xs font-medium text-slate-400">双人聊天</div>
+                  <div className="bg-[#fbfbfa] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                    <div className="text-[15px] text-slate-800">消息通知</div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="消息通知"
+                      aria-checked={chatNotifications.enabled}
+                      disabled={chatNotifications.busy}
+                      onClick={() => void chatNotifications.toggle().catch(err => {
+                        showError(err instanceof Error && /[一-鿿]/.test(err.message) ? err.message : '无法更新通知，请检查系统权限后重试');
+                      })}
+                      className={`relative w-12 h-7 rounded-full transition-colors shrink-0 disabled:opacity-50 ${
+                        chatNotifications.enabled ? 'bg-emerald-500' : 'bg-slate-200'
+                      }`}
+                    >
+                      <span className={`block w-6 h-6 rounded-full bg-[#fbfbfa] shadow-sm transition-transform ${
+                        chatNotifications.enabled ? 'translate-x-5.5' : 'translate-x-0.5'
+                      }`} />
+                    </button>
+                  </div>
+                </div>
               )}
 
               {/* Optional PWA Install Group */}

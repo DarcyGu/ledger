@@ -102,7 +102,7 @@ async function requestJson<T>(
 
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
-  const bounded = pet || !options.method || url.startsWith('/api/auth/');
+  const bounded = pet || url.startsWith('/api/chat/') || !options.method || url.startsWith('/api/auth/');
   const timeoutMs = url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
@@ -358,6 +358,26 @@ export function sendChatMessageApi(
   );
 }
 
+let presenceSequence = 0;
+export function reportChatPresence(visible: boolean, token?: string | null) {
+  return requestJson('/api/chat/presence', {
+    method: 'POST', keepalive: true,
+    body: JSON.stringify({ visible, seq: ++presenceSequence }),
+  }, token);
+}
+
+export function chatPushKeyApi(token?: string | null) {
+  return requestJson<{ publicKey: string }>('/api/chat/push', {
+    method: 'POST', body: JSON.stringify({ action: 'key' }),
+  }, token);
+}
+
+export function updateChatPushApi(action: 'enable' | 'disable' | 'ack', subscription: PushSubscription, token?: string | null) {
+  return requestJson<{ ok: true }>('/api/chat/push', {
+    method: 'POST', body: JSON.stringify({ action, subscription: subscription.toJSON() }),
+  }, token);
+}
+
 export function markChatReadApi(
   readAt?: number,
   token?: string | null,
@@ -365,7 +385,7 @@ export function markChatReadApi(
   return requestJson<{ lastReadAt: number }>(
     '/api/chat/read',
     {
-      method: 'POST',
+      method: 'POST', keepalive: true,
       body: JSON.stringify(
         typeof readAt === 'number' && Number.isFinite(readAt) ? { readAt } : {},
       ),

@@ -685,7 +685,7 @@ export async function unpairUser(
 
   if (oldPartnerId) {
     const room = chatRoomKey(currentUser.id, oldPartnerId);
-    commands.push(['DEL', room + ':active', room + ':pending', ...petQueueKeys(room)]);
+    commands.push(['DEL', room + ':active', room + ':pending', room + ':push', ...petQueueKeys(room)]);
     const partner = await getUserById(cfg, oldPartnerId);
     if (partner && partner.partnerId === currentUser.id) {
       const nextPartner: StoredUserRecord = { ...partner };
@@ -1172,42 +1172,17 @@ export async function markUpstashChatRead(
   partnerId: string,
   requestedReadAt?: number,
 ): Promise<number> {
-  const readKey = chatReadKey(userId, partnerId);
-  const roomKey = chatRoomKey(userId, partnerId);
-  const results = await redisPipeline(cfg, [
-    ['GET', readKey],
-    ['LRANGE', roomKey, -1, -1],
-  ]);
-
-  const existingReadAt = parseReadAtValue(results[0]?.result);
-  let latestMsgTs = 0;
-  const rawLastList = results[1]?.result;
-  if (Array.isArray(rawLastList) && typeof rawLastList[0] === 'string') {
-    try {
-      const parsed = JSON.parse(rawLastList[0]) as { createdAt?: string };
-      if (parsed?.createdAt) {
-        const ts = Date.parse(parsed.createdAt);
-        if (Number.isFinite(ts) && ts > 0) {
-          latestMsgTs = ts;
-        }
-      }
-    } catch {
-      // Ignore malformed entry
-    }
-  }
-
-  const serverNow = Date.now();
-  const maxAllowed = Math.max(serverNow, latestMsgTs) + 5000;
-  const safeRequested =
-    typeof requestedReadAt === 'number' && Number.isFinite(requestedReadAt) && requestedReadAt > 0
-      ? Math.min(Math.floor(requestedReadAt), maxAllowed)
-      : 0;
-  const nextReadAt = Math.max(existingReadAt, serverNow, latestMsgTs, safeRequested);
-
-  if (nextReadAt > existingReadAt) {
-    await redisCmd(cfg, 'SET', readKey, String(nextReadAt));
-  }
-  return nextReadAt;
+  // A newer message can arrive while this receipt is in flight. Only advance
+  // through the bubble the client saw, atomically across tabs and devices.
+  const now = Date.now();
+  const through = requestedReadAt && Number.isFinite(requestedReadAt) && requestedReadAt > 0
+    ? Math.min(Math.floor(requestedReadAt), now + 5000) : now;
+  return redisCmd<number>(cfg, 'EVAL', `
+    local seen = tonumber(redis.call('GET', KEYS[1])) or 0
+    if seen >= tonumber(ARGV[1]) then return seen end
+    redis.call('SET', KEYS[1], ARGV[1])
+    return tonumber(ARGV[1])
+  `, 1, chatReadKey(userId, partnerId), through);
 }
 
 export async function listUpstashChatMessages(

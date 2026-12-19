@@ -41,7 +41,8 @@ import {
 } from './api/client';
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
-import { ChatModal, petReplyStaggerMs } from './components/ChatModal';
+import { ChatModal, computeUnreadChatState, petReplyStaggerMs } from './components/ChatModal';
+import { useChatNotifications } from './hooks/useChatNotifications';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
 import { MonthCalendar } from './components/MonthCalendar';
@@ -245,7 +246,9 @@ export default function App({ onInitialReady }: AppProps) {
   const [outgoingChatMessages, setOutgoingChatMessages] = useState<ChatMessage[]>([]);
   const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
-  const [isLoadingChat, setIsLoadingChat] = useState(false);
+  const [loadedRoom, setLoadedRoom] = useState<string | null>(null);
+  const chatRoom = authUser && partner ? authUser.id + ':' + partner.id : null;
+  const isLoadingChat = !!chatRoom && chatRoom !== loadedRoom;
   const [lastReadChatAt, setLastReadChatAt] = useState<number>(0);
   const { petState, isLoadingPet, petLoadFailed, refreshPet, acceptPet, commitPet } =
     usePetRoom(authUser?.id, partner?.id, authToken, awaitingSnapshot);
@@ -631,32 +634,39 @@ export default function App({ onInitialReady }: AppProps) {
     });
   }, []);
 
-  const markChatRead = useCallback(
-    (explicitTs?: number) => {
-      const userId = authUserRef.current?.id;
-      const partnerId = partnerRef.current?.id;
-      if (!userId || !partnerId) return;
-      const ts = explicitTs ?? Date.now();
-      setLastReadChatAt((prev) => (ts > prev ? ts : prev));
-      saveChatReadAt(userId, partnerId, ts);
+  const markChatRead = useCallback((ts: number) => {
+    const userId = authUserRef.current?.id;
+    const partnerId = partnerRef.current?.id;
+    if (!userId || !partnerId || ts <= lastSyncedReadAtRef.current) return;
+    setLastReadChatAt(prev => Math.max(prev, ts));
+    saveChatReadAt(userId, partnerId, ts);
+  }, []);
 
-      if (ts > lastSyncedReadAtRef.current) {
-        lastSyncedReadAtRef.current = ts;
-        void markChatReadApi(ts, authTokenRef.current)
-          .then((res) => {
-            if (typeof res?.lastReadAt === 'number' && res.lastReadAt > 0) {
-              applyServerReadAt(res.lastReadAt);
-            }
-          })
-          .catch(() => {
-            if (lastSyncedReadAtRef.current === ts) {
-              lastSyncedReadAtRef.current = 0;
-            }
-          });
-      }
-    },
-    [applyServerReadAt],
-  );
+  // Update the UI per bubble, but send one receipt after a scroll gesture.
+  useEffect(() => {
+    const ts = lastReadChatAt;
+    const uid = authUser?.id, pid = partner?.id;
+    if (!uid || !pid || isLoadingChat || ts <= lastSyncedReadAtRef.current) return;
+    const flush = () => {
+      if (ts <= lastSyncedReadAtRef.current || uid !== authUserRef.current?.id || pid !== partnerRef.current?.id) return;
+      lastSyncedReadAtRef.current = ts;
+      void markChatReadApi(ts, authTokenRef.current).then(res => {
+        if (uid === authUserRef.current?.id && pid === partnerRef.current?.id) applyServerReadAt(res.lastReadAt);
+      }).catch(() => {
+        if (lastSyncedReadAtRef.current === ts) lastSyncedReadAtRef.current = 0;
+      });
+    };
+    const timer = window.setTimeout(flush, isChatOpen ? 180 : 0);
+    document.addEventListener('visibilitychange', flush);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('online', flush);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', flush);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('online', flush);
+    };
+  }, [lastReadChatAt, isChatOpen, isLoadingChat, authUser?.id, partner?.id, applyServerReadAt]);
 
   const clearStaggerQueue = useCallback(() => {
     for (const timer of staggerTimersRef.current) {
@@ -703,10 +713,6 @@ export default function App({ onInitialReady }: AppProps) {
         const timer = window.setTimeout(() => {
           staggerHoldRef.current.delete(msg.id);
           setChatMessages((prev) => mergeChatMessages(prev, [msg]));
-          if (isChatOpenRef.current) {
-            const msgTs = Date.parse(msg.createdAt);
-            markChatRead(Number.isFinite(msgTs) ? Math.max(Date.now(), msgTs) : Date.now());
-          }
           if (staggerHoldRef.current.size === 0) {
             staggerTimersRef.current = [];
             staggerUntilRef.current = 0;
@@ -717,8 +723,21 @@ export default function App({ onInitialReady }: AppProps) {
       }
       staggerUntilRef.current = Date.now() + cumulativeDelay;
     },
-    [markChatRead],
+    [],
   );
+
+  const refreshChat = useCallback(async () => {
+    const epoch = sessionEpoch.current;
+    const uid = authUserRef.current?.id, pid = partnerRef.current?.id;
+    if (!uid || !pid) return;
+    const res = await fetchChatMessagesApi(authTokenRef.current);
+    if (sessionEpoch.current !== epoch || authUserRef.current?.id !== uid ||
+        partnerRef.current?.id !== pid || res.partner?.id !== pid) return;
+    setLoadedRoom(uid + ':' + pid);
+    setCanPreviewDigest(res.canPreviewDigest === true);
+    setChatMessages(prev => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
+    applyServerReadAt(res.lastReadAt);
+  }, [applyServerReadAt]);
 
   useEffect(() => {
     lastSyncedReadAtRef.current = 0;
@@ -729,7 +748,7 @@ export default function App({ onInitialReady }: AppProps) {
     setFailedPetReason(undefined);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
       setChatMessages([]);
-      setIsLoadingChat(false);
+      setLoadedRoom(null);
       setLastReadChatAt(0);
 
       setActivePage((prev) => (prev === 'pet' || prev === 'chat' ? 'calendar' : prev));
@@ -739,40 +758,20 @@ export default function App({ onInitialReady }: AppProps) {
     const storedReadAt = loadChatReadAt(authUser.id, partner.id);
     setLastReadChatAt(storedReadAt);
 
+    setLoadedRoom(null);
     let cancelled = false;
-    setIsLoadingChat(true);
-
-    fetchChatMessagesApi(authToken)
-      .then((res) => {
-        if (cancelled) return;
-        setCanPreviewDigest(res.canPreviewDigest === true);
-        setChatMessages((prev) => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
-        if (typeof res.lastReadAt === 'number' && res.lastReadAt > 0) {
-          applyServerReadAt(res.lastReadAt);
-        }
-      })
-      .catch(() => {
-        // Silent load error; background sync/opening will retry
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoadingChat(false);
-        }
-      });
-
+    let timer: number | undefined;
+    let attempts = 0;
+    const load = () => void refreshChat().catch(() => {
+      if (cancelled) return;
+      timer = window.setTimeout(load, Math.min(30000, 2000 * 2 ** attempts++));
+    });
+    load();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [applyServerReadAt, authToken, authUser?.id, isCloudMode, partner?.id]);
-
-  useEffect(() => {
-    if (!isChatOpen || !authUser?.id || !partner?.id || isLoadingChat) return;
-    const latestMsgTs = chatMessages.reduce((max, m) => {
-      const t = new Date(m.createdAt).getTime();
-      return Number.isFinite(t) && t > max ? t : max;
-    }, 0);
-    markChatRead(Math.max(Date.now(), latestMsgTs));
-  }, [authUser?.id, chatMessages, isChatOpen, isLoadingChat, markChatRead, partner?.id]);
+  }, [refreshChat, authToken, authUser?.id, isCloudMode, partner?.id]);
 
   // Realtime normally delivers the reply. Recover after a dropped websocket,
   // including local development without Supabase, only while a reply is due.
@@ -842,13 +841,32 @@ export default function App({ onInitialReady }: AppProps) {
   }, [pendingPet?.id, failedPetId, authUser?.id, partner?.id, authToken, deliverPetBatch]);
 
   const unreadChatCount = useMemo(() => {
-    if (!isCloudMode || !partner?.id || isChatOpen) return 0;
-    return chatMessages.filter((msg) => {
-      if (msg.isMine) return false;
-      const ts = new Date(msg.createdAt).getTime();
-      return Number.isFinite(ts) && ts > lastReadChatAt;
-    }).length;
-  }, [chatMessages, isChatOpen, isCloudMode, lastReadChatAt, partner?.id]);
+    if (!isCloudMode || !partner?.id) return 0;
+    return computeUnreadChatState(chatMessages, lastReadChatAt, true).unreadCount;
+  }, [chatMessages, isCloudMode, lastReadChatAt, partner?.id]);
+
+  const chatNotifications = useChatNotifications({
+    room: verifying || awaitingSnapshot ? undefined : chatRoom,
+    token: authToken,
+    count: isLoadingChat ? null : unreadChatCount,
+    seen: lastReadChatAt,
+  });
+
+  const acknowledgeChatPush = chatNotifications.acknowledge;
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const receive = (e: MessageEvent) => {
+      if (e.data?.type === 'open-chat') {
+        window.location.hash = 'chat';
+        void acknowledgeChatPush();
+      }
+      if (e.data?.type === 'chat-push' || e.data?.type === 'open-chat') {
+        void refreshChat().catch(() => {});
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', receive);
+    return () => navigator.serviceWorker.removeEventListener('message', receive);
+  }, [acknowledgeChatPush, refreshChat]);
 
   const syncing = useRef(false);
   const syncCloudQuietly = useCallback(
@@ -873,12 +891,7 @@ export default function App({ onInitialReady }: AppProps) {
         applyBootstrap(snapshot);
         if (pid && pid === snapshot.partner?.id && sessionEpoch.current === epoch) {
           if (snapshot.pet === undefined) void refreshPet();
-          void fetchChatMessagesApi(authToken).then(res => {
-            if (sessionEpoch.current !== epoch || partnerRef.current?.id !== pid) return;
-            setCanPreviewDigest(res.canPreviewDigest === true);
-            setChatMessages(prev => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
-            applyServerReadAt(res.lastReadAt);
-          }).catch(() => {});
+          void refreshChat().catch(() => {});
         }
       } catch (error) {
         if (sessionEpoch.current !== epoch) return;
@@ -891,7 +904,7 @@ export default function App({ onInitialReady }: AppProps) {
         syncing.current = false;
       }
     },
-    [applyBootstrap, applyServerReadAt, authToken, clearAccount, isCloudMode, refreshCloudExpenses, refreshPet],
+    [applyBootstrap, refreshChat, clearAccount, isCloudMode, refreshCloudExpenses, refreshPet],
   );
 
   useEffect(() => {
@@ -1017,10 +1030,6 @@ export default function App({ onInitialReady }: AppProps) {
               normalizedList.every(item => item.senderId === expectedPetId);
             if (petReplies) {
               deliverPetBatch(normalizedList);
-              if (isChatOpenRef.current) {
-                const firstTs = new Date(normalizedList[0].createdAt).getTime();
-                markChatRead(Number.isFinite(firstTs) ? Math.max(Date.now(), firstTs) : Date.now());
-              }
             } else {
               setChatMessages((prev) => {
                 if (normalizedList.every((item) => prev.some((existing) => existing.id === item.id))) {
@@ -1028,13 +1037,6 @@ export default function App({ onInitialReady }: AppProps) {
                 }
                 return mergeChatMessages(prev, normalizedList);
               });
-              if (isChatOpenRef.current) {
-                const maxTs = normalizedList.reduce((best, item) => {
-                  const msgTs = new Date(item.createdAt).getTime();
-                  return Number.isFinite(msgTs) && msgTs > best ? msgTs : best;
-                }, 0);
-                markChatRead(maxTs > 0 ? Math.max(Date.now(), maxTs) : Date.now());
-              }
             }
           })
           .on('broadcast', { event: 'chat:read' }, (msg) => {
@@ -1103,7 +1105,6 @@ export default function App({ onInitialReady }: AppProps) {
     authToken,
     authUser?.id,
     isCloudMode,
-    markChatRead,
     partner?.id,
     syncCloudQuietly,
     refreshPet,
@@ -1217,14 +1218,8 @@ export default function App({ onInitialReady }: AppProps) {
           !(e.isMine !== false && e.date === recorded[0].date && isNoSpendExpense(e))), ...recorded]);
         void refreshCloudExpenses().catch(() => {});
       }
-      const sentMaxTs = Math.max(
-        Date.now(),
-        Date.parse(res.message.createdAt) || 0,
-        res.reply ? Date.parse(res.reply.createdAt) || 0 : 0,
-      );
-      markChatRead(sentMaxTs);
     },
-    [flushStaggerQueue, markChatRead, refreshCloudExpenses],
+    [flushStaggerQueue, refreshCloudExpenses],
   );
 
   const handleSendChatMessage = useCallback(
@@ -1909,6 +1904,7 @@ export default function App({ onInitialReady }: AppProps) {
             petFailed={!!pendingPet && failedPetId === pendingPet.id}
             petFailReason={pendingPet && failedPetId === pendingPet.id ? failedPetReason : undefined}
             lastReadAt={lastReadChatAt}
+            onReadThrough={markChatRead}
             isLoading={isLoadingChat}
             myAvatar={authUser.avatar ?? null}
             partner={partner}
@@ -1987,6 +1983,7 @@ export default function App({ onInitialReady }: AppProps) {
 
       <SettingsDrawer
         isOpen={isSettingsOpen}
+        chatNotifications={chatNotifications}
         onClose={() => setIsSettingsOpen(false)}
         user={authUser}
         avatarUrl={authUser?.avatar ?? null}

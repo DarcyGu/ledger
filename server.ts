@@ -54,6 +54,9 @@ import {
   onRequestGet as edgeChatGet,
   onRequestPost as edgeChatPost,
 } from './edge-functions/api/chat.ts';
+import { onRequestPost as chatPresencePost } from './edge-functions/api/chat/presence.ts';
+import { onRequestPost as chatPushPost } from './cloud-functions/api/chat/push.ts';
+import { onRequestPost as deliverChatPush } from './cloud-functions/api/internal/chat-push.ts';
 import { onRequestPost as edgeChatReadPost } from './edge-functions/api/chat/read.ts';
 import { onRequestGet as edgePetGet } from './edge-functions/api/pet.ts';
 import { onRequestPost as edgePetAdopt } from './edge-functions/api/pet/adopt.ts';
@@ -516,6 +519,18 @@ async function startServer() {
     }
     if (p === '/chat' && m === 'POST') {
       void runEdgeHandler(req, res, edgeChatPost);
+      return;
+    }
+    if (p === '/chat/presence' && m === 'POST') {
+      void runEdgeHandler(req, res, chatPresencePost);
+      return;
+    }
+    if (p === '/chat/push' && m === 'POST') {
+      void runEdgeHandler(req, res, chatPushPost);
+      return;
+    }
+    if (p === '/internal/chat-push' && m === 'POST') {
+      void runEdgeHandler(req, res, deliverChatPush);
       return;
     }
     if (p === '/chat/read' && m === 'POST') {

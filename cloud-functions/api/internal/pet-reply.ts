@@ -9,6 +9,7 @@ import {
   validatePetReplyJobPayload,
   verifyPetReplyRequest,
 } from '../../../edge-functions/_lib/petChat.ts';
+import { deliverChatPushTicket } from '../../_lib/chatPush.ts';
 
 // Internal Cloud Function executed in a fixed supported region (matching pet-daily cron)
 // so pet chat Gemini requests do not egress from restricted EdgeOne POPs (e.g. Hong Kong).
@@ -38,6 +39,15 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     return jsonResponse({ error: '未授权的内部调用' }, 403);
   }
 
-  const result = await runPetReplyJob(cfg, context, job);
+  // Cloud Functions can suspend on return. Drain push jobs only after the
+  // reply queue is finished, so delivery never blocks the next pet turn.
+  const pending: Promise<unknown>[] = [];
+  const result = await runPetReplyJob(
+    cfg,
+    { ...context, waitUntil: p => pending.push(p) },
+    job,
+    { deliverPush: (_origin, ticket) => deliverChatPushTicket(cfg, '', ticket) },
+  );
+  await Promise.allSettled(pending);
   return jsonResponse(result, 200);
 }
