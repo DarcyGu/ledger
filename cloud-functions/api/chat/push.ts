@@ -3,6 +3,7 @@ import {
   sessionKey, sha256Hex, verifyMutationOrigin, type EdgeRequestContext,
 } from '../../../edge-functions/_lib/upstashLedger.ts';
 import { applicationKey, validSubscription } from '../../_lib/chatPush.ts';
+import { publicOrigin } from '../../../edge-functions/_lib/chatPush.ts';
 
 export async function onRequestPost({ request, env }: EdgeRequestContext) {
   if (!verifyMutationOrigin(request)) return jsonResponse({ error: '非法请求来源' }, 403);
@@ -13,7 +14,7 @@ export async function onRequestPost({ request, env }: EdgeRequestContext) {
     if (!auth) return jsonResponse({ error: '请先登录' }, 401);
     const { id, partnerId } = auth.user;
     if (!partnerId) return jsonResponse({ error: '请先绑定双人账号' }, 400);
-    const origin = new URL(request.url).origin;
+    const origin = publicOrigin(request);
     const body = await request.json().catch(() => null);
     if (body?.action === 'key') return jsonResponse({ publicKey: await applicationKey(cfg, origin) }, 200);
     const sub = body?.subscription;
