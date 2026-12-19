@@ -123,7 +123,7 @@ const send = authorizeRoom + queueChatPush + `
       redis.call('RPUSH', KEYS[12], item.id)
       redis.call('HSET', KEYS[13], item.id, cjson.encode({
         id=item.id, senderId=item.senderId, createdAt=item.createdAt, question=data.question, asset=asset,
-        day=data.day, sessionKey=KEYS[1], petName=ARGV[3]
+        day=data.day, sessionKey=KEYS[1], petName=ARGV[3], origin=data.origin
       }))
       redis.call('PEXPIRE', KEYS[12], data.idle)
       redis.call('PEXPIRE', KEYS[13], data.idle)
@@ -158,13 +158,16 @@ const send = authorizeRoom + queueChatPush + `
     end
     res.reply = data.talkReceipt
   end
+  if data.bookingReceipt then item.quiet = true end
   redis.call('RPUSH', KEYS[5], cjson.encode(item))
+  item.quiet = nil
   if res.reply then redis.call('RPUSH', KEYS[5], cjson.encode(res.reply)) end
   if data.now > (tonumber(redis.call('GET', KEYS[11])) or 0) then
     redis.call('SET', KEYS[11], data.now)
   end
   local saved = cjson.encode(res)
   redis.call('SET', KEYS[8], saved, 'EX', 86400)
+  if data.bookingReceipt then return {'ok', saved, 0} end
   return {'ok', saved, queuePush((res.reply or item).createdAt, ARGV[1])}
 `;
 
@@ -280,6 +283,7 @@ type QueuedTurn = {
   day: string;
   sessionKey: string;
   petName: string;
+  origin?: string;
 };
 
 // Group only matching local dates so that "today" is correct on either side
@@ -446,8 +450,10 @@ function denied(status: string) {
     : jsonResponse({ error: '配对或宠物信息已变化，请刷新后重试' }, 409);
 }
 
+export type PetReplyPushDelivery = (origin: string, ticket: string) => Promise<unknown>;
+
 async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: string[], me: Person, partner: Person,
-  turns: QueuedTurn[], lease: string) {
+  turns: QueuedTurn[], lease: string, deliverPush?: PetReplyPushDelivery) {
   const { day } = turns[0];
   const input = turns[turns.length - 1];
   const prefix = keys[4];
@@ -600,13 +606,14 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       })),
     };
   });
-  const push = chatPushJob(ctx, prefix);
+  const pushOrigin = [...turns].reverse().find(turn => typeof turn.origin === 'string' && turn.origin)?.origin;
+  const push = chatPushJob(ctx, prefix, pushOrigin);
   const [committed, remaining, queued] = await redisCmd<[string, number, number]>(cfg, 'EVAL', commitReply, 14,
     ...keys, ...facts, ...petQueueKeys(prefix), ...push.keys, me.id, partner.id, lease, pet.name, JSON.stringify(answers));
   if (committed !== 'ok') return;
   const messages = answers.flatMap(answer => answer.messages);
   if (messages.length) {
-    if (queued) runInBackground(ctx, push.dispatch);
+    if (queued) runInBackground(ctx, () => deliverPush ? deliverPush(push.origin, push.ticket) : push.dispatch());
     await broadcastSupabaseEvents(ctx.env, {
       topics: await getTopicsForUserAndPartner(me.id, partner.id, ctx.env),
       event: 'chat:message', actorId: senderId, reason: 'pet:reply', extraPayload: { message: messages[0], messages },
@@ -695,6 +702,7 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
     uid, pid, pet?.name ?? '', JSON.stringify({
       message, mediaId: media?.id, mediaKind: media?.kind, digest, now, untilMs: now + PET_IDLE_MS, idle: PET_IDLE_MS, mentioned: address.mentioned,
       stop, talk, expenses, clear, bookingReceipt, talkReceipt, question: address.body, day: day ?? createdAt.slice(0, 10),
+      origin: push.origin,
     }));
   if (state === 'missing_media') return jsonResponse({ error: '附件不存在，请重新选择' }, 400);
   if (state !== 'ok' && state !== 'replay') return denied(state);
@@ -855,6 +863,7 @@ export async function runPetReplyJob(
   cfg: UpstashConfig,
   ctx: EdgeRequestContext,
   job: PetReplyJobPayload,
+  options?: { deliverPush?: PetReplyPushDelivery },
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   const room = chatRoomKey(job.me.id, job.partner.id);
   const pending = room + ':pending';
@@ -876,7 +885,7 @@ export async function runPetReplyJob(
       if (people[0].id !== turns[0].senderId) people.reverse();
       const [me, partner] = people;
       const keys = [turns[0].sessionKey, userKeyById(me.id), userKeyById(partner.id), petKey, room, pending];
-      const result = await generate(cfg, ctx, keys, me, partner, turns, lease);
+      const result = await generate(cfg, ctx, keys, me, partner, turns, lease, options?.deliverPush);
       if (!result) break;
       if (result.failure) reason = result.failure;
       if (!result.remaining) break;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { chatPushKeyApi, reportChatPresence, updateChatPushApi } from '../api/client';
 
 const storageKey = 'daxi_chat_push_room';
@@ -44,6 +44,19 @@ export function useChatNotifications({ room, token, count, seen }: ChatNotificat
   const [busy, setBusy] = useState(false);
   const enabled = !!room && owner === room;
   const available = supported() && import.meta.env.PROD;
+  const tokenRef = useRef(token);
+  const enabledRef = useRef(enabled);
+  tokenRef.current = token;
+  enabledRef.current = enabled;
+
+  const acknowledge = useCallback(async () => {
+    if (!enabledRef.current || !supported()) return;
+    try {
+      const registration = await navigator.serviceWorker.getRegistration();
+      const sub = await registration?.pushManager.getSubscription();
+      if (sub) await updateChatPushApi('ack', sub, tokenRef.current);
+    } catch { /* A read receipt will also clear the notification latch. */ }
+  }, []);
 
   useEffect(() => {
     if (room === undefined || !owner) return;
@@ -141,5 +154,5 @@ export function useChatNotifications({ room, token, count, seen }: ChatNotificat
     }
   };
 
-  return { enabled, available, busy, toggle };
+  return { enabled, available, busy, toggle, acknowledge };
 }

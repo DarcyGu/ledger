@@ -630,24 +630,17 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </>
               )}
 
-              {partner && (
+              {partner && chatNotifications.available && !(isIOS && !isInstalled) && (
                 <div className="space-y-1.5">
                   <div className="px-1 text-xs font-medium text-slate-400">双人聊天</div>
                   <div className="bg-[#fbfbfa] rounded-2xl px-4 py-3 flex items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                    <div>
-                      <div className="text-[15px] text-slate-800">消息通知与角标</div>
-                      <p className="mt-1 text-xs leading-5 text-slate-500">
-                        {isIOS && !isInstalled ? '添加到主屏幕后，从主屏幕打开并开启通知。'
-                          : chatNotifications.available ? '仅在后台通知，内容只显示「你有新消息」和未读数。'
-                          : '当前环境不支持推送通知。'}
-                      </p>
-                    </div>
+                    <div className="text-[15px] text-slate-800">消息通知</div>
                     <button
                       type="button"
                       role="switch"
-                      aria-label="消息通知与角标"
+                      aria-label="消息通知"
                       aria-checked={chatNotifications.enabled}
-                      disabled={!chatNotifications.available || chatNotifications.busy || (isIOS && !isInstalled)}
+                      disabled={chatNotifications.busy}
                       onClick={() => void chatNotifications.toggle().catch(err => {
                         showError(err instanceof Error && /[一-鿿]/.test(err.message) ? err.message : '无法更新通知，请检查系统权限后重试');
                       })}
