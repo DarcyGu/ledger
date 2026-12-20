@@ -1,6 +1,7 @@
 import { MediaActions, MediaBubble, useChatMedia } from './ChatMedia';
 import { MentionAvatar, MessagePress, QuotedMessage, QuoteSnippet } from './ChatQuote';
 import { makeChatQuote } from '../utils/chatQuote';
+import { observeChatViewport, type ChatViewport } from '../utils/chatViewport';
 import { MediaComposer } from './MediaComposer';
 import { CHAT_PAGE_SIZE } from '../types/chatHistory';
 import type { ChatDraft, OutgoingMedia } from '../types/chatMedia';
@@ -14,6 +15,8 @@ import type { DailyPreview } from '../api/client';
 import type { ChatMessage, ChatQuote, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard, PetBatchCard } from './LedgerShareCard';
+
+export { resolveChatViewport } from '../utils/chatViewport';
 
 interface ChatModalProps {
   isOpen: boolean;
@@ -105,27 +108,6 @@ export function resolveVisibleUnreadState(
     unreadMessages,
     firstUnreadId: unreadMessages[0]?.id,
     unreadCount: unreadMessages.length,
-  };
-}
-
-// A restored iOS visual viewport can still describe the previous keyboard.
-// Only an active composer or its short dismissal animation owns that inset.
-export function resolveChatViewport({
-  layoutHeight, visibleHeight, offsetTop, scale, focused, dismissing,
-}: {
-  layoutHeight: number; visibleHeight: number; offsetTop: number; scale: number;
-  focused: boolean; dismissing: boolean;
-}) {
-  const zoomed = scale > 1.01;
-  const gap = layoutHeight - visibleHeight;
-  const trackingCollapse = !focused && dismissing && gap > 4;
-  const keyboardOpen = (focused || trackingCollapse) && !zoomed && gap > 120;
-  const constrained = zoomed || trackingCollapse || (focused && gap > 4);
-  return {
-    constrained, keyboardOpen, trackingCollapse,
-    // Keyboard panning can start a frame earlier than the height change.
-    top: focused || constrained ? Math.max(0, Math.round(offsetTop)) : 0,
-    height: Math.round(constrained ? visibleHeight : layoutHeight),
   };
 }
 
@@ -292,14 +274,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
   prefersReducedMotionRef.current = prefersReducedMotion;
   const isClosingRef = useRef(false);
-  const [viewport, setViewport] = useState<{
-    top: number;
-    height: number;
-    keyboardOpen: boolean;
-    trackingCollapse?: boolean;
-  } | null>(null);
-  const viewportRef = useRef(viewport);
-  viewportRef.current = viewport;
+  const [viewport, setViewport] = useState<ChatViewport | null>(null);
+  const viewportRef = useRef<ChatViewport | null>(null);
 
   const requestAnimatedClose = React.useCallback(() => {
     if (isClosingRef.current) return;
@@ -970,198 +946,34 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       bodyEl.style.overscrollBehavior = prevBodyOverscroll;
     };
 
-    const vv = window.visualViewport;
-    if (!vv) return restoreRootScroll;
-
-    const input = inputRef.current;
-    let focused = !!input && document.activeElement === input;
-    let hadKeyboardBeforeHide = false;
-    let collapseTimer: number | undefined;
-    const endCollapse = () => {
-      window.clearTimeout(collapseTimer);
-      collapseTimer = undefined;
-    };
-    let maxHeight = Math.max(window.innerHeight, vv.height);
-    let layoutWidth = window.innerWidth;
     const section = sectionRef.current;
-    let previous: ReturnType<typeof resolveChatViewport> | undefined;
-    let frame: number | undefined;
-    let sampleUntil = 0;
+    const input = inputRef.current;
+    if (!section || !input) return restoreRootScroll;
 
-    const applyViewportFrame = () => {
-      if (vv.height <= 0) return;
-      // A rotation changes the layout width. Pinch zoom changes only vv.width.
-      if (Math.abs(window.innerWidth - layoutWidth) > 40) {
-        layoutWidth = window.innerWidth;
-        maxHeight = window.innerHeight;
-      }
-      maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
-      const next = resolveChatViewport({
-        layoutHeight: maxHeight, visibleHeight: vv.height, offsetTop: vv.offsetTop,
-        scale: vv.scale, focused, dismissing: collapseTimer !== undefined,
-      });
-      const { constrained, keyboardOpen, trackingCollapse, top, height } = next;
-      if (!trackingCollapse && collapseTimer !== undefined) endCollapse();
-
-      const flagsChanged = keyboardOpen !== (previous?.keyboardOpen ?? false) ||
-        trackingCollapse !== (previous?.trackingCollapse ?? false);
-      const sizeChanged = height !== previous?.height || constrained !== previous?.constrained;
-      const moved = top !== previous?.top;
-      if (!sizeChanged && !moved && !flagsChanged) return;
-      previous = next;
-
-      // Reserve transform for horizontal page transitions. The top inset must
-      // follow the visible screen immediately, even while entering chat.
-      if (section) {
-        const nextTop = top ? `${top}px` : '';
-        const nextMaxHeight = constrained ? `${height}px` : '';
-        if (section.style.top !== nextTop) section.style.top = nextTop;
-        if (section.style.maxHeight !== nextMaxHeight) section.style.maxHeight = nextMaxHeight;
-      }
-
-      if (collapseAnchorRef.current?.active) {
-        applyCollapseAnchor();
-        if (!keyboardOpen && !trackingCollapse) {
-          collapseAnchorRef.current = null;
-        }
-      } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
-        scrollToBottom(false);
-        handleScroll();
-      }
-
-      viewportRef.current = next;
-      if (flagsChanged) setViewport(next);
-    };
-
-    // Scroll and resize can arrive separately or omit an intermediate frame.
-    // Sample through the keyboard movement, then return to event-driven updates.
-    const scheduleFrame = () => {
-      if (frame !== undefined || document.hidden) return;
-      frame = window.requestAnimationFrame(() => {
-        frame = undefined;
-        if (!focused && window.scrollY !== 0) window.scrollTo(0, 0);
-        applyViewportFrame();
-        if (performance.now() < sampleUntil) scheduleFrame();
-      });
-    };
-    const trackKeyboard = () => {
-      sampleUntil = performance.now() + 450;
-      scheduleFrame();
-    };
-    const onFocus = () => {
-      endCollapse();
-      hadKeyboardBeforeHide = false;
-      focused = true;
-      trackKeyboard();
-    };
-    const onBlur = () => {
-      focused = false;
-      if (document.hidden) {
-        endCollapse();
-        applyViewportFrame();
-        return;
-      }
-      // Some iOS keyboard dismissals never deliver the last viewport resize.
-      // Follow the animation, then release the inline height unconditionally.
-      if (previous?.keyboardOpen) {
-        endCollapse();
-        collapseTimer = window.setTimeout(() => {
-          collapseTimer = undefined;
-          applyViewportFrame();
-        }, 450);
-      }
-      trackKeyboard();
-    };
-    const onHide = () => {
-      const gap = Math.max(maxHeight, window.innerHeight, vv.height) - vv.height;
-      const activeInput = Boolean(input && document.activeElement === input);
-      const hasSoftwareKeyboard = Boolean(
-        focused ||
-        activeInput ||
-        previous?.keyboardOpen ||
-        previous?.trackingCollapse ||
-        collapseTimer !== undefined ||
-        gap > 120,
-      );
-      if (!hasSoftwareKeyboard) return;
-      // iOS tears down or hides the soft keyboard when leaving the app or entering the app switcher
-      // without always blurring the textarea or resetting visualViewport/dvh, leaving an empty gap.
-      hadKeyboardBeforeHide = true;
-      clearForcePinTimers();
-      endCollapse();
-      collapseAnchorRef.current = null;
-      focused = false;
-      if (activeInput && input) {
-        input.blur();
-      }
-      if (window.scrollY !== 0) window.scrollTo(0, 0);
-      if (section) {
-        section.style.top = '';
-        section.style.maxHeight = '';
-      }
-      applyViewportFrame();
-    };
-    const onWindowBlur = (e: FocusEvent) => {
-      if (e.target !== window) return;
-      onHide();
-    };
-    const onResume = () => {
-      if (document.hidden) return;
-      if (window.scrollY !== 0) window.scrollTo(0, 0);
-      endCollapse();
-      if (hadKeyboardBeforeHide) {
-        hadKeyboardBeforeHide = false;
+    const stop = observeChatViewport(section, input, {
+      onFocus: handleInputFocus,
+      onBlur: handleInputBlur,
+      onInterrupt() {
         clearForcePinTimers();
         collapseAnchorRef.current = null;
-        if (input && document.activeElement === input) {
-          input.blur();
+        smoothScrollUntilRef.current = 0;
+      },
+      onChange(next, flagsChanged) {
+        viewportRef.current = next;
+        if (flagsChanged) setViewport(next);
+
+        if (collapseAnchorRef.current?.active) {
+          applyCollapseAnchor();
+          if (!next.keyboardOpen && !next.trackingCollapse) collapseAnchorRef.current = null;
+        } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
+          scrollToBottom(false);
+          handleScroll();
         }
-        focused = false;
-      } else {
-        focused = !!input && document.activeElement === input;
-      }
-      maxHeight = Math.max(maxHeight, window.innerHeight, vv.height, section?.parentElement?.clientHeight || 0);
-      applyViewportFrame();
-      trackKeyboard();
-      if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
-        scrollToBottom(false);
-        handleScroll();
-      }
-    };
-    const onVisibilityChange = () => {
-      if (document.hidden) onHide();
-      else onResume();
-    };
-    applyViewportFrame();
-    input?.addEventListener('focus', onFocus);
-    input?.addEventListener('blur', onBlur);
-    window.addEventListener('blur', onWindowBlur);
-    window.addEventListener('pagehide', onHide);
-    window.addEventListener('pageshow', onResume);
-    window.addEventListener('focus', onResume);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    vv.addEventListener('resize', scheduleFrame);
-    vv.addEventListener('scroll', scheduleFrame);
-    window.addEventListener('resize', scheduleFrame);
-    window.addEventListener('orientationchange', scheduleFrame);
+      },
+    });
     return () => {
-      if (frame !== undefined) window.cancelAnimationFrame(frame);
-      if (section) {
-        section.style.top = '';
-        section.style.maxHeight = '';
-      }
-      endCollapse();
-      input?.removeEventListener('focus', onFocus);
-      input?.removeEventListener('blur', onBlur);
-      window.removeEventListener('blur', onWindowBlur);
-      window.removeEventListener('pagehide', onHide);
-      window.removeEventListener('pageshow', onResume);
-      window.removeEventListener('focus', onResume);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      vv.removeEventListener('resize', scheduleFrame);
-      vv.removeEventListener('scroll', scheduleFrame);
-      window.removeEventListener('resize', scheduleFrame);
-      window.removeEventListener('orientationchange', scheduleFrame);
+      stop();
+      viewportRef.current = null;
       restoreRootScroll();
     };
   }, [isOpen]);
@@ -1925,8 +1737,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     setCaret(e.target.selectionStart ?? e.target.value.length);
                     setPicking(true);
                   }}
-                  onFocus={handleInputFocus}
-                  onBlur={handleInputBlur}
                   onSelect={e => setCaret(e.currentTarget.selectionStart ?? 0)}
                   onKeyDown={e => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
