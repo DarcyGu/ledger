@@ -1064,11 +1064,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
     const onHide = () => {
       const gap = Math.max(maxHeight, window.innerHeight, vv.height) - vv.height;
+      const activeInput = Boolean(input && document.activeElement === input);
       const hasSoftwareKeyboard = Boolean(
+        focused ||
+        activeInput ||
         previous?.keyboardOpen ||
         previous?.trackingCollapse ||
         collapseTimer !== undefined ||
-        (focused && gap > 120),
+        gap > 120,
       );
       if (!hasSoftwareKeyboard) return;
       // iOS tears down the soft keyboard when leaving the app without always blurring
@@ -1078,7 +1081,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       endCollapse();
       collapseAnchorRef.current = null;
       focused = false;
-      if (input && document.activeElement === input) {
+      if (activeInput && input) {
         input.blur();
       }
       if (section) {
@@ -1086,6 +1089,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         section.style.maxHeight = '';
       }
       applyViewportFrame();
+    };
+    const onWindowBlur = (e: FocusEvent) => {
+      if (e.target !== window) return;
+      if (document.hidden) {
+        onHide();
+        return;
+      }
+      if (input && document.activeElement === input) {
+        clearForcePinTimers();
+        input.blur();
+      }
     };
     const onResume = () => {
       if (document.hidden) return;
@@ -1117,6 +1131,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     applyViewportFrame();
     input?.addEventListener('focus', onFocus);
     input?.addEventListener('blur', onBlur);
+    window.addEventListener('blur', onWindowBlur);
     window.addEventListener('pagehide', onHide);
     window.addEventListener('pageshow', onResume);
     window.addEventListener('focus', onResume);
@@ -1134,6 +1149,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       endCollapse();
       input?.removeEventListener('focus', onFocus);
       input?.removeEventListener('blur', onBlur);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('pagehide', onHide);
       window.removeEventListener('pageshow', onResume);
       window.removeEventListener('focus', onResume);
