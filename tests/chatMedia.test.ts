@@ -96,10 +96,10 @@ test('private media, room sharing, personal stickers, playback, pet context and 
     const media = voice ? { id, mime, kind: 'voice', seconds: 4 } : { id, mime, kind: 'photo', width: 15, height: 10 };
     return (await action(a, 'finish', { media })).media;
   }
-  async function send(user: string, media: ChatMedia | null, text = '', letPetSee = false, status = 201, operationId = crypto.randomUUID()) {
+  async function send(user: string, media: ChatMedia | null, text = '', letPetSee = false, status = 201, operationId = crypto.randomUUID(), quoteId?: string) {
     const jobs: Promise<unknown>[] = [];
     const response = await onRequestPost({ env, mediaStore, waitUntil: p => jobs.push(p),
-      request: request(user, '', { media: media ? { ...media, letPetSee } : undefined, text, operationId, timezoneOffset: -480 }) });
+      request: request(user, '', { media: media ? { ...media, letPetSee } : undefined, text, operationId, quoteId, timezoneOffset: -480 }) });
     await Promise.all(jobs);
     const result = await response.json();
     assert.equal(response.status, status, JSON.stringify(result));
@@ -122,7 +122,7 @@ test('private media, room sharing, personal stickers, playback, pet context and 
   assert.equal(sticker.kind, 'sticker');
   assert.deepEqual((await action(a, 'state')).stickers, []);
   const second = await upload();
-  await send(a, second);
+  const secondMessage = await send(a, second);
   await action(b, 'favorite', { id: second.id });
   await action(b, 'move', { id, before: second.id });
   assert.equal((await action(b, 'state')).stickers[0].id, id);
@@ -168,6 +168,13 @@ test('private media, room sharing, personal stickers, playback, pet context and 
   assert.equal(calls.length, 7);
   assert.match(calls[5][0].text!, /红色小球/);
   assert.match(calls[6][0].text!, /这是什么/);
+  const quoted = await send(b, null, '这张图是什么？', false, 201, undefined, secondMessage.id);
+  assert.equal(quoted.quote.media.id, second.id);
+  assert.match(calls[7][1].text!, /所引用的原消息/);
+  assert.equal(calls[7].at(-1)?.inlineData?.mimeType, 'image/jpeg');
+  await send(b, null, '和第一张比呢？', false, 201, undefined, first.id);
+  assert.equal(calls[8].length, 1);
+  assert.match(JSON.parse(calls[8][0].text!).引用.原文, /红色小球/);
   db('SET', userKeyById(a), JSON.stringify({ id: a, username: '阿青' }));
   assert.equal((await download(b, voice.id)).status, 404);
 });

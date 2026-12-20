@@ -1274,7 +1274,7 @@ export default function App({ onInitialReady }: AppProps) {
       if (!payload || inFlightOpsRef.current.has(operationId)) return;
       const epoch = sessionEpoch.current;
       inFlightOpsRef.current.add(operationId);
-      const { attachment, ...request } = payload;
+      const { attachment, quote, ...request } = payload;
       const earlier = uploadTail.current;
       let release: (() => void) | undefined;
       const completion = attachment || earlier
@@ -1292,7 +1292,9 @@ export default function App({ onInitialReady }: AppProps) {
         if (earlier) await earlier;
         if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
         const media = sent && { id: sent.id, kind: sent.kind, letPetSee: attachment?.letPetSee };
-        const res = await sendChatMessageApi({ ...request, media }, authTokenRef.current);
+        const res = await sendChatMessageApi({
+          ...request, media, quoteId: quote?.id, quotePosition: quote?.position,
+        }, authTokenRef.current);
         commitChatSendResponse(payload.partnerId, epoch, res, operationId);
       } catch (err) {
         if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
@@ -1321,6 +1323,7 @@ export default function App({ onInitialReady }: AppProps) {
       const requestPayload = {
         text: payload.text,
         attachment: payload.attachment,
+        quote: payload.quote,
         partnerId: partner.id,
         audMode,
         timezoneOffset: new Date().getTimezoneOffset(),
@@ -1336,6 +1339,7 @@ export default function App({ onInitialReady }: AppProps) {
         isMine: true,
         text: payload.text,
         media: payload.attachment?.media,
+        quote: payload.quote,
         localFile: payload.attachment?.file,
         createdAt: new Date(sentAt).toISOString(),
         deliveryStatus: 'sending',

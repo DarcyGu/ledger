@@ -81,6 +81,9 @@ export interface ChatSharePayload {
 }
 
 export interface PetChatMetadata {
+  quote?: import('../../src/types/expense.ts').ChatQuote;
+  position?: number;
+  directedToPartner?: boolean;
   media?: import('../../src/types/chatMedia.ts').ChatMedia;
   petBatch?: import('./petChatIntent.ts').PetBatch;
   petUntil?: number;
@@ -1223,11 +1226,12 @@ export function decodeChatMessages(
   rawList: unknown[],
   user: Pick<StoredUserRecord, 'id' | 'username' | 'avatar'>,
   partner: PublicPartnerInfo,
+  start?: number,
 ) {
   const messages: ChatMessageRecord[] = [];
   const petId = petSenderId(user.id, partner.id);
   const ledgerId = ledgerSenderId(user.id, partner.id);
-  for (const item of rawList) {
+  for (const [index, item] of rawList.entries()) {
     if (typeof item !== 'string') continue;
     try {
       const parsed = JSON.parse(item) as StoredChatMessage;
@@ -1249,6 +1253,8 @@ export function decodeChatMessages(
         petPending: parsed.petPending,
         petBatch: isPet || isLedger ? parsed.petBatch : undefined,
         replyTo: parsed.replyTo,
+        position: start == null ? parsed.position : start + index,
+        quote: parsed.quote,
         text: parsed.text,
         share: parsed.share ?? null,
         createdAt: parsed.createdAt,

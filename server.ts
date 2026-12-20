@@ -971,6 +971,7 @@ async function startServer() {
         id: `msg-${crypto.randomUUID()}`,
         senderId: req.authUser!.id,
         partnerId: partner.id,
+        quoteId: req.body.quoteId,
         text: parsed.text,
         share: parsed.share,
       });
@@ -986,6 +987,7 @@ async function startServer() {
             senderId: message.senderId,
             senderName: message.senderName,
             text: message.text,
+            quote: message.quote,
             share: message.share ?? null,
             createdAt: message.createdAt,
           },
@@ -1012,6 +1014,10 @@ async function startServer() {
       }
       res.status(201).json({ message });
     } catch (err) {
+      if (err instanceof Error && err.message === '找不到引用的消息') {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       console.error('[Chat POST] Error:', err);
       res.status(500).json({ error: '发送消息失败' });
     }

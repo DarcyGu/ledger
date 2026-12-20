@@ -387,7 +387,7 @@ export function chatMediaApi<T>(data: Record<string, unknown>, token?: string | 
 }
 
 export function sendChatMessageApi(
-  payload: { media?: Pick<ChatMedia, 'id' | 'kind'> & { letPetSee?: boolean }; text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
+  payload: { quoteId?: string; quotePosition?: number; media?: Pick<ChatMedia, 'id' | 'kind'> & { letPetSee?: boolean }; text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
     timezoneOffset: number; sentAt: number; operationId?: string },
   token?: string | null,
 ) {

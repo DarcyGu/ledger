@@ -224,13 +224,18 @@ test('one room drains both senders in order, handles a dropped answer and never 
   }
   db('SET', petRoomKey(dad, mom), JSON.stringify({ name: '小瑶' }));
   const jobs: Promise<unknown>[] = [];
-  const post = async (from: string, text: string, operationId: string = crypto.randomUUID()) => {
+  const post = async (from: string, text: string, operationId: string = crypto.randomUUID(),
+    source?: { id: string; position: number }, status = 201) => {
     const request = new Request('https://test.invalid/api/chat', {
       method: 'POST', headers: { cookie: cookies.get(from)!, 'x-requested-with': 'fetch' },
-      body: JSON.stringify({ text, operationId, partnerId: from === dad ? mom : dad, timezoneOffset: -480 }),
+      body: JSON.stringify({
+        text, operationId, partnerId: from === dad ? mom : dad, timezoneOffset: -480,
+        quoteId: source?.id, quotePosition: source?.position,
+        quote: source && { text: '伪造的原文' },
+      }),
     });
     const res = await onRequestPost({ env, request, waitUntil: job => jobs.push(job) });
-    assert.equal(res.status, 201);
+    assert.equal(res.status, status);
     return res.json();
   };
   const poll = async (id: string) => {
@@ -276,7 +281,7 @@ test('one room drains both senders in order, handles a dropped answer and never 
   const second = await post(dad, '妈妈爱吃草莓', 'strawberry-00001');
   const same = await post(dad, '妈妈爱吃草莓', 'strawberry-00001');
   assert.equal(second.message.id, same.message.id);
-  const third = await post(mom, '爸爸爱喝咖啡');
+  const third = await post(mom, '爸爸爱喝咖啡', undefined, second.message);
   const booking = await post(mom, '记账 午饭11');
   assert.equal(booking.expense.userId, mom);
   const fourth = await post(dad, '以后高冷一点');
@@ -295,6 +300,9 @@ test('one room drains both senders in order, handles a dropped answer and never 
   assert.equal(prompts.length, 3);
   assert.deepEqual(prompts[1].待回复消息.map((m: any) => m.发言人), ['甲方(阿青·爸爸)', '乙方(小满·妈妈)', '甲方(阿青·爸爸)']);
   assert.deepEqual(prompts[2].待回复消息.map((m: any) => m.内容), ['爸爸爱喝咖啡']);
+  assert.equal(prompts[1].待回复消息[1].引用.原文, '妈妈爱吃草莓');
+  assert.equal(prompts[1].待回复消息[1].引用.原发言人, '甲方(阿青·爸爸)');
+  assert.deepEqual(prompts[2].待回复消息[0].引用, prompts[1].待回复消息[1].引用);
   assert.ok(prompts[1].刚才的聊天.some((m: any) => m.内容 === '四'));
   assert.equal(db('LLEN', room + ':pet-queue'), 0);
   assert.equal(db('HLEN', room + ':pet-turns'), 0);
@@ -339,4 +347,34 @@ test('one room drains both senders in order, handles a dropped answer and never 
   assert.equal(db('EXISTS', room + ':pending', room + ':pet-queue', room + ':pet-turns'), 0);
   assert.equal((await post(mom, '在吗')).message.petPending, undefined);
   await Promise.all(jobs);
+
+  // The source is outside both the latest page and the model's context window.
+  db('RPUSH', room, ...Array.from({ length: 220 }, (_, i) => JSON.stringify({
+    id: 'history' + i, senderId: dad, text: '旧消息', createdAt: new Date().toISOString(),
+  })));
+  const op = crypto.randomUUID();
+  const quoted = await post(mom, '就这个', op, replies[2]);
+  assert.equal(quoted.message.petPending, true);
+  assert.equal(quoted.message.quote.text, '三');
+  assert.equal(quoted.message.replyTo, undefined);
+  await Promise.all(jobs);
+  assert.equal(prompts.at(-1).引用.原文, '三');
+  assert.match(prompts.at(-1).引用.原发言人, /猫/);
+  assert.equal((await post(mom, '就这个', op, replies[2])).message.id, quoted.message.id);
+  await post(mom, '就这个', op, replies[1], 409);
+  await post(mom, '就这个', undefined, { id: 'unavailable', position: 0 }, 400);
+  const count = prompts.length;
+  for (const text of ['@阿青 记得带伞', '@小瑶 @阿青 还是去公园吧']) {
+    const result = await post(mom, text, undefined, replies[1]);
+    assert.equal(result.message.petPending, undefined);
+    assert.ok(result.message.petUntil);
+  }
+  await Promise.all(jobs);
+  assert.equal(prompts.length, count);
+  await post(dad, '要带什么？');
+  await Promise.all(jobs);
+  const followUp = prompts.at(-1);
+  assert.equal(followUp.当前消息, '要带什么？');
+  assert.ok(followUp.刚才的聊天.some((m: any) => m.内容 === '@阿青 记得带伞' && m.状态.includes('仅作背景')));
+  assert.equal(followUp.待回应的连续消息, undefined);
 });

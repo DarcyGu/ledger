@@ -23,6 +23,7 @@ export interface OutgoingMedia {
 }
 
 export interface ChatDraft {
+  quote?: import('./expense').ChatQuote;
   text: string;
   operationId: string;
   attachment?: OutgoingMedia;

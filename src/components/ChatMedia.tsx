@@ -8,7 +8,8 @@ import type { ChatMessage } from '../types/expense';
 import { useToast } from './BottomToast';
 
 export type Panel = 'plus' | 'stickers' | 'voice' | null;
-type Action = { type: 'photo' | 'menu' | 'remove'; media: ChatMedia };
+type Action = { type: 'photo' | 'remove'; media: ChatMedia }
+  | { type: 'menu'; media: ChatMedia; message: ChatMessage };
 const messageOf = (e: unknown) => e instanceof Error ? e.message : '操作失败，请重试';
 
 export function useChatMedia(partnerId: string, token: string | null | undefined, hasVoice: boolean) {
@@ -122,7 +123,7 @@ export function useChatMedia(partnerId: string, token: string | null | undefined
     finally { setBusy(''); }
   }
   return { panel, setPanel, action, setAction, library, busy, playing, stop, play, transcripts,
-    favorite, perform, move, loadFailed, reload, toast, showError };
+    favorite, perform, move, loadFailed, reload, toast, showError, showSuccess };
 }
 export type ChatMediaController = ReturnType<typeof useChatMedia>;
 
@@ -175,7 +176,7 @@ export function MediaBubble({ msg, ui, retry }: {
   const [bad, setBad] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const local = useFileUrl(msg.localFile);
-  const hold = useHold(() => { if (!msg.deliveryStatus) ui.setAction({ type: 'menu', media }); });
+  const hold = useHold(() => { if (!msg.deliveryStatus) ui.setAction({ type: 'menu', media, message: msg }); });
   const caption = ui.transcripts[media.id];
   const ratio = (media.width || 1) / (media.height || 1);
   const src = msg.localFile ? local : attachmentUrl(media.id, true) + (attempt ? '&retry=' + attempt : '');
@@ -236,7 +237,7 @@ function PhotoViewer({ media, close }: { media: ChatMedia; close: () => void }) 
   </div>;
 }
 
-export function MediaActions({ ui }: { ui: ChatMediaController }) {
+export function MediaActions({ ui, onQuote }: { ui: ChatMediaController; onQuote: (message: ChatMessage) => void }) {
   const action = ui.action;
   if (!action) return null;
   const { type, media } = action;
@@ -247,6 +248,10 @@ export function MediaActions({ ui }: { ui: ChatMediaController }) {
       <div role="dialog" aria-label="附件操作" onClick={e => e.stopPropagation()}
         className="w-full max-w-lg p-3 pb-[max(env(safe-area-inset-bottom),14px)] text-[16px] text-white space-y-2">
         <div className="rounded-2xl overflow-hidden bg-[#2b2b36] text-center divide-y divide-white/10">
+          {action.type === 'menu' && <button type="button" className="w-full py-4" onClick={() => {
+            close();
+            onQuote(action.message);
+          }}>引用</button>}
           {voice && <p className="p-3 text-xs text-slate-400">转写结果仅你可见</p>}
           {remove && <p className="p-3 text-xs text-slate-400">移除收藏后，聊天记录里的表情仍然保留。</p>}
           <button type="button" className={`w-full py-4 ${remove ? 'text-rose-400' : ''}`} disabled={!!ui.busy}

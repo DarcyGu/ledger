@@ -62,7 +62,20 @@ export interface ChatSharePayload {
   previewItems?: ChatShareItemPreview[];
 }
 
+export interface ChatQuote {
+  id: string;
+  position?: number;
+  senderId: string;
+  senderName: string;
+  kind: 'user' | 'pet' | 'ledger';
+  createdAt: string;
+  text: string;
+  media?: import('./chatMedia').ChatMedia;
+}
+
 export interface ChatMessage {
+  quote?: ChatQuote;
+  position?: number;
   media?: import('./chatMedia').ChatMedia;
   localFile?: Blob;
   uploadProgress?: number;
