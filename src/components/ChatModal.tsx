@@ -496,6 +496,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const anchor = useRef<{ bubble: Element; offset: number; firstId: string; count: number } | null>(null);
   const justAnchoredHistoryRef = useRef(false);
   const isTouchingRef = useRef(false);
+  const handoffToManualScrollRef = useRef(false);
   const hasOlder = startIndex > 0 || !!onLoadOlder;
 
   React.useLayoutEffect(() => {
@@ -562,14 +563,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     });
+    // Always kill active UIScrollView pan/inertia so it cannot snap scrollTop back to 0.
+    // If a finger is still down, keep overflowY hidden through this touch and hand off to 1:1 manual scrolling.
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = targetTop;
     if (isTouchingRef.current) {
-      el.scrollTop = targetTop;
+      handoffToManualScrollRef.current = true;
     } else {
-      const prevOverflowY = el.style.overflowY;
-      el.style.overflowY = 'hidden';
-      void el.offsetHeight;
-      el.scrollTop = targetTop;
-      el.style.overflowY = prevOverflowY;
+      handoffToManualScrollRef.current = false;
+      el.style.overflowY = '';
     }
     previousScroll.current = el.scrollTop;
     justAnchoredHistoryRef.current = true;
@@ -1212,18 +1215,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       );
     };
 
-    const applyManualDelta = (deltaY: number) => {
-      const scrollHeight = el.scrollHeight;
-      const clientHeight = el.clientHeight;
-      const nextTop = computeManualDragScrollTop(el.scrollTop, deltaY, scrollHeight, clientHeight);
-      isNearBottomRef.current = scrollHeight - nextTop - clientHeight <= 4;
-      if (Math.abs(nextTop - el.scrollTop) > 0.25) {
-        el.scrollTop = nextTop;
-        return { moved: true, nextTop, maxScroll: Math.max(0, scrollHeight - clientHeight) };
-      }
-      return { moved: false, nextTop, maxScroll: Math.max(0, scrollHeight - clientHeight) };
-    };
-
     const startManualMomentum = (initialVelocityY: number) => {
       cancelManualMomentum();
       let velocityY = initialVelocityY;
@@ -1231,8 +1222,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       const step = (now: number) => {
         const dt = Math.min(32, Math.max(1, now - lastFrame));
         lastFrame = now;
-        const { moved, nextTop, maxScroll } = applyManualDelta(velocityY * dt);
-        velocityY *= Math.pow(0.95, dt / 16);
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        const nextTop = computeManualDragScrollTop(el.scrollTop, velocityY * dt, el.scrollHeight, el.clientHeight);
+        const moved = Math.abs(nextTop - el.scrollTop) > 0.25;
+        el.scrollTop = nextTop;
+        handleScroll();
+        velocityY *= Math.pow(0.94, dt / 16);
         if (!moved || Math.abs(velocityY) < 0.02 || nextTop <= 0 || nextTop >= maxScroll) {
           manualMomentumRafRef.current = null;
           return;
@@ -1244,6 +1239,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       isTouchingRef.current = e.touches.length > 0;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       clearForcePinTimers();
       cancelManualMomentum();
       if (!loadingHistory.current) {
@@ -1293,14 +1290,25 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
         } else {
-          drag.mode = 'manual-scroll';
-          if (e.cancelable) e.preventDefault();
-          dismissComposerFocus(false);
-          applyManualDelta(deltaY);
-          drag.velocityY = Math.max(-3.5, Math.min(3.5, deltaY / dt));
+          drag.mode = 'scroll';
           drag.lastY = t.clientY;
           drag.lastTime = now;
+          dismissComposerFocus(false);
         }
+        return;
+      }
+
+      if (drag.mode === 'scroll') {
+        if (handoffToManualScrollRef.current) {
+          handoffToManualScrollRef.current = false;
+          drag.mode = 'manual-scroll';
+          if (e.cancelable) e.preventDefault();
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        }
+        drag.lastY = t.clientY;
+        drag.lastTime = now;
         return;
       }
 
@@ -1310,8 +1318,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           // Keyboard has finished collapsing while finger is still down: take over 1:1 scrolling seamlessly.
           drag.mode = 'manual-scroll';
           collapseAnchorRef.current = null;
-          applyManualDelta(deltaY);
-          drag.velocityY = Math.max(-3.5, Math.min(3.5, deltaY / dt));
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
         } else {
           drag.velocityY = 0;
         }
@@ -1322,9 +1331,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
       if (drag.mode === 'manual-scroll') {
         if (e.cancelable) e.preventDefault();
-        applyManualDelta(deltaY);
-        const instantV = Math.max(-3.5, Math.min(3.5, deltaY / dt));
-        drag.velocityY = drag.velocityY * 0.35 + instantV * 0.65;
+        el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+        handleScroll();
+        const instantV = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        drag.velocityY = drag.velocityY * 0.4 + instantV * 0.6;
         drag.lastY = t.clientY;
         drag.lastTime = now;
       }
@@ -1333,8 +1343,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const finishDrag = (cancelled: boolean) => {
       const finished = drag;
       drag = null;
-      const ageMs = finished ? performance.now() - finished.lastTime : Infinity;
-      if (!cancelled && finished?.mode === 'manual-scroll' && ageMs < 90 && Math.abs(finished.velocityY) > 0.12) {
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
+      if (!cancelled && finished?.mode === 'manual-scroll' && Math.abs(finished.velocityY) > 0.15) {
         startManualMomentum(finished.velocityY);
       }
     };
@@ -1375,6 +1386,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return () => {
       cancelManualMomentum();
       isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -1395,6 +1408,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       anchor.current = null;
       justAnchoredHistoryRef.current = false;
       isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (scrollRef.current?.style.overflowY === 'hidden') scrollRef.current.style.overflowY = '';
       setHistoryStatus('idle');
       prevPanelRef.current = null;
       prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
@@ -1651,7 +1666,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               onPointerDown={handleFeedPointerDown}
               onPointerCancel={() => { feedTapStartRef.current = null; }}
               onClick={handleFeedClick}
-              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-none [overflow-anchor:none]"
+              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain [overflow-anchor:none]"
             >
               <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
                 {hasOlder && (
