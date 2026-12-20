@@ -224,7 +224,7 @@ function PhotoViewer({ media, close }: { media: ChatMedia; close: () => void }) 
   const [zoom, setZoom] = useState(false);
   const [bad, setBad] = useState(false);
   const src = attachmentUrl(media.id);
-  return <div role="dialog" aria-label="查看大图" className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+  return <div role="dialog" aria-label="查看大图" className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
     <div className="flex justify-between items-center px-3 py-2 text-white">
       <button type="button" aria-label="关闭大图" className="p-3" onClick={close}><X /></button>
       <a aria-label="保存图片" className="p-3" href={src} download={'照片.' + media.mime.split('/')[1]}><Download /></a>
@@ -244,7 +244,7 @@ export function MediaActions({ ui, onQuote }: { ui: ChatMediaController; onQuote
   const close = () => ui.setAction(null);
   const remove = type === 'remove', voice = media.kind === 'voice';
   return createPortal(type === 'photo' ? <PhotoViewer media={media} close={close} /> : (
-    <div className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center" onClick={close}>
+    <div className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" onClick={close}>
       <div role="dialog" aria-label="附件操作" onClick={e => e.stopPropagation()}
         className="w-full max-w-lg p-3 pb-[max(env(safe-area-inset-bottom),14px)] text-[16px] text-white space-y-2">
         <div className="rounded-2xl overflow-hidden bg-[#2b2b36] text-center divide-y divide-white/10">

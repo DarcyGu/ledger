@@ -133,7 +133,7 @@ export function VoiceRecorder({ send, error, onStart }: {
       {phase === 'idle' ? '按住说话' : cancelling ? '松开取消' : phase === 'request' ? '正在打开麦克风' : '松开发送'}
     </button>
     {phase !== 'idle' && createPortal(
-      <div className="fixed inset-0 z-[80] pointer-events-none grid place-items-center bg-black/25">
+      <div className="fixed inset-0 z-[80] pointer-events-none grid place-items-center bg-black/25 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
         <div role="status" className={`flex flex-col items-center gap-3 rounded-[28px] px-9 py-6 shadow-2xl text-white backdrop-blur-2xl ${cancelling ? 'bg-rose-600/95' : 'bg-[#24242f]/95'}`}>
           {cancelling ? <Trash2 size={34} /> : <AudioLines className="text-emerald-300 animate-pulse" size={38} />}
           <span className="text-2xl font-num tabular-nums">{seconds < 60 ? '0:' + String(seconds).padStart(2, '0') : '1:00'}</span>

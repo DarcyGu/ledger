@@ -46,13 +46,13 @@ export function QuotedMessage({ quote, jump }: { quote: ChatQuote; jump: (id: st
       <QuoteSnippet quote={quote} />
     </button>
     {expanded && createPortal(
-      <div className="fs-exclude fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-5" data-private="chat" onClick={() => setExpanded(false)}>
+      <div className="fs-exclude fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-5 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" data-private="chat" onClick={() => setExpanded(false)}>
         <div role="dialog" aria-label="引用原文" className="w-full max-w-md rounded-2xl bg-[#292932] text-white p-4" onClick={e => e.stopPropagation()}>
           <div className="flex items-center justify-between gap-2 text-sm text-slate-300">
             <span className="truncate">{quote.senderName} · {new Date(quote.createdAt).toLocaleString()}</span>
             <button type="button" aria-label="关闭" onClick={() => setExpanded(false)} className="grid size-9 place-items-center"><X size={18} /></button>
           </div>
-          <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words select-text">
+          <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words">
             {quote.media && quote.media.kind !== 'voice' &&
               <img src={attachmentUrl(quote.media.id)} className="max-h-[36dvh] rounded-lg mb-2" alt="" />}
             {quote.media?.kind === 'voice' && <audio controls src={attachmentUrl(quote.media.id)} className="max-w-full" />}
@@ -129,7 +129,7 @@ export function MessagePress({ message, children, className, onQuote, ui }: {
     {feed?.parentElement && createPortal(
       <div ref={menu} role="menu" aria-label="消息操作" onPointerDown={e => e.preventDefault()}
         onClick={e => e.stopPropagation()}
-        className="absolute z-30 flex items-center rounded-xl bg-[#363640] text-white shadow-lg ring-1 ring-white/10 text-sm divide-x divide-white/10">
+        className="absolute z-30 flex items-center rounded-xl bg-[#363640] text-white shadow-lg ring-1 ring-white/10 text-sm divide-x divide-white/10 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
         {onQuote && <button type="button" role="menuitem" onClick={() => { setSelected(false); onQuote(message); }}
           className="flex items-center justify-center gap-1.5 h-11 px-4"><Quote size={15} />引用</button>}
         <button type="button" role="menuitem" onClick={copy} className="flex items-center justify-center gap-1.5 h-11 px-4">

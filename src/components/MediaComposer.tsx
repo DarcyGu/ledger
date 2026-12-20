@@ -62,7 +62,7 @@ function SelectionPreview({ selection, close, submit, busy }: {
   const disabled = busy || !count;
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={sticker ? '制作表情' : '照片预览'}
-      className="fixed inset-0 z-50 bg-[#141419] text-white flex flex-col items-center pt-[env(safe-area-inset-top)] pb-[max(1rem,env(safe-area-inset-bottom))]">
+      className="fixed inset-0 z-50 bg-[#141419] text-white flex flex-col items-center pt-[env(safe-area-inset-top)] pb-[max(1rem,env(safe-area-inset-bottom))] select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
       <div className="w-full max-w-lg px-3 flex items-center justify-between py-2">
         <button type="button" className="p-3" aria-label="取消选择" onClick={close} disabled={busy}><X /></button>
         <span className="font-semibold">{sticker ? '制作表情' : (index + 1) + ' / ' + picks.length}</span>
