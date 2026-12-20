@@ -30,9 +30,13 @@ function chatWindow() {
   });
   const style = { top: '', maxHeight: '' };
   let viewport: ChatViewport;
+  let inset = 0;
   const stop = observeChatViewport({ style } as HTMLElement, input as unknown as HTMLTextAreaElement, {
     onFocus() {}, onBlur() {}, onInterrupt() {},
-    onChange(next) { viewport = next; },
+    onChange(next, _flagsChanged, keyboardInset) {
+      viewport = next;
+      inset = keyboardInset;
+    },
   });
   function frame() {
     const batch = [...frames.values()];
@@ -47,13 +51,33 @@ function chatWindow() {
     assert.equal(doc.activeElement, null);
     assert.equal(viewport.keyboardOpen, false);
     assert.equal(viewport.trackingCollapse, false);
+    assert.equal(inset, 0);
     assert.deepEqual(style, { top: '', maxHeight: '' });
   }
   input.focus();
   frame();
   assert.deepEqual(style, { top: '41px', maxHeight: '493px' });
-  return { input, doc, win, vv, timers, frames, frame, visibility, style, assertClosed, stop };
+  return { input, doc, win, vv, timers, frames, frame, visibility, style, assertClosed, stop, get inset() { return inset; } };
 }
+
+test('tray follows the full keyboard inset through dismissal, ignoring viewport panning and pinch zoom', () => {
+  const chat = chatWindow();
+  assert.equal(chat.inset, 359);
+  chat.input.blur();
+  chat.vv.height = 752;
+  chat.frame();
+  assert.equal(chat.inset, 100);
+  chat.vv.height = 852;
+  chat.frame();
+  chat.assertClosed();
+  chat.vv.scale = 2;
+  chat.vv.height = 426;
+  chat.vv.dispatchEvent(new Event('resize'));
+  chat.frame();
+  assert.equal(chat.style.maxHeight, '426px');
+  assert.equal(chat.inset, 0);
+  chat.stop();
+});
 
 test('window blur releases the inset synchronously, before iOS freezes timers and frames', () => {
   const chat = chatWindow();
