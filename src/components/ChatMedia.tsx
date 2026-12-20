@@ -8,7 +8,9 @@ import type { ChatMessage } from '../types/expense';
 import { useToast } from './BottomToast';
 
 export type Panel = 'plus' | 'stickers' | 'voice' | null;
-type Action = { type: 'photo' | 'remove'; media: ChatMedia }
+type Action =
+  | { type: 'photo'; media: ChatMedia }
+  | { type: 'remove'; media: ChatMedia }
   | { type: 'menu'; media: ChatMedia; message: ChatMessage };
 const messageOf = (e: unknown) => e instanceof Error ? e.message : '操作失败，请重试';
 
@@ -220,37 +222,601 @@ export function MediaBubble({ msg, ui, retry }: {
   </>;
 }
 
-function PhotoViewer({ media, close }: { media: ChatMedia; close: () => void }) {
-  const [zoom, setZoom] = useState(false);
-  const [bad, setBad] = useState(false);
-  const src = attachmentUrl(media.id);
-  return <div role="dialog" aria-label="查看大图" className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
-    <div className="flex justify-between items-center px-3 py-2 text-white">
-      <button type="button" aria-label="关闭大图" className="p-3" onClick={close}><X /></button>
-      <a aria-label="保存图片" className="p-3" href={src} download={'照片.' + media.mime.split('/')[1]}><Download /></a>
-    </div>
-    <div className="flex-1 min-h-0 overflow-auto overscroll-contain touch-auto">
-      {bad ? <div className="text-slate-400 text-center">图片加载失败</div> :
-        <img src={src} alt="聊天大图" onClick={() => setZoom(v => !v)} onError={() => setBad(true)}
-          className={zoom ? 'w-[200%] max-w-none' : 'size-full object-contain cursor-zoom-in'} />}
-    </div>
-  </div>;
+function photoFilename(mime: string): string {
+  const raw = (mime.split('/')[1] || 'jpg').toLowerCase().split(';')[0];
+  const ext = raw === 'jpeg' ? 'jpg' : raw.replace(/[^a-z0-9]/g, '') || 'jpg';
+  return `照片.${ext}`;
 }
 
-export function MediaActions({ ui, onQuote }: { ui: ChatMediaController; onQuote: (message: ChatMessage) => void }) {
-  const action = ui.action;
-  if (!action) return null;
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function canShareFile(file: File): boolean {
+  try {
+    return typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      Boolean(navigator.canShare?.({ files: [file] }));
+  } catch {
+    return false;
+  }
+}
+
+function usePhotoSaver(media: ChatMedia, onError: (msg: string) => void) {
+  const [saving, setSaving] = useState(false);
+  const fileRef = useRef<File | null>(null);
+  const loadingRef = useRef<Promise<File> | null>(null);
+  const src = attachmentUrl(media.id);
+
+  const loadFile = useCallback(async (): Promise<File> => {
+    if (fileRef.current) return fileRef.current;
+    if (!loadingRef.current) {
+      loadingRef.current = fetch(src, { credentials: 'include' })
+        .then(async res => {
+          if (!res.ok) throw new Error('图片加载失败');
+          const blob = await res.blob();
+          const mime = blob.type || media.mime || 'image/jpeg';
+          const file = new File([blob], photoFilename(mime), { type: mime });
+          fileRef.current = file;
+          return file;
+        })
+        .finally(() => {
+          loadingRef.current = null;
+        });
+    }
+    return loadingRef.current;
+  }, [media, src]);
+
+  useEffect(() => {
+    fileRef.current = null;
+    loadingRef.current = null;
+    if (media.kind === 'voice') return;
+    void loadFile().catch(() => {});
+  }, [media.id, media.kind, loadFile]);
+
+  const save = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const cached = fileRef.current;
+      const file = cached ?? await loadFile();
+      if (canShareFile(file)) {
+        try {
+          await navigator.share({ files: [file] });
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          if (!cached && err instanceof DOMException && err.name === 'NotAllowedError') {
+            onError('图片已准备好，请再点一次保存');
+            return;
+          }
+          downloadBlob(file, file.name);
+        }
+        return;
+      }
+      downloadBlob(file, file.name);
+    } catch {
+      onError('保存失败，请稍后重试');
+    } finally {
+      setSaving(false);
+    }
+  }, [loadFile, onError, saving]);
+
+  return { save, saving };
+}
+
+const MIN_SCALE = 1;
+const MAX_SCALE = 4;
+const DOUBLE_TAP_SCALE = 2.5;
+const PHOTO_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+function rubberBand(value: number, min: number, max: number, factor = 0.3): number {
+  if (value < min) return min + (value - min) * factor;
+  if (value > max) return max + (value - max) * factor;
+  return value;
+}
+
+function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () => void; onError: (msg: string) => void }) {
+  const [bad, setBad] = useState(false);
+  const src = attachmentUrl(media.id);
+  const { save, saving } = usePhotoSaver(media, onError);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    const img = imgRef.current;
+    const root = rootRef.current;
+    if (!stage || !img || !root || bad) return;
+
+    let state = { scale: 1, x: 0, y: 0 };
+    let naturalW = media.width || 1;
+    let naturalH = media.height || 1;
+    let momentumRaf = 0;
+    let closeTimer = 0;
+    let dismissing = false;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let tapStart: { x: number; y: number; time: number; moved: boolean } | null = null;
+
+    type Gesture =
+      | {
+          mode: 'pinch';
+          startDist: number;
+          startScale: number;
+          startX: number;
+          startY: number;
+          startFx: number;
+          startFy: number;
+        }
+      | {
+          mode: 'pan';
+          startX: number;
+          startY: number;
+          lastX: number;
+          lastY: number;
+          lastTime: number;
+          vx: number;
+          vy: number;
+          baseX: number;
+          baseY: number;
+        }
+      | {
+          mode: 'dismiss';
+          startX: number;
+          startY: number;
+          lastY: number;
+          lastTime: number;
+          vy: number;
+        }
+      | {
+          mode: 'undecided';
+          startX: number;
+          startY: number;
+          lastX: number;
+          lastY: number;
+          lastTime: number;
+        };
+    let gesture: Gesture | null = null;
+
+    const getBox = () => {
+      const rect = stage.getBoundingClientRect();
+      const cw = rect.width || window.innerWidth || 390;
+      const ch = rect.height || window.innerHeight || 600;
+      const imgRatio = naturalW / Math.max(1, naturalH);
+      const boxRatio = cw / Math.max(1, ch);
+      const fitW = imgRatio > boxRatio ? cw : ch * imgRatio;
+      const fitH = imgRatio > boxRatio ? cw / imgRatio : ch;
+      return { rect, cw, ch, fitW, fitH };
+    };
+
+    const getBounds = (scale: number) => {
+      const { cw, ch, fitW, fitH } = getBox();
+      return {
+        maxX: Math.max(0, (fitW * scale - cw) / 2),
+        maxY: Math.max(0, (fitH * scale - ch) / 2),
+      };
+    };
+
+    const clampPan = (scale: number, x: number, y: number) => {
+      const { maxX, maxY } = getBounds(scale);
+      return {
+        x: Math.max(-maxX, Math.min(maxX, x)),
+        y: Math.max(-maxY, Math.min(maxY, y)),
+      };
+    };
+
+    const applyTransform = (transition = 'none', bgOpacity = 1) => {
+      img.style.transition = transition;
+      img.style.transform = `translate3d(${state.x}px, ${state.y}px, 0) scale(${state.scale})`;
+      root.style.transition = transition === 'none' ? 'none' : `background-color 220ms ${PHOTO_EASE}`;
+      root.style.backgroundColor = bgOpacity >= 1 ? 'rgb(0 0 0)' : `rgb(0 0 0 / ${bgOpacity})`;
+    };
+
+    const cancelMomentum = () => {
+      if (momentumRaf) {
+        window.cancelAnimationFrame(momentumRaf);
+        momentumRaf = 0;
+      }
+    };
+
+    const syncNatural = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        naturalW = img.naturalWidth;
+        naturalH = img.naturalHeight;
+      }
+    };
+    if (img.complete) syncNatural();
+    img.addEventListener('load', syncNatural);
+
+    const focalOf = (clientX: number, clientY: number) => {
+      const { rect } = getBox();
+      return {
+        fx: clientX - (rect.left + rect.width / 2),
+        fy: clientY - (rect.top + rect.height / 2),
+      };
+    };
+
+    const zoomToAt = (targetScale: number, clientX: number, clientY: number) => {
+      cancelMomentum();
+      const s1 = Math.max(MIN_SCALE, Math.min(MAX_SCALE, targetScale));
+      if (s1 <= MIN_SCALE + 0.01) {
+        state = { scale: 1, x: 0, y: 0 };
+      } else {
+        const { fx, fy } = focalOf(clientX, clientY);
+        const ratio = s1 / state.scale;
+        const clamped = clampPan(s1, fx - (fx - state.x) * ratio, fy - (fy - state.y) * ratio);
+        state = { scale: s1, x: clamped.x, y: clamped.y };
+      }
+      applyTransform(`transform 260ms ${PHOTO_EASE}`);
+    };
+
+    const startPinch = (t1: Touch, t2: Touch) => {
+      cancelMomentum();
+      const startDist = Math.max(10, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+      const { fx, fy } = focalOf((t1.clientX + t2.clientX) / 2, (t1.clientY + t2.clientY) / 2);
+      gesture = {
+        mode: 'pinch',
+        startDist,
+        startScale: state.scale,
+        startX: state.x,
+        startY: state.y,
+        startFx: fx,
+        startFy: fy,
+      };
+      tapStart = null;
+      img.style.willChange = 'transform';
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (dismissing) return;
+      cancelMomentum();
+      if (e.touches.length === 2) {
+        if (e.cancelable) e.preventDefault();
+        startPinch(e.touches[0], e.touches[1]);
+        return;
+      }
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const now = performance.now();
+      tapStart = { x: t.clientX, y: t.clientY, time: now, moved: false };
+      img.style.willChange = 'transform';
+      if (state.scale > 1.01) {
+        gesture = {
+          mode: 'pan',
+          startX: t.clientX,
+          startY: t.clientY,
+          lastX: t.clientX,
+          lastY: t.clientY,
+          lastTime: now,
+          vx: 0,
+          vy: 0,
+          baseX: state.x,
+          baseY: state.y,
+        };
+      } else {
+        gesture = {
+          mode: 'undecided',
+          startX: t.clientX,
+          startY: t.clientY,
+          lastX: t.clientX,
+          lastY: t.clientY,
+          lastTime: now,
+        };
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (dismissing || !gesture) return;
+      if (e.cancelable) e.preventDefault();
+      const now = performance.now();
+
+      if (e.touches.length === 2) {
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        if (gesture.mode !== 'pinch') {
+          startPinch(t1, t2);
+          return;
+        }
+        const dist = Math.max(10, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+        const rawScale = gesture.startScale * (dist / gesture.startDist);
+        const nextScale = rubberBand(rawScale, MIN_SCALE, MAX_SCALE, 0.25);
+        const clampedScale = Math.max(0.65, Math.min(5.2, nextScale));
+        const { fx, fy } = focalOf((t1.clientX + t2.clientX) / 2, (t1.clientY + t2.clientY) / 2);
+        const ratio = clampedScale / gesture.startScale;
+        const rawX = fx - (gesture.startFx - gesture.startX) * ratio;
+        const rawY = fy - (gesture.startFy - gesture.startY) * ratio;
+        const { maxX, maxY } = getBounds(clampedScale);
+        state = {
+          scale: clampedScale,
+          x: rubberBand(rawX, -maxX, maxX, 0.35),
+          y: rubberBand(rawY, -maxY, maxY, 0.35),
+        };
+        applyTransform('none', 1);
+        return;
+      }
+
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (tapStart && Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) > 8) {
+        tapStart.moved = true;
+      }
+
+      if (gesture.mode === 'undecided') {
+        const dx = t.clientX - gesture.startX;
+        const dy = t.clientY - gesture.startY;
+        if (Math.hypot(dx, dy) < 8) return;
+        if (dy > 0 && dy > Math.abs(dx) * 1.15) {
+          gesture = {
+            mode: 'dismiss',
+            startX: gesture.startX,
+            startY: gesture.startY,
+            lastY: t.clientY,
+            lastTime: now,
+            vy: 0,
+          };
+        } else {
+          return;
+        }
+      }
+
+      if (gesture.mode === 'dismiss') {
+        const dt = Math.max(1, now - gesture.lastTime);
+        gesture.vy = gesture.vy * 0.35 + ((t.clientY - gesture.lastY) / dt) * 0.65;
+        gesture.lastY = t.clientY;
+        gesture.lastTime = now;
+        const dy = Math.max(0, t.clientY - gesture.startY);
+        const dx = (t.clientX - gesture.startX) * 0.35;
+        state = { scale: Math.max(0.88, 1 - dy / 2200), x: dx, y: dy };
+        applyTransform('none', Math.max(0.35, 1 - dy / 460));
+        return;
+      }
+
+      if (gesture.mode === 'pan') {
+        const dt = Math.max(1, now - gesture.lastTime);
+        const ivx = (t.clientX - gesture.lastX) / dt;
+        const ivy = (t.clientY - gesture.lastY) / dt;
+        gesture.vx = gesture.vx * 0.35 + ivx * 0.65;
+        gesture.vy = gesture.vy * 0.35 + ivy * 0.65;
+        gesture.lastX = t.clientX;
+        gesture.lastY = t.clientY;
+        gesture.lastTime = now;
+        const { maxX, maxY } = getBounds(state.scale);
+        state = {
+          scale: state.scale,
+          x: rubberBand(gesture.baseX + (t.clientX - gesture.startX), -maxX, maxX, 0.3),
+          y: rubberBand(gesture.baseY + (t.clientY - gesture.startY), -maxY, maxY, 0.3),
+        };
+        applyTransform('none', 1);
+      }
+    };
+
+    const startMomentum = (vx: number, vy: number) => {
+      let curVx = Math.max(-2.6, Math.min(2.6, vx));
+      let curVy = Math.max(-2.6, Math.min(2.6, vy));
+      let lastFrame = performance.now();
+      const { maxX, maxY } = getBounds(state.scale);
+      const step = (now: number) => {
+        const dt = Math.min(32, Math.max(1, now - lastFrame));
+        lastFrame = now;
+        const nextX = Math.max(-maxX, Math.min(maxX, state.x + curVx * dt));
+        const nextY = Math.max(-maxY, Math.min(maxY, state.y + curVy * dt));
+        const moved = Math.abs(nextX - state.x) > 0.2 || Math.abs(nextY - state.y) > 0.2;
+        state.x = nextX;
+        state.y = nextY;
+        applyTransform('none', 1);
+        const decay = Math.pow(0.92, dt / 16);
+        curVx *= decay;
+        curVy *= decay;
+        if (!moved || Math.hypot(curVx, curVy) < 0.03) {
+          momentumRaf = 0;
+          return;
+        }
+        momentumRaf = window.requestAnimationFrame(step);
+      };
+      momentumRaf = window.requestAnimationFrame(step);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (dismissing) return;
+      const now = performance.now();
+
+      // Smoothly transition 2-finger pinch -> 1-finger pan without jumping.
+      if (e.touches.length === 1 && gesture?.mode === 'pinch') {
+        const t = e.touches[0];
+        const settledScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, state.scale));
+        if (settledScale > 1.01) {
+          gesture = {
+            mode: 'pan',
+            startX: t.clientX,
+            startY: t.clientY,
+            lastX: t.clientX,
+            lastY: t.clientY,
+            lastTime: now,
+            vx: 0,
+            vy: 0,
+            baseX: state.x,
+            baseY: state.y,
+          };
+        } else {
+          gesture = null;
+        }
+        return;
+      }
+
+      if (e.touches.length > 0) return;
+
+      const current = gesture;
+      gesture = null;
+
+      // Double-tap focal zoom / reset.
+      const tap = tapStart;
+      tapStart = null;
+      if (tap && !tap.moved && now - tap.time < 280) {
+        if (now - lastTapTime < 300 && Math.hypot(tap.x - lastTapX, tap.y - lastTapY) < 30) {
+          lastTapTime = 0;
+          if (state.scale > 1.05) {
+            zoomToAt(1, tap.x, tap.y);
+          } else {
+            zoomToAt(DOUBLE_TAP_SCALE, tap.x, tap.y);
+          }
+          return;
+        }
+        lastTapTime = now;
+        lastTapX = tap.x;
+        lastTapY = tap.y;
+      }
+
+      if (!current) return;
+
+      if (current.mode === 'dismiss') {
+        const dy = Math.max(0, current.lastY - current.startY);
+        if (dy > 100 || (current.vy > 0.45 && dy > 48)) {
+          dismissing = true;
+          const { ch } = getBox();
+          state = { scale: 0.85, x: state.x, y: Math.max(dy + 160, ch * 0.75) };
+          applyTransform(`transform 190ms ${PHOTO_EASE}`, 0);
+          closeTimer = window.setTimeout(() => closeRef.current(), 190);
+          return;
+        }
+        state = { scale: 1, x: 0, y: 0 };
+        applyTransform(`transform 240ms ${PHOTO_EASE}`, 1);
+        return;
+      }
+
+      if (current.mode === 'pinch') {
+        const targetScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, state.scale));
+        if (targetScale <= 1.02) {
+          state = { scale: 1, x: 0, y: 0 };
+        } else {
+          const clamped = clampPan(targetScale, state.x, state.y);
+          state = { scale: targetScale, x: clamped.x, y: clamped.y };
+        }
+        applyTransform(`transform 240ms ${PHOTO_EASE}`, 1);
+        return;
+      }
+
+      if (current.mode === 'pan') {
+        const { maxX, maxY } = getBounds(state.scale);
+        const outOfBounds = Math.abs(state.x) > maxX + 0.5 || Math.abs(state.y) > maxY + 0.5;
+        if (outOfBounds) {
+          const clamped = clampPan(state.scale, state.x, state.y);
+          state = { scale: state.scale, x: clamped.x, y: clamped.y };
+          applyTransform(`transform 240ms ${PHOTO_EASE}`, 1);
+        } else if (Math.hypot(current.vx, current.vy) > 0.08) {
+          startMomentum(current.vx, current.vy);
+        }
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      cancelMomentum();
+      const delta = -e.deltaY * (e.ctrlKey ? 0.012 : 0.0025);
+      const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, state.scale * Math.exp(delta)));
+      if (next <= 1.01) {
+        state = { scale: 1, x: 0, y: 0 };
+      } else {
+        const { fx, fy } = focalOf(e.clientX, e.clientY);
+        const ratio = next / state.scale;
+        const clamped = clampPan(next, fx - (fx - state.x) * ratio, fy - (fy - state.y) * ratio);
+        state = { scale: next, x: clamped.x, y: clamped.y };
+      }
+      applyTransform('none', 1);
+    };
+
+    const onDoubleClick = (e: MouseEvent) => {
+      if (state.scale > 1.05) zoomToAt(1, e.clientX, e.clientY);
+      else zoomToAt(DOUBLE_TAP_SCALE, e.clientX, e.clientY);
+    };
+
+    const preventNativeGesture = (e: Event) => {
+      if (e.cancelable) e.preventDefault();
+    };
+
+    stage.addEventListener('touchstart', onTouchStart, { passive: false });
+    stage.addEventListener('touchmove', onTouchMove, { passive: false });
+    stage.addEventListener('touchend', onTouchEnd, { passive: true });
+    stage.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    stage.addEventListener('dblclick', onDoubleClick);
+    root.addEventListener('gesturestart', preventNativeGesture, { passive: false });
+    root.addEventListener('gesturechange', preventNativeGesture, { passive: false });
+
+    return () => {
+      cancelMomentum();
+      window.clearTimeout(closeTimer);
+      img.removeEventListener('load', syncNatural);
+      stage.removeEventListener('touchstart', onTouchStart);
+      stage.removeEventListener('touchmove', onTouchMove);
+      stage.removeEventListener('touchend', onTouchEnd);
+      stage.removeEventListener('touchcancel', onTouchEnd);
+      stage.removeEventListener('wheel', onWheel);
+      stage.removeEventListener('dblclick', onDoubleClick);
+      root.removeEventListener('gesturestart', preventNativeGesture);
+      root.removeEventListener('gesturechange', preventNativeGesture);
+    };
+  }, [bad, media.width, media.height, src]);
+
+  return (
+    <div
+      ref={rootRef}
+      role="dialog"
+      aria-label="查看大图"
+      className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
+    >
+      <div className="relative z-10 flex justify-between items-center px-3 py-2 text-white">
+        <button type="button" aria-label="关闭大图" className="p-3" onClick={close}><X /></button>
+        <button type="button" aria-label="保存图片" className="p-3 disabled:opacity-50" disabled={saving || bad} onClick={() => void save()}>
+          {saving ? <Loader2 className="animate-spin" /> : <Download />}
+        </button>
+      </div>
+      <div ref={stageRef} className="flex-1 min-h-0 flex items-center justify-center overflow-hidden touch-none">
+        {bad ? (
+          <div className="text-slate-400 text-center">图片加载失败</div>
+        ) : (
+          <img
+            ref={imgRef}
+            src={src}
+            alt="聊天大图"
+            draggable={false}
+            onError={() => setBad(true)}
+            className="max-w-full max-h-full object-contain select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [transform-origin:center_center]"
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PhotoActionSheet({ action, ui, onQuote, close }: {
+  action: { type: 'remove' | 'menu'; media: ChatMedia; message?: ChatMessage };
+  ui: ChatMediaController;
+  onQuote: (message: ChatMessage) => void;
+  close: () => void;
+}) {
   const { type, media } = action;
-  const close = () => ui.setAction(null);
   const remove = type === 'remove', voice = media.kind === 'voice';
-  return createPortal(type === 'photo' ? <PhotoViewer media={media} close={close} /> : (
+  const { save, saving } = usePhotoSaver(media, ui.showError);
+  return (
     <div className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" onClick={close}>
       <div role="dialog" aria-label="附件操作" onClick={e => e.stopPropagation()}
         className="w-full max-w-lg p-3 pb-[max(env(safe-area-inset-bottom),14px)] text-[16px] text-white space-y-2">
         <div className="rounded-2xl overflow-hidden bg-[#2b2b36] text-center divide-y divide-white/10">
-          {action.type === 'menu' && <button type="button" className="w-full py-4" onClick={() => {
+          {action.type === 'menu' && action.message && <button type="button" className="w-full py-4" onClick={() => {
             close();
-            onQuote(action.message);
+            onQuote(action.message!);
           }}>引用</button>}
           {voice && <p className="p-3 text-xs text-slate-400">转写结果仅你可见</p>}
           {remove && <p className="p-3 text-xs text-slate-400">移除收藏后，聊天记录里的表情仍然保留。</p>}
@@ -258,10 +824,21 @@ export function MediaActions({ ui, onQuote }: { ui: ChatMediaController; onQuote
             onClick={() => void ui.perform(remove ? 'remove' : voice ? 'transcribe' : 'favorite', media)}>
             {remove ? '从表情中移除' : voice ? '转文字' : '添加到表情'}
           </button>
-          {!voice && !remove && <a className="block w-full py-4" href={attachmentUrl(media.id)}
-            download={'照片.' + media.mime.split('/')[1]}>保存图片</a>}
+          {!voice && !remove && <button type="button" className="block w-full py-4 disabled:opacity-50" disabled={saving}
+            onClick={() => void save()}>{saving ? '正在准备…' : '保存图片'}</button>}
         </div>
         <button type="button" onClick={close} className="w-full py-4 rounded-2xl bg-[#2b2b36]">取消</button>
       </div>
-    </div>), document.body);
+    </div>
+  );
+}
+
+export function MediaActions({ ui, onQuote }: { ui: ChatMediaController; onQuote: (message: ChatMessage) => void }) {
+  const action = ui.action;
+  if (!action) return null;
+  const close = () => ui.setAction(null);
+  if (action.type === 'photo') {
+    return createPortal(<PhotoViewer media={action.media} close={close} onError={ui.showError} />, document.body);
+  }
+  return createPortal(<PhotoActionSheet action={action} ui={ui} onQuote={onQuote} close={close} />, document.body);
 }
