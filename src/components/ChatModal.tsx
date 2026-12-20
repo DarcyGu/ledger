@@ -495,6 +495,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const previousScroll = useRef(0);
   const anchor = useRef<{ bubble: Element; offset: number; firstId: string; count: number } | null>(null);
   const justAnchoredHistoryRef = useRef(false);
+  const isTouchingRef = useRef(false);
   const hasOlder = startIndex > 0 || !!onLoadOlder;
 
   React.useLayoutEffect(() => {
@@ -561,12 +562,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     });
-    // Cancel active iOS WebKit kinetic inertia/bounce so newly prepended messages stay above the viewport.
-    const prevOverflowY = el.style.overflowY;
-    el.style.overflowY = 'hidden';
-    void el.offsetHeight;
-    el.scrollTop = targetTop;
-    el.style.overflowY = prevOverflowY;
+    // Cancel leftover kinetic inertia/bounce after finger release, but keep an active touch drag alive
+    // so the user can continue scrolling into newly loaded messages without lifting their finger.
+    if (isTouchingRef.current) {
+      el.scrollTop = targetTop;
+    } else {
+      const prevOverflowY = el.style.overflowY;
+      el.style.overflowY = 'hidden';
+      void el.offsetHeight;
+      el.scrollTop = targetTop;
+      el.style.overflowY = prevOverflowY;
+    }
     previousScroll.current = el.scrollTop;
     justAnchoredHistoryRef.current = true;
     handleScroll();
@@ -1234,6 +1240,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
       clearForcePinTimers();
       cancelManualMomentum();
       if (!loadingHistory.current) {
@@ -1325,8 +1332,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
     };
 
-    const onTouchEnd = () => finishDrag(false);
-    const onTouchCancel = () => finishDrag(true);
+    const onTouchEnd = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      finishDrag(false);
+    };
+    const onTouchCancel = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      finishDrag(true);
+    };
 
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
@@ -1354,6 +1367,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     return () => {
       cancelManualMomentum();
+      isTouchingRef.current = false;
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -1373,6 +1387,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       historyCooldownUntilRef.current = 0;
       anchor.current = null;
       justAnchoredHistoryRef.current = false;
+      isTouchingRef.current = false;
       setHistoryStatus('idle');
       prevPanelRef.current = null;
       prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
