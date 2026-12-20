@@ -35,8 +35,11 @@
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       const client = windows.find(w => new URL(w.url).origin === self.location.origin);
       if (client) {
-        await client.focus();
+        const focused = await client.focus().catch(() => null);
         client.postMessage({ type: 'open-chat' });
+        if (!focused && typeof self.clients.openWindow === 'function') {
+          await self.clients.openWindow('/#chat').catch(() => {});
+        }
       } else {
         await self.clients.openWindow('/#chat');
       }
