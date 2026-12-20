@@ -592,14 +592,19 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       const turn = { id: t.id, senderId: t.senderId, question: t.question, at: Date.parse(t.createdAt), quote };
       if (!t.asset) return turn;
       const cached = descriptions[t.asset.media.id];
-      const kind = t.asset.media.kind;
+      const kind = t.quote?.media?.kind ?? t.asset.media.kind;
       const label = mediaLabel[kind];
       let inlineData;
       if (!cached) {
         try { inlineData = await modelMedia(ctx.mediaStore ?? chatStore(), t.asset); }
         catch { return null; }
       }
-      if (t.isQuotedAsset) return { ...turn, attachment: { kind, inlineData, quoted: true } };
+      if (t.isQuotedAsset) {
+        if (cached) {
+          return { ...turn, quote: t.quote && { ...t.quote, text: t.quote.text + ' · ' + cached } };
+        }
+        return { ...turn, attachment: { kind, inlineData, quoted: true } };
+      }
       return { ...turn, question: [t.question, '[' + label + (cached ? ' · ' + cached : '') + ']'].filter(Boolean).join(' '),
         attachment: { kind, inlineData } };
     }));

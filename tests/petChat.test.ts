@@ -1445,3 +1445,35 @@ test('a batch binds each fact to its source and subject and handles same-topic d
   assert.deepEqual(replies.map(r => r!.facts.map(f => f.target)), [['me'], ['partner'], [], ['partner'], ['partner']]);
   assert.deepEqual(replies[2]!.forgetTopics, [{ topic: '事实:工作', target: 'me' }]);
 });
+
+test('bare quote @pet mentions instruct direct reply to quoted text, image/sticker, or voice messages', () => {
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const quote = {
+    id: 'msg-1', senderId: 'b', senderName: '小满', kind: 'user' as const,
+    createdAt: '2026-12-19T12:00:00.000Z', text: '[表情]',
+  };
+  const baseCtx: ChatContext = {
+    pet, day: '2026-12-19', question: '', quote, ids: ['a', 'b'], names: ['阿青', '小满'],
+    chat: [], bills: [[], []], memories: [[], []],
+  };
+
+  for (const question of ['', '  ', '？']) {
+    const req = petChatPrompt({ ...baseCtx, question }, Date.parse('2026-12-19T12:01:00.000Z'), undefined, true);
+    const data = JSON.parse(req.contents[0].parts[0].text);
+    assert.match(data.任务说明, /仅引用了这条消息并@你/);
+    assert.match(req.systemInstruction.parts[0].text, /没有额外文字/);
+    assert.match(req.systemInstruction.parts[0].text, /所引用的原消息/);
+  }
+
+  const withText = petChatPrompt({ ...baseCtx, question: '这是谁呀' });
+  assert.equal(JSON.parse(withText.contents[0].parts[0].text).任务说明, undefined);
+
+  const batchReq = petChatPrompt(baseCtx, Date.parse('2026-12-19T12:01:00.000Z'), [
+    { id: 'm1', senderId: 'a', question: '', at: 100, quote },
+    { id: 'm2', senderId: 'a', question: '看看这张', at: 101, quote },
+  ], true);
+  const batchData = JSON.parse(batchReq.contents[0].parts[0].text);
+  assert.match(batchData.待回复消息[0].任务说明, /仅引用了这条消息并@你/);
+  assert.equal(batchData.待回复消息[1].任务说明, undefined);
+});
+
