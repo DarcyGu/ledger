@@ -348,6 +348,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
+    let lastTouchEndTime = 0;
     let tapStart: { x: number; y: number; time: number; moved: boolean } | null = null;
 
     type Gesture =
@@ -549,7 +550,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
 
       if (e.touches.length !== 1) return;
       const t = e.touches[0];
-      if (tapStart && Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) > 8) {
+      if (tapStart && Math.hypot(t.clientX - tapStart.x, t.clientY - tapStart.y) > 12) {
         tapStart.moved = true;
       }
 
@@ -631,9 +632,11 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     const onTouchEnd = (e: TouchEvent) => {
       if (dismissing) return;
       const now = performance.now();
+      lastTouchEndTime = now;
 
       // Smoothly transition 2-finger pinch -> 1-finger pan without jumping.
       if (e.touches.length === 1 && gesture?.mode === 'pinch') {
+        lastTapTime = 0;
         const t = e.touches[0];
         const settledScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, state.scale));
         if (settledScale > 1.01) {
@@ -663,8 +666,8 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       // Double-tap focal zoom / reset.
       const tap = tapStart;
       tapStart = null;
-      if (tap && !tap.moved && now - tap.time < 280) {
-        if (now - lastTapTime < 300 && Math.hypot(tap.x - lastTapX, tap.y - lastTapY) < 30) {
+      if (current?.mode !== 'pinch' && tap && !tap.moved && now - tap.time < 300) {
+        if (lastTapTime && now - lastTapTime < 350 && Math.hypot(tap.x - lastTapX, tap.y - lastTapY) < 36) {
           lastTapTime = 0;
           if (state.scale > 1.05) {
             zoomToAt(1, tap.x, tap.y);
@@ -737,6 +740,8 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     };
 
     const onDoubleClick = (e: MouseEvent) => {
+      // Ignore synthetic dblclick emitted after a touch double-tap (which would immediately undo the zoom).
+      if (lastTouchEndTime && performance.now() - lastTouchEndTime < 600) return;
       if (state.scale > 1.05) zoomToAt(1, e.clientX, e.clientY);
       else zoomToAt(DOUBLE_TAP_SCALE, e.clientX, e.clientY);
     };
