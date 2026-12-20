@@ -609,7 +609,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isNearBottomRef.current = distanceFromBottom <= 4;
+    // Keep near-bottom intent true while a programmatic smooth scroll to bottom is in flight.
+    isNearBottomRef.current = Date.now() < smoothScrollUntilRef.current
+      ? true
+      : distanceFromBottom <= 4;
 
     const { pending, onReadThrough } = readRef.current;
     if (hasInitiallyScrolledRef.current && pending.length && onReadThrough && !document.hidden && !isClosingRef.current) {
@@ -693,12 +696,21 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     if (collapseAnchorRef.current?.active && Date.now() <= collapseAnchorRef.current.deadline) return;
-    const distanceFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+    const stayAtBottom = isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current;
+    const distanceFromBottom = stayAtBottom
+      ? 0
+      : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
     collapseAnchorRef.current = {
       distanceFromBottom,
       active: true,
       deadline: Date.now() + 900,
     };
+    if (stayAtBottom) {
+      smoothScrollUntilRef.current = 0;
+      isNearBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      previousScroll.current = el.scrollTop;
+    }
   };
 
   const stopMomentumAndScrollBottom = () => {
@@ -747,6 +759,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleInputBlur = () => {
     clearForcePinTimers();
+    const wasSmoothToBottom = Date.now() < smoothScrollUntilRef.current;
+    if (wasSmoothToBottom) {
+      smoothScrollUntilRef.current = 0;
+      isNearBottomRef.current = true;
+    }
+    if (!collapseAnchorRef.current?.active && (wasSmoothToBottom || isNearBottomRef.current)) {
+      scrollToBottom(false);
+      handleScroll();
+    }
   };
 
   useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
@@ -766,6 +787,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     clearForcePinTimers();
+    if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
     smoothScrollUntilRef.current = 0;
     feedTapStartRef.current = { x: e.clientX, y: e.clientY };
   };
@@ -1071,6 +1093,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onTouchStart = (e: TouchEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
         collapseAnchorRef.current = null;
@@ -1162,6 +1185,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
