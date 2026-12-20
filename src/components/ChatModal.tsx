@@ -269,7 +269,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     trackingCollapse?: boolean;
   } | null>(null);
   const viewportRef = useRef(viewport);
-  const keyboardGapRef = useRef(0);
+  viewportRef.current = viewport;
 
   const clearEnterInlineStyles = (el: HTMLElement) => {
     el.style.transform = '';
@@ -578,30 +578,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forcePinTimersRef = useRef<number[]>([]);
   const forcePinRafRef = useRef<number | null>(null);
   const manualMomentumRafRef = useRef<number | null>(null);
-  const gestureScrollRef = useRef<{
-    mode: 'idle' | 'dismiss-keyboard' | 'manual-scroll' | 'momentum';
-    pendingDeltaY: number;
-    pendingFlush: boolean;
-    virtualScrollTop: number;
-    velocityY: number;
-    lastMomentumTime: number;
-  }>({
-    mode: 'idle',
-    pendingDeltaY: 0,
-    pendingFlush: false,
-    virtualScrollTop: 0,
-    velocityY: 0,
-    lastMomentumTime: 0,
-  });
-  const scrollFrameRef = useRef<{
-    isApplying: boolean;
-    schedule: (() => void) | null;
-    syncViewport: (() => void) | null;
-  }>({
-    isApplying: false,
-    schedule: null,
-    syncViewport: null,
-  });
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
@@ -622,11 +598,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (manualMomentumRafRef.current !== null) {
       window.cancelAnimationFrame(manualMomentumRafRef.current);
       manualMomentumRafRef.current = null;
-    }
-    const gesture = gestureScrollRef.current;
-    if (gesture.mode === 'momentum') {
-      gesture.mode = 'idle';
-      gesture.velocityY = 0;
     }
   }, []);
 
@@ -754,10 +725,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       return false;
     }
     const target = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, anchor.distanceFromBottom);
-    gestureScrollRef.current.virtualScrollTop = target;
-    if (Math.abs(el.scrollTop - target) > 0.05) {
-      el.scrollTop = target;
-    }
+    el.scrollTop = target;
+    handleScroll();
     return true;
   };
 
@@ -769,7 +738,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     collapseAnchorRef.current = {
       distanceFromBottom,
       active: true,
-      deadline: Date.now() + 500,
+      deadline: Date.now() + 900,
     };
   };
 
@@ -789,10 +758,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forceScrollToBottom = () => {
     clearForcePinTimers();
     cancelManualMomentum();
-    gestureScrollRef.current.mode = 'idle';
-    gestureScrollRef.current.pendingDeltaY = 0;
-    gestureScrollRef.current.pendingFlush = false;
-    gestureScrollRef.current.velocityY = 0;
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
     isNearBottomRef.current = true;
@@ -903,8 +868,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
-      viewportRef.current = null;
-      keyboardGapRef.current = 0;
       setViewport(null);
       return;
     }
@@ -947,167 +910,73 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
 
     const vv = window.visualViewport;
+    if (!vv) return restoreRootScroll;
+
     const input = inputRef.current;
-    const section = sectionRef.current;
     let focused = !!input && document.activeElement === input;
     let collapseTimer: number | undefined;
     const endCollapse = () => {
       window.clearTimeout(collapseTimer);
       collapseTimer = undefined;
     };
-    let maxHeight = vv ? Math.max(window.innerHeight, vv.height) : window.innerHeight;
+    let maxHeight = Math.max(window.innerHeight, vv.height);
     let layoutWidth = window.innerWidth;
+    const section = sectionRef.current;
     let previous: ReturnType<typeof resolveChatViewport> | undefined;
-    let lastInlineTop = -1;
-    let lastInlineHeight = -1;
     let frame: number | undefined;
     let sampleUntil = 0;
 
-    // Single rAF step that updates viewport size, collapse anchoring, manual drag delta,
-    // and momentum together so scrollTop is written at most once per paint frame.
-    const applyUnifiedFrame = (now: number) => {
-      if (scrollFrameRef.current.isApplying) return false;
-      scrollFrameRef.current.isApplying = true;
-      let keepSampling = false;
-      let didUpdateScrollOrBounds = false;
-      let viewportFlagsChanged = false;
-      let nextViewport: ReturnType<typeof resolveChatViewport> | undefined;
+    const applyViewportFrame = () => {
+      if (vv.height <= 0) return;
+      // A rotation changes the layout width. Pinch zoom changes only vv.width.
+      if (Math.abs(window.innerWidth - layoutWidth) > 40) {
+        layoutWidth = window.innerWidth;
+        maxHeight = window.innerHeight;
+      }
+      maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
+      const next = resolveChatViewport({
+        layoutHeight: maxHeight, visibleHeight: vv.height, offsetTop: vv.offsetTop,
+        scale: vv.scale, focused, dismissing: collapseTimer !== undefined,
+      });
+      const { constrained, keyboardOpen, trackingCollapse, top, height } = next;
+      if (!trackingCollapse && collapseTimer !== undefined) endCollapse();
 
-      try {
-        let keyboardOpen = false;
-        let trackingCollapse = false;
+      const flagsChanged = keyboardOpen !== (previous?.keyboardOpen ?? false) ||
+        trackingCollapse !== (previous?.trackingCollapse ?? false);
+      const sizeChanged = height !== previous?.height || constrained !== previous?.constrained;
+      const moved = top !== previous?.top;
+      if (!sizeChanged && !moved && !flagsChanged) return;
+      previous = next;
 
-        if (vv && vv.height > 0) {
-          // A rotation changes the layout width. Pinch zoom changes only vv.width.
-          if (Math.abs(window.innerWidth - layoutWidth) > 40) {
-            layoutWidth = window.innerWidth;
-            maxHeight = window.innerHeight;
-          }
-          maxHeight = Math.max(maxHeight, window.innerHeight, vv.height);
-          keyboardGapRef.current = Math.max(0, maxHeight - vv.height);
-
-          const next = resolveChatViewport({
-            layoutHeight: maxHeight, visibleHeight: vv.height, offsetTop: vv.offsetTop,
-            scale: vv.scale, focused, dismissing: collapseTimer !== undefined,
-          });
-          keyboardOpen = next.keyboardOpen;
-          trackingCollapse = next.trackingCollapse;
-          if (!trackingCollapse && collapseTimer !== undefined) endCollapse();
-
-          const flagsChanged = keyboardOpen !== (previous?.keyboardOpen ?? false) ||
-            trackingCollapse !== (previous?.trackingCollapse ?? false);
-          const sizeChanged = next.height !== previous?.height || next.constrained !== previous?.constrained;
-          const moved = next.top !== previous?.top;
-
-          // Keep float precision for inline styles to eliminate 1px stair-stepping while sliding.
-          const rawTop = focused || next.constrained ? Math.max(0, vv.offsetTop) : 0;
-          const rawHeight = next.constrained ? vv.height : maxHeight;
-          if (section) {
-            if (lastInlineTop < 0 || Math.abs(rawTop - lastInlineTop) > 0.25) {
-              section.style.top = rawTop > 0.25 ? `${rawTop}px` : '';
-              lastInlineTop = rawTop;
-              didUpdateScrollOrBounds = true;
-            }
-            if (!next.constrained) {
-              if (lastInlineHeight >= 0) {
-                section.style.maxHeight = '';
-                lastInlineHeight = -1;
-                didUpdateScrollOrBounds = true;
-              }
-            } else if (lastInlineHeight < 0 || Math.abs(rawHeight - lastInlineHeight) > 0.25) {
-              section.style.maxHeight = `${rawHeight}px`;
-              lastInlineHeight = rawHeight;
-              didUpdateScrollOrBounds = true;
-            }
-          }
-
-          if (sizeChanged || moved || flagsChanged) {
-            previous = next;
-            viewportRef.current = next;
-            if (flagsChanged) {
-              viewportFlagsChanged = true;
-              nextViewport = next;
-            }
-          }
-        }
-
-        const el = scrollRef.current;
-        if (el) {
-          const gesture = gestureScrollRef.current;
-          const scrollHeight = el.scrollHeight;
-          const clientHeight = el.clientHeight;
-          const maxScroll = Math.max(0, scrollHeight - clientHeight);
-
-          if (gesture.mode === 'manual-scroll' || gesture.pendingDeltaY !== 0) {
-            if (gesture.pendingDeltaY !== 0) {
-              const nextTop = computeManualDragScrollTop(gesture.virtualScrollTop, gesture.pendingDeltaY, scrollHeight, clientHeight);
-              gesture.virtualScrollTop = nextTop;
-              gesture.pendingDeltaY = 0;
-              if (Math.abs(el.scrollTop - nextTop) > 0.05) {
-                el.scrollTop = nextTop;
-                didUpdateScrollOrBounds = true;
-              }
-            }
-            if (gesture.pendingFlush) {
-              gesture.pendingFlush = false;
-              if (gesture.mode === 'manual-scroll') {
-                gesture.mode = 'idle';
-                gesture.velocityY = 0;
-              }
-            }
-          } else if (gesture.mode === 'momentum') {
-            const dt = Math.min(32, Math.max(1, now - gesture.lastMomentumTime));
-            gesture.lastMomentumTime = now;
-            const nextTop = computeManualDragScrollTop(gesture.virtualScrollTop, gesture.velocityY * dt, scrollHeight, clientHeight);
-            const movedScroll = Math.abs(nextTop - gesture.virtualScrollTop) > 0.05;
-            gesture.virtualScrollTop = nextTop;
-            if (Math.abs(el.scrollTop - nextTop) > 0.05) {
-              el.scrollTop = nextTop;
-              didUpdateScrollOrBounds = true;
-            }
-            gesture.velocityY *= Math.pow(0.94, dt / 16);
-            if (!movedScroll || Math.abs(gesture.velocityY) < 0.02 || nextTop <= 0 || nextTop >= maxScroll) {
-              gesture.mode = 'idle';
-              gesture.velocityY = 0;
-            } else {
-              keepSampling = true;
-            }
-          } else if (collapseAnchorRef.current?.active) {
-            if (applyCollapseAnchor()) {
-              didUpdateScrollOrBounds = true;
-            }
-            if (!keyboardOpen && !trackingCollapse && keyboardGapRef.current <= 4) {
-              collapseAnchorRef.current = null;
-            }
-          } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
-            if (Math.abs(el.scrollTop - maxScroll) > 0.05) {
-              el.scrollTop = maxScroll;
-              gesture.virtualScrollTop = maxScroll;
-              didUpdateScrollOrBounds = true;
-            }
-          }
-
-          if (didUpdateScrollOrBounds) {
-            handleScroll();
-          }
-        }
-      } finally {
-        scrollFrameRef.current.isApplying = false;
+      // Reserve transform for horizontal page transitions. The top inset must
+      // follow the visible screen immediately, even while entering chat.
+      if (section) {
+        if (moved) section.style.top = top ? `${top}px` : '';
+        if (sizeChanged) section.style.maxHeight = constrained ? `${height}px` : '';
       }
 
-      if (viewportFlagsChanged && nextViewport) {
-        setViewport(nextViewport);
+      if (collapseAnchorRef.current?.active) {
+        applyCollapseAnchor();
+        if (!keyboardOpen && !trackingCollapse) {
+          collapseAnchorRef.current = null;
+        }
+      } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
+        scrollToBottom(false);
+        handleScroll();
       }
 
-      return keepSampling || now < sampleUntil || gestureScrollRef.current.pendingDeltaY !== 0;
+      viewportRef.current = next;
+      if (flagsChanged) setViewport(next);
     };
 
+    // Scroll and resize can arrive separately or omit an intermediate frame.
+    // Sample through the keyboard movement, then return to event-driven updates.
     const scheduleFrame = () => {
       if (frame !== undefined || document.hidden) return;
-      frame = window.requestAnimationFrame((now) => {
+      frame = window.requestAnimationFrame(() => {
         frame = undefined;
-        const keepGoing = applyUnifiedFrame(now);
-        if (keepGoing) scheduleFrame();
+        applyViewportFrame();
+        if (performance.now() < sampleUntil) scheduleFrame();
       });
     };
     const trackKeyboard = () => {
@@ -1127,7 +996,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         endCollapse();
         collapseTimer = window.setTimeout(() => {
           collapseTimer = undefined;
-          scheduleFrame();
+          applyViewportFrame();
         }, 450);
       }
       trackKeyboard();
@@ -1136,25 +1005,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (document.hidden) return;
       endCollapse();
       focused = !!input && document.activeElement === input;
-      applyUnifiedFrame(performance.now());
+      applyViewportFrame();
     };
-
-    scrollFrameRef.current.schedule = scheduleFrame;
-    scrollFrameRef.current.syncViewport = () => applyUnifiedFrame(performance.now());
-
-    applyUnifiedFrame(performance.now());
+    applyViewportFrame();
     input?.addEventListener('focus', onFocus);
     input?.addEventListener('blur', onBlur);
     window.addEventListener('pageshow', onResume);
     document.addEventListener('visibilitychange', onResume);
-    vv?.addEventListener('resize', scheduleFrame);
-    vv?.addEventListener('scroll', scheduleFrame);
+    vv.addEventListener('resize', scheduleFrame);
+    vv.addEventListener('scroll', scheduleFrame);
     window.addEventListener('resize', scheduleFrame);
     window.addEventListener('orientationchange', scheduleFrame);
-
     return () => {
-      scrollFrameRef.current.schedule = null;
-      scrollFrameRef.current.syncViewport = null;
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       if (section) {
         section.style.top = '';
@@ -1165,8 +1027,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       input?.removeEventListener('blur', onBlur);
       window.removeEventListener('pageshow', onResume);
       document.removeEventListener('visibilitychange', onResume);
-      vv?.removeEventListener('resize', scheduleFrame);
-      vv?.removeEventListener('scroll', scheduleFrame);
+      vv.removeEventListener('resize', scheduleFrame);
+      vv.removeEventListener('scroll', scheduleFrame);
       window.removeEventListener('resize', scheduleFrame);
       window.removeEventListener('orientationchange', scheduleFrame);
       restoreRootScroll();
@@ -1181,20 +1043,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const contentEl = contentRef.current;
     if (!scrollEl || !contentEl || typeof ResizeObserver === 'undefined') return;
     const keepPinned = () => {
-      if (scrollFrameRef.current.isApplying) return;
-      if (gestureScrollRef.current.mode === 'manual-scroll' || gestureScrollRef.current.mode === 'momentum') {
-        scrollFrameRef.current.schedule?.();
-        return;
-      }
-      if (collapseAnchorRef.current?.active) {
-        if (scrollFrameRef.current.syncViewport) {
-          scrollFrameRef.current.syncViewport();
-        } else {
-          applyCollapseAnchor();
-          handleScroll();
-        }
-        return;
-      }
+      if (applyCollapseAnchor()) return;
       if (hasInitiallyScrolledRef.current) {
         if (isNearBottomRef.current) scrollToBottom(false);
         handleScroll();
@@ -1207,7 +1056,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   }, [isOpen]);
 
   // Non-passive scroll-area listeners: block finger-scroll while the keyboard is closing so messages
-  // glide down with it, then seamlessly hand off to 1:1 rAF-batched manual scrolling if the finger stays down.
+  // glide down with it, then seamlessly hand off to 1:1 manual scrolling if the finger stays down.
   useEffect(() => {
     if (!isOpen) return;
     const el = scrollRef.current;
@@ -1218,7 +1067,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       startY: number;
       lastY: number;
       lastTime: number;
-      lastMoveTime: number;
       velocityY: number;
       mode: 'undecided' | 'dismiss-keyboard' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
@@ -1231,25 +1079,37 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
       return Boolean(
         viewportRef.current?.keyboardOpen ||
-        (viewportRef.current?.trackingCollapse && keyboardGapRef.current > 12) ||
-        (collapseAnchorRef.current?.active && keyboardGapRef.current > 12),
+        viewportRef.current?.trackingCollapse ||
+        collapseAnchorRef.current?.active,
       );
     };
 
-    const scheduleUnifiedFrame = () => {
-      scrollFrameRef.current.schedule?.();
+    const startManualMomentum = (initialVelocityY: number) => {
+      cancelManualMomentum();
+      let velocityY = initialVelocityY;
+      let lastFrame = performance.now();
+      const step = (now: number) => {
+        const dt = Math.min(32, Math.max(1, now - lastFrame));
+        lastFrame = now;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        const nextTop = computeManualDragScrollTop(el.scrollTop, velocityY * dt, el.scrollHeight, el.clientHeight);
+        const moved = Math.abs(nextTop - el.scrollTop) > 0.25;
+        el.scrollTop = nextTop;
+        handleScroll();
+        velocityY *= Math.pow(0.94, dt / 16);
+        if (!moved || Math.abs(velocityY) < 0.02 || nextTop <= 0 || nextTop >= maxScroll) {
+          manualMomentumRafRef.current = null;
+          return;
+        }
+        manualMomentumRafRef.current = window.requestAnimationFrame(step);
+      };
+      manualMomentumRafRef.current = window.requestAnimationFrame(step);
     };
 
     const onTouchStart = (e: TouchEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
-      const gesture = gestureScrollRef.current;
-      gesture.pendingDeltaY = 0;
-      gesture.pendingFlush = false;
-      if (gesture.mode !== 'dismiss-keyboard') {
-        gesture.mode = 'idle';
-      }
-      if (!viewportRef.current?.keyboardOpen && (!viewportRef.current?.trackingCollapse || keyboardGapRef.current <= 12)) {
+      if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
         collapseAnchorRef.current = null;
       }
       if (e.touches.length !== 1) {
@@ -1257,13 +1117,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         return;
       }
       const t = e.touches[0];
-      const now = performance.now();
       drag = {
         startX: t.clientX,
         startY: t.clientY,
         lastY: t.clientY,
-        lastTime: now,
-        lastMoveTime: now,
+        lastTime: performance.now(),
         velocityY: 0,
         mode: 'undecided',
       };
@@ -1277,7 +1135,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       const dy = t.clientY - drag.startY;
       const deltaY = t.clientY - drag.lastY;
       const dt = Math.max(1, now - drag.lastTime);
-      const gesture = gestureScrollRef.current;
 
       if (drag.mode === 'undecided') {
         if (dx > 8 && dx > Math.abs(dy) * 1.35) {
@@ -1288,18 +1145,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
         if (isCollapseActive()) {
           drag.mode = 'dismiss-keyboard';
-          gesture.mode = 'dismiss-keyboard';
-          gesture.pendingDeltaY = 0;
           drag.lastY = t.clientY;
           drag.lastTime = now;
-          drag.lastMoveTime = now;
           drag.velocityY = 0;
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
-          scheduleUnifiedFrame();
         } else {
           drag.mode = 'scroll';
-          gesture.mode = 'idle';
           dismissComposerFocus(false);
         }
         return;
@@ -1308,65 +1160,36 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (drag.mode === 'dismiss-keyboard') {
         if (e.cancelable) e.preventDefault();
         if (!isCollapseActive()) {
-          // Keyboard has effectively collapsed while finger is still down: snap to the final
-          // anchored float position once, then hand off deltaY cleanly to the single rAF loop.
-          if (collapseAnchorRef.current?.active) {
-            gesture.virtualScrollTop = computeAnchoredScrollTop(
-              el.scrollHeight,
-              el.clientHeight,
-              collapseAnchorRef.current.distanceFromBottom,
-            );
-            collapseAnchorRef.current = null;
-          } else {
-            gesture.virtualScrollTop = el.scrollTop;
-          }
+          // Keyboard has finished collapsing while finger is still down: take over 1:1 scrolling seamlessly.
           drag.mode = 'manual-scroll';
-          gesture.mode = 'manual-scroll';
-          gesture.pendingDeltaY += deltaY;
-          const instantV = Math.max(-3, Math.min(3, deltaY / dt));
-          drag.velocityY = instantV;
-          scheduleUnifiedFrame();
+          collapseAnchorRef.current = null;
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
         } else {
           drag.velocityY = 0;
         }
         drag.lastY = t.clientY;
         drag.lastTime = now;
-        drag.lastMoveTime = now;
         return;
       }
 
       if (drag.mode === 'manual-scroll') {
         if (e.cancelable) e.preventDefault();
-        gesture.pendingDeltaY += deltaY;
-        const instantV = Math.max(-3, Math.min(3, deltaY / dt));
-        const alpha = Math.min(1, dt / 18);
-        drag.velocityY = drag.velocityY * (1 - alpha) + instantV * alpha;
+        el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+        handleScroll();
+        const instantV = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        drag.velocityY = drag.velocityY * 0.4 + instantV * 0.6;
         drag.lastY = t.clientY;
         drag.lastTime = now;
-        drag.lastMoveTime = now;
-        scheduleUnifiedFrame();
       }
     };
 
     const finishDrag = (cancelled: boolean) => {
       const finished = drag;
       drag = null;
-      const gesture = gestureScrollRef.current;
-      const now = performance.now();
-      const stalled = !finished || now - finished.lastMoveTime > 80;
-      if (!cancelled && finished?.mode === 'manual-scroll' && !stalled && Math.abs(finished.velocityY) > 0.12) {
-        gesture.pendingFlush = false;
-        gesture.mode = 'momentum';
-        gesture.velocityY = finished.velocityY;
-        gesture.lastMomentumTime = now;
-        scheduleUnifiedFrame();
-      } else if (gesture.pendingDeltaY !== 0) {
-        gesture.pendingFlush = true;
-        scheduleUnifiedFrame();
-      } else if (gesture.mode === 'manual-scroll' || gesture.mode === 'dismiss-keyboard') {
-        gesture.pendingFlush = false;
-        gesture.mode = 'idle';
-        gesture.velocityY = 0;
+      if (!cancelled && finished?.mode === 'manual-scroll' && Math.abs(finished.velocityY) > 0.15) {
+        startManualMomentum(finished.velocityY);
       }
     };
 
@@ -1376,13 +1199,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
-      gestureScrollRef.current.mode = 'idle';
-      gestureScrollRef.current.pendingDeltaY = 0;
-      gestureScrollRef.current.pendingFlush = false;
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
-        scheduleUnifiedFrame();
       } else {
         dismissComposerFocus(false);
       }
@@ -1396,9 +1215,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     return () => {
       cancelManualMomentum();
-      gestureScrollRef.current.mode = 'idle';
-      gestureScrollRef.current.pendingDeltaY = 0;
-      gestureScrollRef.current.pendingFlush = false;
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -1466,21 +1282,32 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       prevKeyboardOpenRef.current = false;
       feedTapStartRef.current = null;
       collapseAnchorRef.current = null;
-      gestureScrollRef.current.mode = 'idle';
-      gestureScrollRef.current.pendingDeltaY = 0;
-      gestureScrollRef.current.pendingFlush = false;
-      gestureScrollRef.current.velocityY = 0;
       clearForcePinTimers();
       return;
     }
     const keyboardOpen = Boolean(viewport?.keyboardOpen);
+    const trackingCollapse = Boolean(viewport?.trackingCollapse);
     const keyboardJustOpened = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
     prevKeyboardOpenRef.current = keyboardOpen;
 
     if (keyboardJustOpened) {
       forceScrollToBottom();
+      return;
     }
-  }, [isOpen, viewport?.keyboardOpen, clearForcePinTimers]);
+    if (collapseAnchorRef.current?.active) {
+      applyCollapseAnchor();
+      if (!keyboardOpen && !trackingCollapse) {
+        collapseAnchorRef.current = null;
+      }
+      return;
+    }
+    if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
+    const raf = window.requestAnimationFrame(() => {
+      scrollToBottom(false);
+      handleScroll();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
