@@ -578,6 +578,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forcePinTimersRef = useRef<number[]>([]);
   const forcePinRafRef = useRef<number | null>(null);
   const manualMomentumRafRef = useRef<number | null>(null);
+  const smoothScrollUntilRef = useRef(0);
+  const prevPanelRef = useRef<typeof media.panel>(null);
+  const prevMsgMetaRef = useRef<{ count: number; lastId?: string; hasPreview: boolean }>({
+    count: 0,
+    lastId: undefined,
+    hasPreview: false,
+  });
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
@@ -625,9 +632,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     if (smooth) {
+      smoothScrollUntilRef.current = Date.now() + 550;
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     } else {
+      smoothScrollUntilRef.current = 0;
       el.scrollTop = el.scrollHeight;
+      previousScroll.current = el.scrollTop;
     }
   };
 
@@ -691,6 +701,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const handleJumpToFirstUnread = () => {
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
     const index = visibleMessages.findIndex(m => m.id === firstUnreadId);
@@ -702,6 +713,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!below.length) return;
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     const firstUnreadId = below[0].id;
     jumpBelowRef.current = firstUnreadId;
     hasReachedUnreadRef.current = true;
@@ -758,10 +770,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forceScrollToBottom = () => {
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
     isNearBottomRef.current = true;
     stopMomentumAndScrollBottom();
+    if (scrollRef.current) previousScroll.current = scrollRef.current.scrollTop;
     handleScroll();
     // Re-pin across iOS/Android keyboard slide-up frames until the user scrolls or blurs.
     forcePinRafRef.current = window.requestAnimationFrame(() => {
@@ -805,6 +819,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     clearForcePinTimers();
+    smoothScrollUntilRef.current = 0;
     feedTapStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
@@ -960,7 +975,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         if (!keyboardOpen && !trackingCollapse) {
           collapseAnchorRef.current = null;
         }
-      } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
+      } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
         scrollToBottom(false);
         handleScroll();
       }
@@ -1045,7 +1060,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const keepPinned = () => {
       if (applyCollapseAnchor()) return;
       if (hasInitiallyScrolledRef.current) {
-        if (isNearBottomRef.current) scrollToBottom(false);
+        if (isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) scrollToBottom(false);
         handleScroll();
       }
     };
@@ -1109,6 +1124,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onTouchStart = (e: TouchEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      smoothScrollUntilRef.current = 0;
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
         collapseAnchorRef.current = null;
       }
@@ -1199,6 +1215,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      smoothScrollUntilRef.current = 0;
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
@@ -1228,11 +1245,21 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       hasInitiallyScrolledRef.current = false;
       jumpBelowRef.current = null;
       hasReachedUnreadRef.current = false;
+      smoothScrollUntilRef.current = 0;
+      prevPanelRef.current = null;
+      prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
       setShowJumpToUnread(false);
       return;
     }
     const el = scrollRef.current;
     if (!el) return;
+
+    const lastMsgId = messages[messages.length - 1]?.id;
+    const hasPreview = Boolean(preview);
+    const prevPanel = prevPanelRef.current;
+    prevPanelRef.current = media.panel;
+    const prevMeta = prevMsgMetaRef.current;
+    prevMsgMetaRef.current = { count: messages.length, lastId: lastMsgId, hasPreview };
 
     if (!hasInitiallyScrolledRef.current) {
       if (isLoading) return;
@@ -1256,23 +1283,41 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       };
     }
 
+    const panelJustOpened = prevPanel !== media.panel && (media.panel === 'plus' || media.panel === 'stickers');
+    if (panelJustOpened) {
+      // Match keyboard open behavior: snap straight to the bottom even if scrolled far up.
+      forceScrollToBottom();
+      return;
+    }
+
     if (jumpBelowRef.current && jumpBelowRef.current === firstUnreadId) {
       jumpBelowRef.current = null;
+      smoothScrollUntilRef.current = 0;
       scrollToFirstUnread(!prefersReducedMotion);
       handleScroll();
       return;
     }
-    if (isNearBottomRef.current) {
+
+    const messageAdded =
+      (lastMsgId !== prevMeta.lastId && messages.length >= prevMeta.count) ||
+      (hasPreview && !prevMeta.hasPreview);
+    const inSmoothWindow = Date.now() < smoothScrollUntilRef.current;
+
+    if (messageAdded && (isNearBottomRef.current || inSmoothWindow)) {
+      scrollToBottom(!prefersReducedMotion);
+      return;
+    }
+    if (isNearBottomRef.current && !inSmoothWindow) {
       scrollToBottom(false);
       handleScroll();
       const timer = window.setTimeout(() => {
-        if (isNearBottomRef.current) {
+        if (isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
           scrollToBottom(false);
           handleScroll();
         }
       }, 40);
       return () => window.clearTimeout(timer);
-    } else {
+    } else if (!inSmoothWindow) {
       handleScroll();
     }
   }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
@@ -1301,8 +1346,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
       return;
     }
-    if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
+    if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current) return;
     const raf = window.requestAnimationFrame(() => {
+      if (Date.now() < smoothScrollUntilRef.current) return;
       scrollToBottom(false);
       handleScroll();
     });
@@ -1350,6 +1396,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (index < 0) return false;
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     dismissComposerFocus();
     isNearBottomRef.current = false;
     if (index < startIndex) flushSync(() => setWindowStart(Math.max(0, index - 4)));
@@ -1357,8 +1404,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const row = document.getElementById('chat-msg-' + id);
     if (!el || !row) return false;
     const rect = row.getBoundingClientRect();
-    el.scrollTop += rect.top - el.getBoundingClientRect().top - Math.max(10, (el.clientHeight - rect.height) / 2);
-    previousScroll.current = el.scrollTop;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const targetTop = Math.min(
+      maxScroll,
+      Math.max(0, el.scrollTop + rect.top - el.getBoundingClientRect().top - Math.max(10, (el.clientHeight - rect.height) / 2)),
+    );
+    el.scrollTo({ top: targetTop, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+    previousScroll.current = targetTop;
     if (!prefersReducedMotion) row.animate?.([
       { backgroundColor: 'rgb(52 211 153 / 0.22)' }, { backgroundColor: 'transparent' },
     ], { duration: 1100 });
@@ -1666,7 +1718,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     : null}
                 </div>
               )}
-              {quote && <div className="flex items-center gap-2 bg-white/[.06] rounded-xl pl-3 pr-1 py-1.5 text-[13px] text-slate-400">
+              {quote && <div
+                onPointerDown={e => e.preventDefault()}
+                onMouseDown={e => e.preventDefault()}
+                className="flex items-center gap-2 bg-white/[.06] rounded-xl pl-3 pr-1 py-1.5 text-[13px] text-slate-400">
                 <div className="flex items-center gap-2 min-w-0 flex-1 border-l-2 border-emerald-400/80 pl-2">
                   <QuoteSnippet quote={quote} />
                 </div>
