@@ -252,6 +252,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const edgeHitRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -636,15 +637,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return true;
   };
 
-  const captureCollapseAnchor = () => {
+  const captureCollapseAnchor = (panelCollapse = false) => {
     const el = scrollRef.current;
-    if (!el || scroll.current?.jumping || !viewportRef.current?.keyboardOpen) return;
+    if (!el || scroll.current?.jumping || (!panelCollapse && !viewportRef.current?.keyboardOpen)) return;
     if (collapseAnchorRef.current && Date.now() <= collapseAnchorRef.current.deadline) return;
     collapseAnchorRef.current = {
-      distanceFromBottom: scroll.current?.following
+      distanceFromBottom: panelCollapse || scroll.current?.following
         ? 0 : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight),
       active: true,
-      deadline: Date.now() + 900,
+      deadline: Date.now() + (panelCollapse ? 250 : 900),
     };
     applyCollapseAnchor();
   };
@@ -868,12 +869,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
   }, [isOpen]);
 
-  // Non-passive scroll-area listeners: block finger-scroll while the keyboard is closing so messages
-  // glide down with it, then seamlessly hand off to 1:1 manual scrolling if the finger stays down.
+  // Preserve the drag and momentum while the composer collapses.
   useEffect(() => {
     if (!isOpen) return;
     const el = scrollRef.current;
     if (!el) return;
+    const edgeHit = edgeHitRef.current;
+    if (!edgeHit) return;
+    let edgeQuietTimer: number | null = null;
+    const exposeEdgeWhileScrolling = () => { // Keep edge gestures outside the moving native scroller.
+      edgeHit.style.pointerEvents = 'auto';
+      if (edgeQuietTimer !== null) window.clearTimeout(edgeQuietTimer);
+      edgeQuietTimer = window.setTimeout(() => {
+        edgeHit.style.pointerEvents = 'none';
+        edgeQuietTimer = null;
+        }, 160);
+    };
 
     type DragState = {
       startX: number;
@@ -881,7 +892,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       lastY: number;
       lastTime: number;
       velocityY: number;
-      mode: 'undecided' | 'dismiss-keyboard' | 'dismiss-panel' | 'manual-scroll' | 'scroll' | 'horizontal';
+      mode: 'undecided' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
     let drag: DragState | null = null;
 
@@ -897,6 +908,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       );
     };
 
+    const dragBy = (deltaY: number) => {
+      const anchor = collapseAnchorRef.current;
+      if (anchor?.active && Date.now() <= anchor.deadline) {
+        const max = Math.max(0, el.scrollHeight - el.clientHeight);
+        const distance = Math.max(0, Math.min(max, anchor.distanceFromBottom + deltaY));
+        const moved = Math.abs(distance - anchor.distanceFromBottom) > 0.25;
+        anchor.distanceFromBottom = distance;
+        applyCollapseAnchor();
+        return moved;
+      }
+      collapseAnchorRef.current = null;
+      const top = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+      const moved = Math.abs(top - el.scrollTop) > 0.25;
+      el.scrollTop = top;
+      scroll.current?.scrolled();
+      return moved;
+      };
+
     const startManualMomentum = (initialVelocityY: number) => {
       cancelManualMomentum();
       let velocityY = initialVelocityY;
@@ -905,10 +934,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         const dt = Math.min(32, Math.max(1, now - lastFrame));
         lastFrame = now;
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-        const nextTop = computeManualDragScrollTop(el.scrollTop, velocityY * dt, el.scrollHeight, el.clientHeight);
-        const moved = Math.abs(nextTop - el.scrollTop) > 0.25;
-        el.scrollTop = nextTop;
-        scroll.current?.scrolled();
+        const moved = dragBy(velocityY * dt);
+        const nextTop = el.scrollTop;
         velocityY *= Math.pow(0.94, dt / 16);
         if (!moved || Math.abs(velocityY) < 0.02 || nextTop <= 0 || nextTop >= maxScroll) {
           manualMomentumRafRef.current = null;
@@ -922,6 +949,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onTouchStart = (e: TouchEvent) => {
       scroll.current?.touch(true);
       cancelManualMomentum();
+      if (e.currentTarget === edgeHit) {
+        const top = el.scrollTop;
+        const overflow = el.style.overflowY;
+        el.style.overflowY = 'hidden';
+        void el.offsetHeight;
+        el.style.overflowY = overflow;
+        el.scrollTop = top;
+      }
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
         collapseAnchorRef.current = null;
       }
@@ -957,22 +992,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
         const panel = prevPanelRef.current;
-        if (dy < 0 && (panel === 'plus' || panel === 'stickers') &&
+        if ((panel === 'plus' || panel === 'stickers') &&
             el.scrollHeight - el.clientHeight - el.scrollTop <= 4) {
-          // At the end of the feed an upward flick only dismisses the tray.
-          // Letting it fling against a shrinking scroll range can bounce into history.
-          drag.mode = 'dismiss-panel';
+          // Anchor to the tray, then keep the same drag through its collapse.
+          captureCollapseAnchor(true);
+          drag.mode = 'manual-scroll';
+          dragBy(deltaY);
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
           if (e.cancelable) e.preventDefault();
           dismissMediaPanel();
           return;
         }
-        if (isCollapseActive()) {
-          drag.mode = 'dismiss-keyboard';
+        if (isCollapseActive() || e.currentTarget === edgeHit) {
+          dismissComposerFocus(isCollapseActive());
+          if (e.currentTarget === edgeHit) scroll.current?.userInput(dy > 0);
+          drag.mode = 'manual-scroll';
+          dragBy(deltaY);
           drag.lastY = t.clientY;
           drag.lastTime = now;
-          drag.velocityY = 0;
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
           if (e.cancelable) e.preventDefault();
-          dismissComposerFocus(true);
         } else {
           drag.mode = 'scroll';
           scroll.current?.userInput(dy > 0);
@@ -984,32 +1025,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
 
       if (drag.mode === 'scroll') return;
-      if (drag.mode === 'dismiss-panel') {
-        if (e.cancelable) e.preventDefault();
-        return;
-      }
 
-      if (drag.mode === 'dismiss-keyboard') {
-        if (e.cancelable) e.preventDefault();
-        if (!isCollapseActive()) {
-          // Keyboard has finished collapsing while finger is still down: take over 1:1 scrolling seamlessly.
-          drag.mode = 'manual-scroll';
-          collapseAnchorRef.current = null;
-          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
-          scroll.current?.scrolled();
-          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
-        } else {
-          drag.velocityY = 0;
-        }
-        drag.lastY = t.clientY;
-        drag.lastTime = now;
-        return;
-      }
 
       if (drag.mode === 'manual-scroll') {
         if (e.cancelable) e.preventDefault();
-        el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
-        scroll.current?.scrolled();
+        dragBy(deltaY);
         const instantV = Math.max(-2.5, Math.min(2.5, deltaY / dt));
         drag.velocityY = drag.velocityY * 0.4 + instantV * 0.6;
         drag.lastY = t.clientY;
@@ -1046,6 +1066,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchEnd, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('scroll', exposeEdgeWhileScrolling, { passive: true });
+    edgeHit.addEventListener('touchstart', onTouchStart, { passive: true });
+    edgeHit.addEventListener('touchmove', onTouchMove, { passive: false });
+    edgeHit.addEventListener('touchend', onTouchEnd, { passive: true });
+    edgeHit.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     return () => {
       cancelManualMomentum();
@@ -1054,6 +1079,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('scroll', exposeEdgeWhileScrolling);
+      edgeHit.removeEventListener('touchstart', onTouchStart);
+      edgeHit.removeEventListener('touchmove', onTouchMove);
+      edgeHit.removeEventListener('touchend', onTouchEnd);
+      edgeHit.removeEventListener('touchcancel', onTouchEnd);
+      if (edgeQuietTimer !== null) window.clearTimeout(edgeQuietTimer);
+      edgeHit.style.pointerEvents = 'none';
     };
   }, [isOpen, cancelManualMomentum]);
 
@@ -1235,16 +1267,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
           {/* Messages Feed */}
           <div className="relative flex-1 min-h-0">
+            <div ref={edgeHitRef} aria-hidden="true" className="absolute inset-y-0 left-0 z-10 w-6" style={{ pointerEvents: 'none', touchAction: 'none' }} />
             <div
               ref={scrollRef}
               data-chat-feed
               onScroll={event => {
                 const feed = event.currentTarget;
-                const top = feed.scrollTop;
-                // Opening a panel also scrolls the pinned feed to its new bottom.
-                if (media.panel && top !== previousScroll.current && feed.scrollHeight - feed.clientHeight - top > 4) {
-                  dismissMediaPanel();
-                }
+                const top = feed.scrollTop; // Scroll events can be residual momentum or layout and must not dismiss the panel.
                 if (historyStatus === 'idle' && hasInitiallyScrolledRef.current &&
                     shouldPrefetchHistory(feed, previousScroll.current)) loadOlder();
                 previousScroll.current = top;
@@ -1254,6 +1283,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
                   scroll.current?.userInput(['ArrowUp', 'PageUp', 'Home'].includes(event.key));
                   cancelManualMomentum();
+                  dismissMediaPanel();
                 }
               }}
               onPointerDown={handleFeedPointerDown}
