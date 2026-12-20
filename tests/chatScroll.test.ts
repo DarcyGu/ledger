@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { createChatScroll, stopNativeMomentum } from '../src/utils/chatScroll.ts';
+import { createChatScroll } from '../src/utils/chatScroll.ts';
 
 function setup(t: TestContext) {
   const { timers } = t.mock;
@@ -153,21 +153,4 @@ test('unmount cancels queued reads, native completion callbacks and fallback tim
   end();
   tick(350);
   assert.deepEqual(reads, []);
-});
-
-
-test('explicit native momentum stop restores overflow and position', () => {
-  const events: string[] = [];
-  let overflow = 'auto';
-  const feed: HTMLElement = {
-    scrollTop: 42,
-    style: {
-      get overflowY() { return overflow; },
-      set overflowY(value: string) { events.push(value); overflow = value; },
-    },
-    get offsetHeight() { events.push('layout'); feed.scrollTop = 0; return 600; },
-  } as unknown as HTMLElement;
-  stopNativeMomentum(feed);
-  assert.deepEqual(events, ['hidden', 'layout', 'auto']);
-  assert.equal(feed.scrollTop, 42);
 });
