@@ -1,7 +1,7 @@
 import { MediaActions, MediaBubble, useChatMedia } from './ChatMedia';
 import { MentionAvatar, MessagePress, QuotedMessage, QuoteSnippet } from './ChatQuote';
 import { makeChatQuote } from '../utils/chatQuote';
-import { createChatScroll } from '../utils/chatScroll';
+import { createChatScroll, stopNativeMomentum } from '../utils/chatScroll';
 import { observeChatViewport, type ChatViewport } from '../utils/chatViewport';
 import { MediaComposer } from './MediaComposer';
 import { createHistoryBuffer, shouldPrefetchHistory, type HistoryStatus, type ApplyHistoryPage } from '../utils/chatHistoryBuffer';
@@ -653,6 +653,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forceScrollToBottom = () => {
     historyBuffer.current?.pause();
     cancelManualMomentum();
+    scroll.current?.interrupt();
+    if (scrollRef.current) stopNativeMomentum(scrollRef.current);
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
     scroll.current?.followLatest(true);

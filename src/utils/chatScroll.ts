@@ -1,3 +1,13 @@
+// Break native deceleration without replacing normal scrolling.
+export function stopNativeMomentum(feed: HTMLElement): void {
+  const top = feed.scrollTop;
+  const overflow = feed.style.overflowY;
+  feed.style.overflowY = 'hidden';
+  void feed.offsetHeight;
+  feed.style.overflowY = overflow;
+  feed.scrollTop = top;
+}
+
 // Keep the intent to follow the conversation separate from what is already
 // visible. During a native smooth scroll the two can differ for many frames.
 type Motion = {
