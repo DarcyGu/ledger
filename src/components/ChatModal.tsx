@@ -1212,6 +1212,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       );
     };
 
+    const applyManualDelta = (deltaY: number) => {
+      const scrollHeight = el.scrollHeight;
+      const clientHeight = el.clientHeight;
+      const nextTop = computeManualDragScrollTop(el.scrollTop, deltaY, scrollHeight, clientHeight);
+      isNearBottomRef.current = scrollHeight - nextTop - clientHeight <= 4;
+      if (Math.abs(nextTop - el.scrollTop) > 0.25) {
+        el.scrollTop = nextTop;
+        return { moved: true, nextTop, maxScroll: Math.max(0, scrollHeight - clientHeight) };
+      }
+      return { moved: false, nextTop, maxScroll: Math.max(0, scrollHeight - clientHeight) };
+    };
+
     const startManualMomentum = (initialVelocityY: number) => {
       cancelManualMomentum();
       let velocityY = initialVelocityY;
@@ -1219,11 +1231,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       const step = (now: number) => {
         const dt = Math.min(32, Math.max(1, now - lastFrame));
         lastFrame = now;
-        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-        const nextTop = computeManualDragScrollTop(el.scrollTop, velocityY * dt, el.scrollHeight, el.clientHeight);
-        const moved = Math.abs(nextTop - el.scrollTop) > 0.25;
-        el.scrollTop = nextTop;
-        handleScroll();
+        const { moved, nextTop, maxScroll } = applyManualDelta(velocityY * dt);
         velocityY *= Math.pow(0.95, dt / 16);
         if (!moved || Math.abs(velocityY) < 0.02 || nextTop <= 0 || nextTop >= maxScroll) {
           manualMomentumRafRef.current = null;
@@ -1288,8 +1296,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           drag.mode = 'manual-scroll';
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(false);
-          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
-          handleScroll();
+          applyManualDelta(deltaY);
           drag.velocityY = Math.max(-3.5, Math.min(3.5, deltaY / dt));
           drag.lastY = t.clientY;
           drag.lastTime = now;
@@ -1303,8 +1310,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           // Keyboard has finished collapsing while finger is still down: take over 1:1 scrolling seamlessly.
           drag.mode = 'manual-scroll';
           collapseAnchorRef.current = null;
-          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
-          handleScroll();
+          applyManualDelta(deltaY);
           drag.velocityY = Math.max(-3.5, Math.min(3.5, deltaY / dt));
         } else {
           drag.velocityY = 0;
@@ -1316,8 +1322,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
       if (drag.mode === 'manual-scroll') {
         if (e.cancelable) e.preventDefault();
-        el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
-        handleScroll();
+        applyManualDelta(deltaY);
         const instantV = Math.max(-3.5, Math.min(3.5, deltaY / dt));
         drag.velocityY = drag.velocityY * 0.35 + instantV * 0.65;
         drag.lastY = t.clientY;
