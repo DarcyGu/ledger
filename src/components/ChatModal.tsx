@@ -1422,7 +1422,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   return (
     <section
       ref={sectionRef}
-      className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-clip"
+      className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-clip select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
       data-private="chat"
       aria-label={`与 ${partner.username} 聊天`}
     >
@@ -1752,7 +1752,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   }}
                   placeholder="发消息..."
                   aria-label="聊天消息输入框"
-                  className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                  className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 select-text [-webkit-user-select:text] focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                 />
 
               </MediaComposer>
