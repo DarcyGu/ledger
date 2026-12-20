@@ -349,7 +349,14 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     let lastTapX = 0;
     let lastTapY = 0;
     let lastTouchEndTime = 0;
+    let singleTapTimer = 0;
     let tapStart: { x: number; y: number; time: number; moved: boolean } | null = null;
+    const clearSingleTap = () => {
+      if (singleTapTimer) {
+        window.clearTimeout(singleTapTimer);
+        singleTapTimer = 0;
+      }
+    };
 
     type Gesture =
       | {
@@ -483,6 +490,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     const onTouchStart = (e: TouchEvent) => {
       if (dismissing) return;
       cancelMomentum();
+      clearSingleTap();
       if (e.touches.length === 2) {
         if (e.cancelable) e.preventDefault();
         startPinch(e.touches[0], e.touches[1]);
@@ -663,12 +671,13 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       const current = gesture;
       gesture = null;
 
-      // Double-tap focal zoom / reset.
+      // Single-tap anywhere closes (after double-tap window); double-tap zooms/resets.
       const tap = tapStart;
       tapStart = null;
       if (current?.mode !== 'pinch' && tap && !tap.moved && now - tap.time < 300) {
-        if (lastTapTime && now - lastTapTime < 350 && Math.hypot(tap.x - lastTapX, tap.y - lastTapY) < 36) {
+        if (lastTapTime && now - lastTapTime < 300 && Math.hypot(tap.x - lastTapX, tap.y - lastTapY) < 36) {
           lastTapTime = 0;
+          clearSingleTap();
           if (state.scale > 1.05) {
             zoomToAt(1, tap.x, tap.y);
           } else {
@@ -679,6 +688,12 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
         lastTapTime = now;
         lastTapX = tap.x;
         lastTapY = tap.y;
+        clearSingleTap();
+        singleTapTimer = window.setTimeout(() => {
+          singleTapTimer = 0;
+          if (!dismissing) closeRef.current();
+        }, 300);
+        return;
       }
 
       if (!current) return;
@@ -726,6 +741,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       cancelMomentum();
+      clearSingleTap();
       const delta = -e.deltaY * (e.ctrlKey ? 0.012 : 0.0025);
       const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, state.scale * Math.exp(delta)));
       if (next <= 1.01) {
@@ -739,9 +755,20 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       applyTransform('none', 1);
     };
 
+    const onClick = () => {
+      // Ignore synthetic click emitted after touch input (handled by onTouchEnd).
+      if (lastTouchEndTime && performance.now() - lastTouchEndTime < 600) return;
+      clearSingleTap();
+      singleTapTimer = window.setTimeout(() => {
+        singleTapTimer = 0;
+        if (!dismissing) closeRef.current();
+      }, 300);
+    };
+
     const onDoubleClick = (e: MouseEvent) => {
       // Ignore synthetic dblclick emitted after a touch double-tap (which would immediately undo the zoom).
       if (lastTouchEndTime && performance.now() - lastTouchEndTime < 600) return;
+      clearSingleTap();
       if (state.scale > 1.05) zoomToAt(1, e.clientX, e.clientY);
       else zoomToAt(DOUBLE_TAP_SCALE, e.clientX, e.clientY);
     };
@@ -755,12 +782,14 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     stage.addEventListener('touchend', onTouchEnd, { passive: true });
     stage.addEventListener('touchcancel', onTouchEnd, { passive: true });
     stage.addEventListener('wheel', onWheel, { passive: false });
+    stage.addEventListener('click', onClick);
     stage.addEventListener('dblclick', onDoubleClick);
     root.addEventListener('gesturestart', preventNativeGesture, { passive: false });
     root.addEventListener('gesturechange', preventNativeGesture, { passive: false });
 
     return () => {
       cancelMomentum();
+      clearSingleTap();
       window.clearTimeout(closeTimer);
       img.removeEventListener('load', syncNatural);
       stage.removeEventListener('touchstart', onTouchStart);
@@ -768,6 +797,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       stage.removeEventListener('touchend', onTouchEnd);
       stage.removeEventListener('touchcancel', onTouchEnd);
       stage.removeEventListener('wheel', onWheel);
+      stage.removeEventListener('click', onClick);
       stage.removeEventListener('dblclick', onDoubleClick);
       root.removeEventListener('gesturestart', preventNativeGesture);
       root.removeEventListener('gesturechange', preventNativeGesture);
@@ -779,15 +809,23 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       ref={rootRef}
       role="dialog"
       aria-label="查看大图"
+      onClick={e => { if (e.target === e.currentTarget) close(); }}
       className="fixed inset-0 z-50 bg-black flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
     >
-      <div className="relative z-10 flex justify-between items-center px-3 py-2 text-white">
+      <div
+        onClick={e => { if (e.target === e.currentTarget) close(); }}
+        className="relative z-10 flex justify-between items-center px-3 py-2 text-white"
+      >
         <button type="button" aria-label="关闭大图" className="p-3" onClick={close}><X /></button>
         <button type="button" aria-label="保存图片" className="p-3 disabled:opacity-50" disabled={saving || bad} onClick={() => void save()}>
           {saving ? <Loader2 className="animate-spin" /> : <Download />}
         </button>
       </div>
-      <div ref={stageRef} className="flex-1 min-h-0 flex items-center justify-center overflow-hidden touch-none">
+      <div
+        ref={stageRef}
+        onClick={bad ? close : undefined}
+        className="flex-1 min-h-0 flex items-center justify-center overflow-hidden touch-none"
+      >
         {bad ? (
           <div className="text-slate-400 text-center">图片加载失败</div>
         ) : (
