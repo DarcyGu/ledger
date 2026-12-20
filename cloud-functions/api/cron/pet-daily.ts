@@ -8,9 +8,9 @@ type Context = { request: Request; env?: DigestEnv };
 
 const postOnce = checkRoom + `
   if redis.call('EXISTS', KEYS[4]) == 1 then return nil end
-  redis.call('RPUSH', KEYS[5], ARGV[3])
+  local position = redis.call('RPUSH', KEYS[5], ARGV[3]) - 1
   redis.call('SET', KEYS[4], 'sent', 'EX', 259200)
-  return 1 + redis.call('EXISTS', KEYS[5] .. ':push')
+  return {position, redis.call('EXISTS', KEYS[5] .. ':push')}
 `;
 
 async function postRoom(cfg: UpstashConfig, env: DigestEnv, origin: string, day: string, a: string, b: string, getRate: () => Promise<number>) {
@@ -18,14 +18,16 @@ async function postRoom(cfg: UpstashConfig, env: DigestEnv, origin: string, day:
   if (!digest) return;
   const { message } = digest;
   const { room, sent: marker } = dailyKeys(a, b, day);
-  const sent = await redisCmd(cfg, 'EVAL', postOnce, 5, ...room, marker, chatRoomKey(a, b), a, b, JSON.stringify(message));
-  if (sent !== 1 && sent !== 2) return;
+  const sent = await redisCmd<[number, number] | null>(cfg, 'EVAL', postOnce, 5,
+    ...room, marker, chatRoomKey(a, b), a, b, JSON.stringify(message));
+  if (!sent) return;
+  const [position, hasSubscribers] = sent;
   await Promise.all([
     broadcastSupabaseEvents(env, {
       topics: await getTopicsForUserAndPartner(a, b, env),
-      event: 'chat:message', actorId: message.senderId, reason: 'pet:daily', extraPayload: { message },
+      event: 'chat:message', actorId: message.senderId, reason: 'pet:daily', extraPayload: { message: { ...message, position } },
     }),
-    sent === 2 && notifyChat(cfg, origin, { a, b, timestamp: message.createdAt })
+    hasSubscribers === 1 && notifyChat(cfg, origin, { a, b, timestamp: message.createdAt })
       .catch(() => console.warn('[chat-push] daily delivery failed')),
   ]);
 }

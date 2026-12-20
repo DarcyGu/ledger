@@ -91,7 +91,7 @@ export async function readChatPage(cfg: UpstashConfig, request: Request, query: 
     moreUnread: readAt !== undefined && start > 0 && Date.parse(previous) > Math.max(lastReadAt, readAt),
   };
   return jsonResponse({
-    messages: decodeChatMessages(rows, { id: uid, username }, partner),
+    messages: decodeChatMessages(rows, { id: uid, username }, partner, start),
     partner, page, lastReadAt, canPreviewDigest: canPreviewDaily(request, username, partnerName),
   }, 200);
 }

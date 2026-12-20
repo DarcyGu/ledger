@@ -1,14 +1,16 @@
 import { MediaActions, MediaBubble, useChatMedia } from './ChatMedia';
+import { MentionAvatar, MessagePress, QuotedMessage, QuoteSnippet } from './ChatQuote';
+import { makeChatQuote } from '../utils/chatQuote';
 import { MediaComposer } from './MediaComposer';
 import { CHAT_PAGE_SIZE } from '../types/chatHistory';
 import type { ChatDraft, OutgoingMedia } from '../types/chatMedia';
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, X } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, isLedgerReceipt, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
-import type { ChatMessage, PartnerInfo } from '../types/expense';
+import type { ChatMessage, ChatQuote, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard, PetBatchCard } from './LedgerShareCard';
 
@@ -382,6 +384,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const media = useChatMedia(partner.id, token, messages.some(m => m.media?.kind === 'voice'));
   const [draftText, setDraftText] = useState('');
+  const [quote, setQuote] = useState<ChatQuote>();
+  const autoMention = useRef('');
   const [caret, setCaret] = useState(0);
   const [picking, setPicking] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -396,7 +400,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const candidates = partial ? [petName, partner.username].filter((name): name is string =>
     !!name && name.toLowerCase().startsWith(partial[1].toLowerCase())) : [];
   const address = addressPet(draftText, petName ?? '', partner.username);
-  const booking = !address.mentioned && !address.other
+  const booking = !quote && !address.mentioned && !address.other
     ? parsePetBooking(address.body, false, audMode)
     : undefined;
   React.useLayoutEffect(() => {
@@ -411,17 +415,59 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const pos = partial ? caret - partial[1].length - 1 : button ? 0 : caret;
     const after = resetEmptyBooking ? '' : draftText.slice(partial ? caret : pos).trimStart();
     const head = (resetEmptyBooking ? '' : draftText.slice(0, pos)) + '@' + name + ' ';
-    const value = button && address.mentioned && !partial ? draftText : head + after;
-    if (value.length > 500) return;
-    const cursor = value === draftText ? value.length : head.length;
+    const alreadyMentioned = name === petName ? address.mentioned : address.other;
+    let value = button && alreadyMentioned && !partial ? draftText : head + after;
+    let cursor = value === draftText ? value.length : head.length;
+    if (name === partner.username && autoMention.current && value.includes(autoMention.current)) {
+      const offset = value.indexOf(autoMention.current);
+      if (offset < cursor) cursor -= autoMention.current.length;
+      value = value.replace(autoMention.current, '');
+    }
+    if (value.length > 500) {
+      media.showError('消息过长，请先精简内容');
+      return;
+    }
+    if (!value.startsWith(autoMention.current)) autoMention.current = '';
     setPicking(false);
     setDraftText(value);
     setCaret(cursor);
     inputRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursor, cursor));
   };
+  const withoutAutoMention = () => draftText.startsWith(autoMention.current)
+    ? draftText.slice(autoMention.current.length) : draftText;
+  const cancelQuote = () => {
+    setDraftText(withoutAutoMention());
+    autoMention.current = '';
+    setQuote(undefined);
+  };
+  const beginQuote = (message: ChatMessage) => {
+    const next = makeChatQuote(message);
+    const draft = withoutAutoMention();
+    const target = addressPet(draft, petName ?? '', partner.username);
+    const needsMention = next.kind === 'pet' && petName && (!until || until <= Date.now()) &&
+      !target.mentioned && !target.other;
+    const prefix = needsMention ? '@' + petName + ' ' : '';
+    if (draft.length + prefix.length > 500) {
+      media.showError('消息过长，请先精简内容');
+      return;
+    }
+    autoMention.current = prefix;
+    const value = prefix + draft;
+    flushSync(() => {
+      media.setPanel(null);
+      setQuote(next);
+      setPicking(false);
+      setDraftText(value);
+      setCaret(value.length);
+    });
+    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.setSelectionRange(value.length, value.length);
+  };
+
   const insertBookingPrefix = () => {
     flushSync(() => media.setPanel(null));
+    cancelQuote();
     const cleanBody = address.mentioned ? address.body : draftText.trimStart();
     const value = !cleanBody
       ? '记账 '
@@ -744,7 +790,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
 
+  const dismissMediaPanel = () => media.setPanel(panel => panel === 'voice' ? panel : null);
   const dismissComposerFocus = (anchorForKeyboardCollapse = false) => {
+    dismissMediaPanel();
     const input = inputRef.current;
     const isFocused = Boolean(input && document.activeElement === input);
     if (anchorForKeyboardCollapse && (viewportRef.current?.keyboardOpen || isFocused)) {
@@ -761,7 +809,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleFeedClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (media.panel && media.panel !== 'voice') media.setPanel(null);
+    dismissMediaPanel();
     const start = feedTapStartRef.current;
     feedTapStartRef.current = null;
     const input = inputRef.current;
@@ -1272,26 +1320,50 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     dismissUnread();
     isNearBottomRef.current = true;
     hasInitiallyScrolledRef.current = true;
-    void onSendMessage({ text: cleanText, operationId });
+    void onSendMessage({ text: cleanText, operationId, quote });
+    setQuote(undefined);
+    autoMention.current = '';
     // Keep focus within the user gesture. Delayed focus cannot reopen the iOS keyboard.
     inputRef.current?.focus({ preventScroll: true });
   };
 
-  const shareWithPet = !!petName && (address.mentioned || (active && !address.other));
+  const shareWithPet = !!petName && !address.other && (address.mentioned || active || quote?.kind === 'pet');
   function sendAttachments(items: OutgoingMedia[]) {
-    const caption = address.mentioned || address.other || items[0].media.kind === 'photo' ? draftText.trim() : '';
+    const caption = quote || address.mentioned || address.other || items[0].media.kind === 'photo' ? draftText.trim() : '';
     if (caption) setDraftText('');
+    setQuote(undefined);
+    autoMention.current = '';
     setPicking(false);
     dismissUnread();
     isNearBottomRef.current = true;
     hasInitiallyScrolledRef.current = true;
     items.forEach((item, i) => {
       void onSendMessage({
-        text: i ? '' : caption, operationId: crypto.randomUUID(),
+        text: i ? '' : caption, operationId: crypto.randomUUID(), quote: i ? undefined : quote,
         attachment: { ...item, letPetSee: shareWithPet },
       });
     });
   }
+
+  const jumpToQuote = (id: string) => {
+    const index = messages.findIndex(m => m.id === id);
+    if (index < 0) return false;
+    clearForcePinTimers();
+    cancelManualMomentum();
+    dismissComposerFocus();
+    isNearBottomRef.current = false;
+    if (index < startIndex) flushSync(() => setWindowStart(Math.max(0, index - 4)));
+    const el = scrollRef.current;
+    const row = document.getElementById('chat-msg-' + id);
+    if (!el || !row) return false;
+    const rect = row.getBoundingClientRect();
+    el.scrollTop += rect.top - el.getBoundingClientRect().top - Math.max(10, (el.clientHeight - rect.height) / 2);
+    previousScroll.current = el.scrollTop;
+    if (!prefersReducedMotion) row.animate?.([
+      { backgroundColor: 'rgb(52 211 153 / 0.22)' }, { backgroundColor: 'transparent' },
+    ], { duration: 1100 });
+    return true;
+  };
 
   if (!isOpen) return null;
 
@@ -1303,7 +1375,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       aria-label={`与 ${partner.username} 聊天`}
     >
           {/* Full-screen Page Header */}
-          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
+          <header onClick={dismissMediaPanel} className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
             <div className="w-full max-w-2xl mx-auto flex items-center gap-2 px-2 sm:px-4 h-14">
               <button
                 type="button"
@@ -1343,8 +1415,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           <div className="relative flex-1 min-h-0">
             <div
               ref={scrollRef}
+              data-chat-feed
               onScroll={event => {
-                const top = event.currentTarget.scrollTop;
+                const feed = event.currentTarget;
+                const top = feed.scrollTop;
+                // Opening a panel also scrolls the pinned feed to its new bottom.
+                if (media.panel && top !== previousScroll.current && feed.scrollHeight - feed.clientHeight - top > 4) {
+                  dismissMediaPanel();
+                }
                 if (top < 100 && top < previousScroll.current && historyStatus === 'idle') void loadOlder();
                 previousScroll.current = top;
                 handleScroll();
@@ -1377,6 +1455,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     const receipt = isLedgerReceipt(msg);
                     const isPet = !receipt && msg.senderId.startsWith('pet:');
                     const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
+                    const mentionName = isPet ? petName : !receipt && !msg.isMine ? partner.username : undefined;
+                    const avatar = isPet ? <PetFace /> : avatarSrc ? (
+                      <img src={avatarSrc} alt={msg.senderName} draggable={false} referrerPolicy="no-referrer"
+                        className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5" />
+                    ) : <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />;
+                    const press = { message: msg, ui: media,
+                      onQuote: msg.deliveryStatus || preview?.message === msg ? undefined : beginQuote };
 
                     return (
                       <React.Fragment key={msg.id}>
@@ -1415,18 +1500,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-emerald-400/15 text-emerald-300">
                                 <ReceiptText size={17} />
                               </span>
-                            ) : isPet ? (
-                              <PetFace />
-                            ) : avatarSrc ? (
-                              <img
-                                src={avatarSrc}
-                                alt={msg.senderName}
-                                referrerPolicy="no-referrer"
-                                className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5"
-                              />
-                            ) : (
-                              <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />
-                            )}
+                            ) : mentionName ? (
+                              <MentionAvatar name={mentionName} onMention={() => insertMention(mentionName, true)}>
+                                {avatar}
+                              </MentionAvatar>
+                            ) : avatar}
 
                             <div
                               className={`flex flex-col gap-1.5 max-w-[78%] ${
@@ -1434,8 +1512,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               }`}
                             >
                               {(isPet || receipt) && <span className="text-xs text-slate-400 break-all">{receipt ? '快捷记账' : msg.senderName}</span>}
-                              {msg.share && <LedgerShareCard share={msg.share} />}
-                              {receipt && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
+                              {msg.share && <MessagePress {...press} className="max-w-full">
+                                <LedgerShareCard share={msg.share} />
+                              </MessagePress>}
+                              {receipt && msg.petBatch && <MessagePress {...press} className="max-w-full">
+                                <PetBatchCard batch={msg.petBatch} />
+                              </MessagePress>}
 
                               {msg.media && <MediaBubble ui={media} msg={msg} retry={onRetryMessage} />}
                               {msg.text && !(receipt && msg.petBatch) && (
@@ -1457,7 +1539,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                       className="w-4 h-4 text-slate-400/80 animate-spin shrink-0"
                                     />
                                   )}
-                                  <div
+                                  <MessagePress {...press}
                                     className={`min-w-0 px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
                                       msg.isMine
                                         ? msg.deliveryStatus === 'failed'
@@ -1467,9 +1549,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                     }`}
                                   >
                                     {msg.text}
-                                  </div>
+                                  </MessagePress>
                                 </div>
                               )}
+                              {msg.quote && <QuotedMessage quote={msg.quote} jump={jumpToQuote} />}
                             </div>
                           </div>
                           {notices.has(msg.id) && <div role="status" className="py-1 text-center text-xs text-slate-400">
@@ -1578,11 +1661,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   </button>
                   {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
                     : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
-                    : !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
+                    : !quote && !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
                     : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
                     : null}
                 </div>
               )}
+              {quote && <div className="flex items-center gap-2 bg-white/[.06] rounded-xl pl-3 pr-1 py-1.5 text-[13px] text-slate-400">
+                <div className="flex items-center gap-2 min-w-0 flex-1 border-l-2 border-emerald-400/80 pl-2">
+                  <QuoteSnippet quote={quote} />
+                </div>
+                <button type="button" aria-label="取消引用" onPointerDown={e => e.preventDefault()} onClick={cancelQuote}
+                  className="size-9 shrink-0 grid place-items-center text-slate-300"><X size={17} /></button>
+              </div>}
               <MediaComposer ui={media} send={sendAttachments} focus={() => inputRef.current?.focus({ preventScroll: true })}>
                 <textarea
                   ref={inputRef}
@@ -1591,6 +1681,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   enterKeyHint="send"
                   value={draftText}
                   onChange={e => {
+                    if (!e.target.value.startsWith(autoMention.current)) autoMention.current = '';
                     setDraftText(e.target.value);
                     setCaret(e.target.selectionStart ?? e.target.value.length);
                     setPicking(true);
@@ -1610,7 +1701,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 />
 
               </MediaComposer>
-              <MediaActions ui={media} />
+              <MediaActions ui={media} onQuote={beginQuote} />
               {media.toast}
               </div>
             </div>

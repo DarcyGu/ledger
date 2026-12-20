@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import type { ChatQuote, ChatSharePayload } from '../src/types/expense.ts';
+import { makeChatQuote } from '../src/utils/chatQuote.ts';
 import { CHAT_BATCH_SIZE, CHAT_PAGE_SIZE, type ChatCursor, type ChatQuery } from '../src/types/chatHistory.ts';
 import { Pool } from 'pg';
 import {
@@ -127,6 +129,7 @@ export interface LedgerDatabase {
       senderId: string;
       senderName: string;
       senderAvatar?: string | null;
+      quote?: ChatQuote;
       isMine: boolean;
       text?: string;
       share?: unknown;
@@ -139,13 +142,15 @@ export interface LedgerDatabase {
     id: string;
     senderId: string;
     partnerId: string;
+    quoteId?: string;
     text?: string;
-    share?: unknown;
+    share?: ChatSharePayload | null;
   }): Promise<{
     id: string;
     senderId: string;
     senderName: string;
     senderAvatar?: string | null;
+    quote?: ChatQuote;
     isMine: boolean;
     text?: string;
     share?: unknown;
@@ -259,8 +264,9 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     Array<{
       id: string;
       senderId: string;
+      quote?: ChatQuote;
       text?: string;
-      share?: unknown;
+      share?: ChatSharePayload | null;
       createdAt: string;
     }>
   >();
@@ -612,6 +618,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
           senderAvatar: query ? null : isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
           isMine,
           text: msg.text,
+          quote: msg.quote,
           share: msg.share ?? null,
           createdAt: msg.createdAt,
         };
@@ -623,17 +630,25 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     id: string;
     senderId: string;
     partnerId: string;
+    quoteId?: string;
     text?: string;
-    share?: unknown;
+    share?: ChatSharePayload | null;
   }) {
     const [a, b] = [params.senderId, params.partnerId].sort();
     const roomKey = `${a}:${b}`;
     const list = this.chatRooms.get(roomKey) ?? [];
+    const source = params.quoteId && list.find(m => m.id === params.quoteId);
+    if (params.quoteId && !source) throw new Error('找不到引用的消息');
+    const quote = source ? makeChatQuote({
+      ...source, senderName: this.usersById.get(source.senderId)?.username ?? '',
+      isMine: source.senderId === params.senderId,
+    }) : undefined;
     const nowMs = Date.now();
     const createdAt = new Date(nowMs).toISOString();
     const entry = {
       id: params.id,
       senderId: params.senderId,
+      quote,
       text: params.text,
       share: params.share ?? null,
       createdAt,
@@ -650,6 +665,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       senderAvatar: sender?.avatar ?? null,
       isMine: true,
       text: entry.text,
+      quote,
       share: entry.share,
       createdAt,
     };
