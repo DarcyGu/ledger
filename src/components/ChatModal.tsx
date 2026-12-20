@@ -496,6 +496,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const anchor = useRef<{ bubble: Element; offset: number; firstId: string; count: number } | null>(null);
   const justAnchoredHistoryRef = useRef(false);
   const isTouchingRef = useRef(false);
+  const handoffToManualScrollRef = useRef(false);
   const hasOlder = startIndex > 0 || !!onLoadOlder;
 
   React.useLayoutEffect(() => {
@@ -562,16 +563,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
     });
-    // Cancel leftover kinetic inertia/bounce after finger release, but keep an active touch drag alive
-    // so the user can continue scrolling into newly loaded messages without lifting their finger.
+    // Always kill active UIScrollView pan/inertia so it cannot snap scrollTop back to 0.
+    // If a finger is still down, keep overflowY hidden through this touch and hand off to 1:1 manual scrolling.
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = targetTop;
     if (isTouchingRef.current) {
-      el.scrollTop = targetTop;
+      handoffToManualScrollRef.current = true;
     } else {
-      const prevOverflowY = el.style.overflowY;
-      el.style.overflowY = 'hidden';
-      void el.offsetHeight;
-      el.scrollTop = targetTop;
-      el.style.overflowY = prevOverflowY;
+      handoffToManualScrollRef.current = false;
+      el.style.overflowY = '';
     }
     previousScroll.current = el.scrollTop;
     justAnchoredHistoryRef.current = true;
@@ -1238,6 +1239,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       isTouchingRef.current = e.touches.length > 0;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       clearForcePinTimers();
       cancelManualMomentum();
       if (!loadingHistory.current) {
@@ -1288,8 +1291,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           dismissComposerFocus(true);
         } else {
           drag.mode = 'scroll';
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
           dismissComposerFocus(false);
         }
+        return;
+      }
+
+      if (drag.mode === 'scroll') {
+        if (handoffToManualScrollRef.current) {
+          handoffToManualScrollRef.current = false;
+          drag.mode = 'manual-scroll';
+          if (e.cancelable) e.preventDefault();
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        }
+        drag.lastY = t.clientY;
+        drag.lastTime = now;
         return;
       }
 
@@ -1324,6 +1343,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const finishDrag = (cancelled: boolean) => {
       const finished = drag;
       drag = null;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       if (!cancelled && finished?.mode === 'manual-scroll' && Math.abs(finished.velocityY) > 0.15) {
         startManualMomentum(finished.velocityY);
       }
@@ -1365,6 +1386,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return () => {
       cancelManualMomentum();
       isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -1385,6 +1408,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       anchor.current = null;
       justAnchoredHistoryRef.current = false;
       isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (scrollRef.current?.style.overflowY === 'hidden') scrollRef.current.style.overflowY = '';
       setHistoryStatus('idle');
       prevPanelRef.current = null;
       prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
