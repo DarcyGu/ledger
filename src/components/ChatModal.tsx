@@ -262,7 +262,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
   prefersReducedMotionRef.current = prefersReducedMotion;
   const isClosingRef = useRef(false);
-  const closeTimerRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState<{
     top: number;
     height: number;
@@ -272,34 +271,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
 
-  const clearEnterInlineStyles = (el: HTMLElement) => {
-    el.style.transform = '';
-    el.style.opacity = '';
-    el.style.transition = '';
-    el.style.willChange = '';
-  };
-
   const requestAnimatedClose = React.useCallback(() => {
     if (isClosingRef.current) return;
-    const el = sectionRef.current;
-    if (!el || prefersReducedMotionRef.current) {
-      isClosingRef.current = true;
-      onCloseRef.current();
-      return;
-    }
     isClosingRef.current = true;
     const activeEl = document.activeElement;
-    if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
+    const el = sectionRef.current;
+    if (el && activeEl instanceof HTMLElement && el.contains(activeEl)) {
       activeEl.blur();
     }
-    el.style.willChange = 'transform, opacity';
-    el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out';
-    el.style.transform = 'translate3d(100%, 0, 0) scale(0.975)';
-    el.style.opacity = '0';
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      onCloseRef.current();
-    }, 220);
+    onCloseRef.current();
   }, []);
 
   useEdgeSwipeBack(sectionRef, {
@@ -310,48 +290,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   });
 
   useEffect(() => {
-    if (!isOpen) {
-      isClosingRef.current = false;
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-      return;
-    }
-    const el = sectionRef.current;
-    if (!el) return;
-
     isClosingRef.current = false;
-    let enterRaf1 = 0;
-    let enterRaf2 = 0;
-    let enterTimer: number | null = null;
-    if (!prefersReducedMotionRef.current) {
-      el.style.willChange = 'transform, opacity';
-      el.style.transition = 'none';
-      el.style.transform = 'translate3d(28px, 0, 0)';
-      el.style.opacity = '0';
-      enterRaf1 = window.requestAnimationFrame(() => {
-        enterRaf2 = window.requestAnimationFrame(() => {
-          if (isClosingRef.current) return;
-          el.style.transition = 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out';
-          el.style.transform = 'translate3d(0, 0, 0)';
-          el.style.opacity = '1';
-          enterTimer = window.setTimeout(() => {
-            if (!isClosingRef.current) clearEnterInlineStyles(el);
-          }, 230);
-        });
-      });
-    }
-
-    return () => {
-      window.cancelAnimationFrame(enterRaf1);
-      window.cancelAnimationFrame(enterRaf2);
-      if (enterTimer !== null) window.clearTimeout(enterTimer);
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    };
   }, [isOpen]);
 
   const [entryUnread, setEntryUnread] = useState<EntryUnreadSnapshot>(() => {
