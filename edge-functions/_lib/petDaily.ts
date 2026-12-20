@@ -22,7 +22,7 @@ export async function dailyRate() {
 }
 
 // Both users must still be paired at snapshot time AND at insertion time.
-// The done marker is separate from the trimmed history and from read cursors.
+// The done marker is separate from chat history and from read cursors.
 export const checkRoom = `
   local room = redis.call('GET', KEYS[1])
   local a = redis.call('GET', KEYS[2])

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { CHAT_BATCH_SIZE, CHAT_PAGE_SIZE, type ChatCursor, type ChatQuery } from '../src/types/chatHistory.ts';
 import { Pool } from 'pg';
 import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
@@ -119,7 +120,8 @@ export interface LedgerDatabase {
   listChatMessages(user: {
     id: string;
     username: string;
-  }): Promise<{
+  }, query?: ChatQuery): Promise<{
+    page?: ChatCursor;
     messages: Array<{
       id: string;
       senderId: string;
@@ -574,7 +576,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     };
   }
 
-  async listChatMessages(user: { id: string; username: string }) {
+  async listChatMessages(user: { id: string; username: string }, query?: ChatQuery) {
     const partner = await this.getPartnerInfo(user.id);
     if (!partner) {
       return { messages: [], partner: null, lastReadAt: 0 };
@@ -584,16 +586,30 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     const meRecord = this.usersById.get(user.id);
     const stored = this.chatRooms.get(roomKey) ?? [];
     const lastReadAt = this.chatReadMap.get(`${user.id}:${partner.id}`) ?? 0;
+    let end = Math.min(stored.length, query?.before ?? stored.length);
+    let start = Math.max(0, end - (query ? CHAT_PAGE_SIZE : 100));
+    const seen = Math.max(lastReadAt, query?.readAt ?? 0);
+    if (query?.after != null) {
+      start = Math.min(query.after, stored.length);
+      end = Math.min(stored.length, start + CHAT_BATCH_SIZE);
+    } else if (query?.readAt != null) {
+      while (start > 0 && end - start < CHAT_BATCH_SIZE && Date.parse(stored[start - 1].createdAt) > seen) start--;
+    }
     return {
-      partner,
+      partner: query ? { id: partner.id, username: partner.username } : partner,
       lastReadAt,
-      messages: stored.slice(-100).map((msg) => {
+      page: query && {
+        before: start || null, after: end,
+        moreAfter: query.after != null && end < stored.length,
+        moreUnread: query.readAt != null && start > 0 && Date.parse(stored[start - 1].createdAt) > seen,
+      },
+      messages: stored.slice(start, end).map((msg) => {
         const isMine = msg.senderId === user.id;
         return {
           id: msg.id,
           senderId: msg.senderId,
           senderName: isMine ? user.username : partner.username,
-          senderAvatar: isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
+          senderAvatar: query ? null : isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
           isMine,
           text: msg.text,
           share: msg.share ?? null,
@@ -623,9 +639,6 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       createdAt,
     };
     list.push(entry);
-    if (list.length > 200) {
-      list.splice(0, list.length - 200);
-    }
     this.chatRooms.set(roomKey, list);
     const readKey = `${params.senderId}:${params.partnerId}`;
     this.chatReadMap.set(readKey, Math.max(this.chatReadMap.get(readKey) ?? 0, nowMs));

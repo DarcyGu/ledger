@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent } from 'react';
-import { Check, Crop, RotateCcw, Square } from 'lucide-react';
+import { Check, Crop, RotateCcw } from 'lucide-react';
 import type { CropRect } from '../utils/chatMedia';
 
 type Handle = 'move' | 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
@@ -53,11 +53,6 @@ export function ImageCropper({ src, ratio, crop, change, busy }: {
     if (!d || d.id !== e.pointerId || busy) return;
     change(adjust(d.box, d.handle, (e.clientX - d.x) / d.bounds.width, (e.clientY - d.y) / d.bounds.height, d.bounds));
   }
-  function square() {
-    setEditing(true);
-    const x = Math.max(0, (1 - 1 / ratio) / 2), y = Math.max(0, (1 - ratio) / 2);
-    change({ left: x, right: 1 - x, top: y, bottom: 1 - y });
-  }
 
   const preview = !editing && crop;
   const width = preview ? preview.right - preview.left : 1;
@@ -103,14 +98,10 @@ export function ImageCropper({ src, ratio, crop, change, busy }: {
         }}>
         {editing ? <><RotateCcw size={17} />恢复原图</> : <><Crop size={17} />{crop ? '调整裁剪' : '自由裁剪'}</>}
       </button>
-      <button type="button" disabled={busy} className="flex items-center gap-2 px-4 h-11 rounded-full bg-white/10 text-sm"
-        onClick={() => {
-          if (editing) setEditing(false);
-          else if (crop) change(undefined);
-          else square();
-        }}>
-        {editing ? <><Check size={17} />完成裁剪</> : crop ? <><RotateCcw size={17} />恢复原图</> : <><Square size={17} />方形裁剪</>}
-      </button>
+      {crop && <button type="button" disabled={busy} className="flex items-center gap-2 px-4 h-11 rounded-full bg-white/10 text-sm"
+        onClick={() => editing ? setEditing(false) : change(undefined)}>
+        {editing ? <><Check size={17} />完成裁剪</> : <><RotateCcw size={17} />恢复原图</>}
+      </button>}
     </div>
   </>;
 }

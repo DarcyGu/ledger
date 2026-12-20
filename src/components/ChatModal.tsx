@@ -1,5 +1,6 @@
 import { MediaActions, MediaBubble, useChatMedia } from './ChatMedia';
 import { MediaComposer } from './MediaComposer';
+import { CHAT_PAGE_SIZE } from '../types/chatHistory';
 import type { ChatDraft, OutgoingMedia } from '../types/chatMedia';
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -26,6 +27,7 @@ interface ChatModalProps {
   petFailReason?: string;
   token?: string | null;
   lastReadAt?: number;
+  onLoadOlder?: () => Promise<void>;
   onReadThrough?: (timestamp: number) => void;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: ChatDraft) => void | Promise<void>;
@@ -51,6 +53,13 @@ export function computeUnreadChatState(
     unreadCount: unreadMessages.length,
   };
 }
+
+export function initialChatStart(messages: ChatMessage[], lastReadAt = 0) {
+  const recent = Math.max(0, messages.length - CHAT_PAGE_SIZE);
+  const first = messages.findIndex(m => !m.isMine && Date.parse(m.createdAt) > lastReadAt);
+  return first < 0 ? recent : Math.min(recent, first);
+}
+
 export interface EntryUnreadSnapshot {
   locked: boolean;
   unreadIds: string[];
@@ -235,7 +244,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   partner,
   petName, audMode = false, pendingPet, staggeringReply = false, petFailed, petFailReason,
   lastReadAt,
-  onReadThrough, token,
+  onReadThrough, onLoadOlder, token,
   onPreviewDaily,
   onSendMessage,
   onRetryMessage,
@@ -337,7 +346,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const [entryUnread, setEntryUnread] = useState<EntryUnreadSnapshot>(() => {
     if (!isOpen) return EMPTY_ENTRY_UNREAD;
-    if (messages.length > 0 || !isLoading) {
+    if (!isLoading) {
       return resolveEntryUnreadSnapshot(messages, lastReadAt);
     }
     return EMPTY_ENTRY_UNREAD;
@@ -353,7 +362,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       setEntryUnread(next);
     } else if (isOpen && !prevIsOpenRef.current) {
       hasReachedUnreadRef.current = false;
-      const next = (messages.length > 0 || !isLoading)
+      const next = !isLoading
         ? resolveEntryUnreadSnapshot(messages, lastReadAt)
         : EMPTY_ENTRY_UNREAD;
       entryUnreadRef.current = next;
@@ -364,7 +373,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   React.useLayoutEffect(() => {
     if (!isOpen || entryUnreadRef.current.locked) return;
-    if (messages.length > 0 || !isLoading) {
+    if (!isLoading) {
       const next = resolveEntryUnreadSnapshot(messages, lastReadAt);
       entryUnreadRef.current = next;
       setEntryUnread(next);
@@ -449,8 +458,59 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [preview, setPreview] = useState<DailyPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const previewRun = useRef(0);
-  // Keep the temporary bubble out of the app's chat history and read receipts.
-  const visibleMessages = preview ? [...messages, preview.message] : messages;
+  // The divider must already be mounted when the user taps the unread pill.
+  // Freeze the start on entry so new bubbles never push older ones out.
+  const [windowStart, setWindowStart] = useState<number | null>(null);
+  const startIndex = windowStart ?? initialChatStart(messages, lastReadAt);
+  const visibleMessages = messages.slice(startIndex);
+  if (preview) visibleMessages.push(preview.message);
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const loadingHistory = useRef(false);
+  const previousScroll = useRef(0);
+  const anchor = useRef<{ bubble: Element; offset: number } | null>(null);
+  const hasOlder = startIndex > 0 || !!onLoadOlder;
+
+  React.useLayoutEffect(() => {
+    if (!isLoading && windowStart == null) setWindowStart(startIndex);
+  }, [isLoading, windowStart, startIndex]);
+
+  const loadOlder = async () => {
+    if (loadingHistory.current || !hasOlder || isLoading) return;
+    const content = contentRef.current;
+    const first = visibleMessages[0];
+    const bubble = first && document.getElementById('chat-msg-' + first.id)?.lastElementChild;
+    if (bubble && content) {
+      // Content-relative offsets allow the user to keep scrolling during the request.
+      anchor.current = { bubble, offset: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top };
+    }
+    if (startIndex > 0) {
+      setWindowStart(Math.max(0, startIndex - CHAT_PAGE_SIZE));
+      return;
+    }
+    loadingHistory.current = true;
+    setHistoryStatus('loading');
+    try {
+      await onLoadOlder?.();
+      setHistoryStatus('idle');
+    } catch {
+      anchor.current = null;
+      setHistoryStatus('failed');
+    } finally {
+      loadingHistory.current = false;
+    }
+  };
+
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    const saved = anchor.current;
+    if (!el || !content || !saved || historyStatus === 'loading') return;
+    anchor.current = null;
+    if (!saved.bubble.isConnected) return;
+    const delta = saved.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top - saved.offset;
+    el.scrollTop += delta;
+    previousScroll.current = el.scrollTop;
+  }, [startIndex, historyStatus, messages]);
 
   // Freeze the divider on entry or explicit jump. Scrolling into live messages
   // advances the read cursor without ever inserting a divider.
@@ -587,7 +647,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     cancelManualMomentum();
     hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
-    scrollToFirstUnread(!prefersReducedMotion);
+    const index = visibleMessages.findIndex(m => m.id === firstUnreadId);
+    scrollToFirstUnread(!prefersReducedMotion && index > 2);
+    previousScroll.current = scrollRef.current?.scrollTop ?? 0;
   };
 
   const handleJumpBelow = () => {
@@ -1125,7 +1187,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!el) return;
 
     if (!hasInitiallyScrolledRef.current) {
-      if (visibleMessages.length === 0 && isLoading) return;
+      if (isLoading) return;
       // Scroll immediately before paint so reopening never flashes the top of history.
       scrollToBottom(false);
       hasInitiallyScrolledRef.current = true;
@@ -1165,7 +1227,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     } else {
       handleScroll();
     }
-  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel]);
+  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1281,13 +1343,25 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           <div className="relative flex-1 min-h-0">
             <div
               ref={scrollRef}
-              onScroll={handleScroll}
+              onScroll={event => {
+                const top = event.currentTarget.scrollTop;
+                if (top < 100 && top < previousScroll.current && historyStatus === 'idle') void loadOlder();
+                previousScroll.current = top;
+                handleScroll();
+              }}
               onPointerDown={handleFeedPointerDown}
               onPointerCancel={() => { feedTapStartRef.current = null; }}
               onClick={handleFeedClick}
-              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain [overflow-anchor:none]"
             >
               <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
+                {hasOlder && (
+                  <button type="button" disabled={historyStatus === 'loading'} onClick={loadOlder}
+                    className="mx-auto flex h-8 items-center justify-center gap-1 px-4 text-xs text-slate-400">
+                    {historyStatus === 'loading' ? <Loader2 className="size-4 animate-spin" aria-label="加载中" />
+                      : historyStatus === 'failed' ? '加载失败，点此重试' : '查看更早的消息'}
+                  </button>
+                )}
                 {isLoading && visibleMessages.length === 0 ? (
                   <div className="py-16 text-center text-xs text-slate-400">
                     正在加载消息...

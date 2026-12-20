@@ -248,6 +248,8 @@ export default function App({ onInitialReady }: AppProps) {
   const [outgoingChatMessages, setOutgoingChatMessages] = useState<ChatMessage[]>([]);
   const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
+  const [hasOlderChat, setHasOlderChat] = useState(false);
+  const chatHistory = useRef<{ before?: number; after?: number; syncing?: boolean; again?: boolean }>({});
   const [loadedRoom, setLoadedRoom] = useState<string | null>(null);
   const chatRoom = authUser && partner ? authUser.id + ':' + partner.id : null;
   const isLoadingChat = !!chatRoom && chatRoom !== loadedRoom;
@@ -728,20 +730,54 @@ export default function App({ onInitialReady }: AppProps) {
     [],
   );
 
-  const refreshChat = useCallback(async () => {
+  const fetchChat = useCallback(async (older: boolean) => {
     const epoch = sessionEpoch.current;
     const uid = authUserRef.current?.id, pid = partnerRef.current?.id;
-    if (!uid || !pid) return;
-    const res = await fetchChatMessagesApi(authTokenRef.current);
+    const cursor = chatHistory.current;
+    if (!uid || !pid || (older && cursor.before == null)) return;
+    const query = older ? { before: cursor.before } : cursor.after == null
+      ? { readAt: loadChatReadAt(uid, pid) } : { after: cursor.after };
+    const res = await fetchChatMessagesApi(uid, pid, authTokenRef.current, query);
     if (sessionEpoch.current !== epoch || authUserRef.current?.id !== uid ||
-        partnerRef.current?.id !== pid || res.partner?.id !== pid) return;
-    setLoadedRoom(uid + ':' + pid);
-    setCanPreviewDigest(res.canPreviewDigest === true);
-    setChatMessages(prev => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
+        partnerRef.current?.id !== pid || res.partner?.id !== pid || cursor !== chatHistory.current) return;
+
+    if (older || cursor.after == null) {
+      cursor.before = res.page?.before ?? undefined;
+      setHasOlderChat(cursor.before != null);
+    }
+    if (!older) {
+      // Only a contiguous HTTP response can advance this cursor. Realtime
+      // messages can arrive out of order or skip a disconnected interval.
+      cursor.after = res.page?.after;
+      setLoadedRoom(uid + ':' + pid);
+      setCanPreviewDigest(res.canPreviewDigest === true);
+    }
+    const incoming = res.messages.filter(m => !staggerHoldRef.current.has(m.id));
+    if (incoming.length) setChatMessages(prev => mergeChatMessages(prev, incoming));
     applyServerReadAt(res.lastReadAt);
   }, [applyServerReadAt]);
 
+  const refreshChat = useCallback(async () => {
+    const cursor = chatHistory.current;
+    if (cursor.syncing) {
+      cursor.again = true;
+      return;
+    }
+    cursor.syncing = true;
+    try {
+      do {
+        cursor.again = false;
+        await fetchChat(false);
+      } while (cursor.again && cursor === chatHistory.current);
+    } finally {
+      cursor.syncing = false;
+    }
+  }, [fetchChat]);
+
   useEffect(() => {
+    chatHistory.current = {};
+    setHasOlderChat(false);
+    setChatMessages([]);
     lastSyncedReadAtRef.current = 0;
     setCanPreviewDigest(false);
     clearStaggerQueue();
@@ -749,7 +785,6 @@ export default function App({ onInitialReady }: AppProps) {
     setFailedPetId(undefined);
     setFailedPetReason(undefined);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
-      setChatMessages([]);
       setLoadedRoom(null);
       setLastReadChatAt(0);
 
@@ -825,10 +860,7 @@ export default function App({ onInitialReady }: AppProps) {
             return;
           }
           if (state === 'stale' || delays.length === 0) {
-            const result = await fetchChatMessagesApi(authToken);
-            if (result.partner.id === partnerRef.current?.id && authUserRef.current?.id === authUser.id) {
-              setChatMessages(prev => mergeChatMessages(prev, result.messages.filter(m => !staggerHoldRef.current.has(m.id))));
-            }
+            await refreshChat();
             return;
           }
         } catch {
@@ -840,7 +872,7 @@ export default function App({ onInitialReady }: AppProps) {
     };
     schedule();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [pendingPet?.id, failedPetId, authUser?.id, partner?.id, authToken, deliverPetBatch]);
+  }, [pendingPet?.id, failedPetId, authUser?.id, partner?.id, authToken, deliverPetBatch, refreshChat]);
 
   const unreadChatCount = useMemo(() => {
     if (!isCloudMode || !partner?.id) return 0;
@@ -1922,6 +1954,7 @@ export default function App({ onInitialReady }: AppProps) {
             isOpen
             onClose={closeChatPage}
             messages={displayChatMessages}
+            onLoadOlder={hasOlderChat ? () => fetchChat(true) : undefined}
             token={authToken}
             petName={petState?.name}
             audMode={audMode}

@@ -29,6 +29,7 @@ import {
   validateChatMessagePayload,
   type EdgeRequestContext,
 } from './edge-functions/_lib/upstashLedger.ts';
+import { parseChatQuery } from './edge-functions/_lib/chatHistory.ts';
 import { onRequestPost as edgeAuthRegister } from './edge-functions/api/auth/register.ts';
 import { onRequestPost as edgeAuthLogin } from './edge-functions/api/auth/login.ts';
 import { onRequestGet as edgeBootstrap } from './edge-functions/api/bootstrap.ts';
@@ -880,15 +881,21 @@ async function startServer() {
   // Two-person chat routes (local fallback mode)
   app.get('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const { messages, partner, lastReadAt } = await db.listChatMessages({
+      const query = new URL(req.originalUrl, 'http://localhost').searchParams;
+      const params = parseChatQuery(query);
+      if (!params) {
+        res.status(400).json({ error: '聊天记录参数无效' });
+        return;
+      }
+      const { messages, partner, lastReadAt, page } = await db.listChatMessages({
         id: req.authUser!.id,
         username: req.authUser!.username,
-      });
+      }, query.has('partnerId') ? params : undefined);
       if (!partner) {
         res.status(400).json({ error: '请先绑定双人共享账号' });
         return;
       }
-      res.json({ messages, partner, lastReadAt: lastReadAt ?? 0 });
+      res.json({ messages, partner, lastReadAt: lastReadAt ?? 0, page });
     } catch (err) {
       console.error('[Chat GET] Error:', err);
       res.status(500).json({ error: '读取聊天记录失败' });

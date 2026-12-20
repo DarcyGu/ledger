@@ -64,6 +64,7 @@ const snapshot = `
   end
   if not paired(KEYS[1], ARGV[2]) or not paired(KEYS[2], ARGV[1]) then return nil end
   local devices = {}
+  local cutoff = nil
   local entries = redis.call('HGETALL', KEYS[3])
   for i = 1, #entries, 2 do
     local d = cjson.decode(entries[i+1])
@@ -74,19 +75,37 @@ const snapshot = `
     elseif (ARGV[3] == '' or d.origin == ARGV[3]) and validOrigin(d.origin) and d.userId ~= ARGV[4]
         and redis.call('ZCOUNT', d.session .. ':active', ARGV[5], '+inf') == 0 then
       table.insert(devices, {entries[i], entries[i+1], redis.call('HGET', KEYS[7], entries[i]) or ''})
+      local key = d.userId == ARGV[1] and KEYS[4] or KEYS[5]
+      local seen = redis.call('GET', key .. ':iso') or ''
+      if not cutoff or seen < cutoff then cutoff = seen end
     end
   end
   if #devices == 0 then return nil end
-  local messages = {}
-  for _, raw in ipairs(redis.call('LRANGE', KEYS[6], 0, -1)) do
-    local ok, m = pcall(cjson.decode, raw)
-    if ok and type(m) == 'table' and m.senderId and m.createdAt then
-      local isLegacyReceipt = string.sub(m.senderId, 1, 4) == 'pet:'
-        and ((m.petBatch ~= nil and m.petBatch ~= cjson.null)
-          or (m.replyTo ~= nil and m.replyTo ~= cjson.null and m.share ~= nil and m.share ~= cjson.null))
-      local notify = not m.quiet and string.sub(m.senderId, 1, 7) ~= 'ledger:' and not isLegacyReceipt
-      table.insert(messages, {m.senderId, m.createdAt, notify and 1 or 0})
+  -- Read backward only as far as the oldest active recipient's receipt.
+  -- Keep chronological order for the most recent notifiable message check.
+  local pages = {}
+  local finish = redis.call('LLEN', KEYS[6])
+  while finish > 0 do
+    local start = math.max(0, finish - 100)
+    local page = {}
+    for _, raw in ipairs(redis.call('LRANGE', KEYS[6], start, finish - 1)) do
+      local ok, m = pcall(cjson.decode, raw)
+      if ok and type(m) == 'table' and type(m.senderId) == 'string' and type(m.createdAt) == 'string'
+          and m.createdAt > cutoff then
+        local isLegacyReceipt = string.sub(m.senderId, 1, 4) == 'pet:'
+          and ((m.petBatch ~= nil and m.petBatch ~= cjson.null)
+            or (m.replyTo ~= nil and m.replyTo ~= cjson.null and m.share ~= nil and m.share ~= cjson.null))
+        local notify = not m.quiet and string.sub(m.senderId, 1, 7) ~= 'ledger:' and not isLegacyReceipt
+        table.insert(page, {m.senderId, m.createdAt, notify and 1 or 0})
+      end
     end
+    if #page == 0 then break end
+    table.insert(pages, page)
+    finish = start
+  end
+  local messages = {}
+  for i = #pages, 1, -1 do
+    for _, row in ipairs(pages[i]) do table.insert(messages, row) end
   end
   return {devices, redis.call('GET', KEYS[4]) or '0',
     redis.call('GET', KEYS[5]) or '0', messages}

@@ -9,7 +9,6 @@ type Context = { request: Request; env?: DigestEnv };
 const postOnce = checkRoom + `
   if redis.call('EXISTS', KEYS[4]) == 1 then return nil end
   redis.call('RPUSH', KEYS[5], ARGV[3])
-  redis.call('LTRIM', KEYS[5], -200, -1)
   redis.call('SET', KEYS[4], 'sent', 'EX', 259200)
   return 1 + redis.call('EXISTS', KEYS[5] .. ':push')
 `;

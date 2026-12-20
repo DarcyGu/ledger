@@ -164,6 +164,7 @@ const send = authorizeRoom + queueChatPush + `
   if res.reply then redis.call('RPUSH', KEYS[5], cjson.encode(res.reply)) end
   if data.now > (tonumber(redis.call('GET', KEYS[11])) or 0) then
     redis.call('SET', KEYS[11], data.now)
+    redis.call('SET', KEYS[11] .. ':iso', item.createdAt)
   end
   local saved = cjson.encode(res)
   redis.call('SET', KEYS[8], saved, 'EX', 86400)

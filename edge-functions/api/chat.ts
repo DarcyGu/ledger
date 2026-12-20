@@ -1,4 +1,5 @@
 import { canPreviewDaily } from '../_lib/digestPreview.ts';
+import { readChatPage } from '../_lib/chatHistory.ts';
 import {
   authenticateUpstashRequest,
   getUpstashConfig,
@@ -19,6 +20,8 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
   try {
     const query = new URL(context.request.url).searchParams;
     if (query.has('replyTo')) return await getPetReply(cfg, context.request, query, context);
+    if (query.has('partnerId')) return await readChatPage(cfg, context.request, query);
+    // Previously installed PWAs have no way to request an older page.
     const auth = await authenticateUpstashRequest(cfg, context.request);
     if (!auth) {
       return jsonResponse({ error: '请先登录' }, 401);
