@@ -204,6 +204,18 @@ export function shouldAutoLoadOlderHistory(params: {
   return params.top < 100 && params.top < params.previousTop;
 }
 
+export function computePreservedScrollTop(params: {
+  currentScrollTop: number;
+  bubbleOffsetTop: number;
+  savedOffsetTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}): number {
+  const delta = params.bubbleOffsetTop - params.savedOffsetTop;
+  const maxScroll = Math.max(0, params.scrollHeight - params.clientHeight);
+  return Math.min(maxScroll, Math.max(0, params.currentScrollTop + delta));
+}
+
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -481,7 +493,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const historyCooldownUntilRef = useRef(0);
   const lastWheelAtRef = useRef(0);
   const previousScroll = useRef(0);
-  const anchor = useRef<{ bubble: Element; offset: number } | null>(null);
+  const anchor = useRef<{ bubble: Element; offset: number; firstId: string; count: number } | null>(null);
+  const justAnchoredHistoryRef = useRef(false);
   const hasOlder = startIndex > 0 || !!onLoadOlder;
 
   React.useLayoutEffect(() => {
@@ -495,9 +508,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const content = contentRef.current;
     const first = visibleMessages[0];
     const bubble = first && document.getElementById('chat-msg-' + first.id)?.lastElementChild;
-    if (bubble && content) {
+    if (bubble && content && first) {
       // Content-relative offsets allow the user to keep scrolling during the request.
-      anchor.current = { bubble, offset: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top };
+      anchor.current = {
+        bubble,
+        offset: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top,
+        firstId: first.id,
+        count: visibleMessages.length,
+      };
     }
     if (startIndex > 0) {
       loadingHistory.current = true;
@@ -519,11 +537,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   React.useLayoutEffect(() => {
-    if (historyStatus === 'loading') return;
-    loadingHistory.current = false;
     const el = scrollRef.current;
     const content = contentRef.current;
     const saved = anchor.current;
+    const prepended = Boolean(
+      saved && (visibleMessages[0]?.id !== saved.firstId || visibleMessages.length > saved.count),
+    );
+    if (historyStatus === 'loading' && !prepended) return;
+    if (historyStatus !== 'loading') loadingHistory.current = false;
     if (!el || !content || !saved) return;
     anchor.current = null;
     historyCooldownUntilRef.current = Date.now() + 650;
@@ -532,9 +553,23 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       window.cancelAnimationFrame(manualMomentumRafRef.current);
       manualMomentumRafRef.current = null;
     }
-    const delta = saved.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top - saved.offset;
-    el.scrollTop += delta;
+    const bubbleOffsetTop = saved.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    const targetTop = computePreservedScrollTop({
+      currentScrollTop: el.scrollTop,
+      bubbleOffsetTop,
+      savedOffsetTop: saved.offset,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    // Cancel active iOS WebKit kinetic inertia/bounce so newly prepended messages stay above the viewport.
+    const prevOverflowY = el.style.overflowY;
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = targetTop;
+    el.style.overflowY = prevOverflowY;
     previousScroll.current = el.scrollTop;
+    justAnchoredHistoryRef.current = true;
+    handleScroll();
   }, [startIndex, historyStatus, messages]);
 
   // Freeze the divider on entry or explicit jump. Scrolling into live messages
@@ -1321,6 +1356,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       historyGestureLockedRef.current = false;
       historyCooldownUntilRef.current = 0;
       anchor.current = null;
+      justAnchoredHistoryRef.current = false;
       setHistoryStatus('idle');
       prevPanelRef.current = null;
       prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
@@ -1370,6 +1406,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       jumpBelowRef.current = null;
       smoothScrollUntilRef.current = 0;
       scrollToFirstUnread(!prefersReducedMotion);
+      handleScroll();
+      return;
+    }
+
+    if (justAnchoredHistoryRef.current) {
+      justAnchoredHistoryRef.current = false;
       handleScroll();
       return;
     }

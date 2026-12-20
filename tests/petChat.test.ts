@@ -10,7 +10,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
-  ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop,
+  ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop, computePreservedScrollTop,
   computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
   petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
   resolveChatViewport, shouldAutoLoadOlderHistory, shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
@@ -1501,4 +1501,35 @@ test('shouldAutoLoadOlderHistory triggers at most once per gesture and honors co
   assert.equal(shouldAutoLoadOlderHistory({ ...base, top: 80, previousTop: 60 }), false);
 });
 
-
+test('computePreservedScrollTop keeps original messages stationary when older messages prepend', () => {
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: 80,
+    bubbleOffsetTop: 2584,
+    savedOffsetTop: 84,
+    scrollHeight: 5500,
+    clientHeight: 700,
+  }), 2580);
+  // Negative rubber-band overscroll on iOS still preserves exact visual position without staying negative.
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: -24,
+    bubbleOffsetTop: 2584,
+    savedOffsetTop: 84,
+    scrollHeight: 5500,
+    clientHeight: 700,
+  }), 2476);
+  // Clamps cleanly within [0, maxScroll].
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: 0,
+    bubbleOffsetTop: 40,
+    savedOffsetTop: 84,
+    scrollHeight: 1200,
+    clientHeight: 700,
+  }), 0);
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: 0,
+    bubbleOffsetTop: 2584,
+    savedOffsetTop: 84,
+    scrollHeight: 2700,
+    clientHeight: 700,
+  }), 2000);
+});
