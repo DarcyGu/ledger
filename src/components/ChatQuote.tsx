@@ -78,11 +78,6 @@ export function MessagePress({ message, children, className, onQuote, ui }: {
   useLayoutEffect(() => {
     const target = bubble.current, popover = menu.current;
     if (!feed || !target || !popover) return;
-    const selection = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(target);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
     const place = () => {
       const bounds = feed.getBoundingClientRect();
       const rect = target.getBoundingClientRect();
@@ -109,7 +104,6 @@ export function MessagePress({ message, children, className, onQuote, ui }: {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape, true);
       feed.removeEventListener('scroll', close);
-      if (selection?.anchorNode && target.contains(selection.anchorNode)) selection.removeAllRanges();
     };
   }, [feed]);
 
@@ -126,8 +120,8 @@ export function MessagePress({ message, children, className, onQuote, ui }: {
     setSelected(false);
   };
   return <>
-    <div ref={bubble} {...hold} className={`${className ?? ''} [-webkit-touch-callout:none] ${selected
-      ? 'select-text selection:bg-emerald-200 selection:text-slate-950' : 'select-none'}`}
+    <div ref={bubble} {...hold} className={`${className ?? ''} select-none [-webkit-user-select:none] [-webkit-touch-callout:none] ${selected
+      ? 'ring-2 ring-emerald-400/70 brightness-110' : ''}`}
       onKeyDown={e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); setSelected(true); } }}
       tabIndex={0} aria-haspopup="menu" aria-expanded={selected}>
       {children}
