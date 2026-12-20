@@ -35,13 +35,17 @@
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       const client = windows.find(w => new URL(w.url).origin === self.location.origin);
       if (client) {
-        const focused = await client.focus().catch(() => null);
-        client.postMessage({ type: 'open-chat' });
-        if (!focused && typeof self.clients.openWindow === 'function') {
-          await self.clients.openWindow('/#chat').catch(() => {});
+        let focusFailed = false;
+        try {
+          await client.focus();
+        } catch {
+          focusFailed = true;
+        }
+        if (focusFailed && typeof self.clients.openWindow === 'function') {
+          await self.clients.openWindow('/').catch(() => {});
         }
       } else {
-        await self.clients.openWindow('/#chat');
+        await self.clients.openWindow('/');
       }
       await ack;
     })());

@@ -886,24 +886,16 @@ export default function App({ onInitialReady }: AppProps) {
     seen: lastReadChatAt,
   });
 
-  const acknowledgeChatPush = chatNotifications.acknowledge;
-  const openChatPageRef = useRef<() => void>(() => {
-    window.location.hash = 'chat';
-  });
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     const receive = (e: MessageEvent) => {
-      if (e.data?.type === 'open-chat') {
-        openChatPageRef.current();
-        void acknowledgeChatPush();
-      }
-      if (e.data?.type === 'chat-push' || e.data?.type === 'open-chat') {
+      if (e.data?.type === 'chat-push') {
         void refreshChat().catch(() => {});
       }
     };
     navigator.serviceWorker.addEventListener('message', receive);
     return () => navigator.serviceWorker.removeEventListener('message', receive);
-  }, [acknowledgeChatPush, refreshChat]);
+  }, [refreshChat]);
 
   const syncing = useRef(false);
   const syncCloudQuietly = useCallback(
@@ -1876,26 +1868,13 @@ export default function App({ onInitialReady }: AppProps) {
     setActivePage('calendar');
   }, [verifying, awaitingSnapshot, activePage, authUser, partner, isCloudMode]);
 
-  // Seed a root history entry when cold-starting straight into #chat or #pet
-  // so OS edge-swipe-back returns to the ledger homepage instead of a blank page.
-  useEffect(() => {
-    const hashPage = getHashPage();
-    if (!hashPage || window.history.state?.daxiPage === hashPage) return;
-    const baseUrl = `${window.location.pathname}${window.location.search}`;
-    window.history.replaceState({ daxiPage: 'calendar' }, '', baseUrl);
-    window.history.pushState({ daxiPage: hashPage }, '', `${baseUrl}#${hashPage}`);
-  }, []);
-
   const openSubpage = useCallback((page: 'chat' | 'pet') => {
     if (activePage === 'calendar' || activePage === 'list') {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
     window.scrollTo(0, 0);
-    const baseUrl = `${window.location.pathname}${window.location.search}`;
     if (getHashPage() !== page) {
-      window.history.pushState({ daxiPage: page }, '', `${baseUrl}#${page}`);
-    } else if (window.history.state?.daxiPage !== page) {
-      window.history.replaceState({ daxiPage: 'calendar' }, '', baseUrl);
+      const baseUrl = `${window.location.pathname}${window.location.search}`;
       window.history.pushState({ daxiPage: page }, '', `${baseUrl}#${page}`);
     }
     setActivePage(page);
@@ -1913,7 +1892,6 @@ export default function App({ onInitialReady }: AppProps) {
   }, [restoreLedgerFromSubpage]);
 
   const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
-  openChatPageRef.current = openChatPage;
   const closeChatPage = useCallback(() => closeSubpage('chat'), [closeSubpage]);
   const closePetPage = useCallback(() => closeSubpage('pet'), [closeSubpage]);
 
