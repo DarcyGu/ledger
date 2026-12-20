@@ -186,6 +186,24 @@ export function computeManualDragScrollTop(
   const maxScroll = Math.max(0, scrollHeight - clientHeight);
   return Math.min(maxScroll, Math.max(0, currentScrollTop - deltaY));
 }
+
+export function shouldAutoLoadOlderHistory(params: {
+  top: number;
+  previousTop: number;
+  historyStatus: 'idle' | 'loading' | 'failed';
+  loading: boolean;
+  hasOlder: boolean;
+  gestureLocked: boolean;
+  now: number;
+  cooldownUntil: number;
+  initialized: boolean;
+}): boolean {
+  if (!params.initialized || !params.hasOlder) return false;
+  if (params.loading || params.historyStatus !== 'idle') return false;
+  if (params.gestureLocked || params.now < params.cooldownUntil) return false;
+  return params.top < 100 && params.top < params.previousTop;
+}
+
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -459,6 +477,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   if (preview) visibleMessages.push(preview.message);
   const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
   const loadingHistory = useRef(false);
+  const historyGestureLockedRef = useRef(false);
+  const historyCooldownUntilRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
   const previousScroll = useRef(0);
   const anchor = useRef<{ bubble: Element; offset: number } | null>(null);
   const hasOlder = startIndex > 0 || !!onLoadOlder;
@@ -467,8 +488,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     if (!isLoading && windowStart == null) setWindowStart(startIndex);
   }, [isLoading, windowStart, startIndex]);
 
-  const loadOlder = async () => {
+  const loadOlder = async (manual = false) => {
     if (loadingHistory.current || !hasOlder || isLoading) return;
+    if (!manual) historyGestureLockedRef.current = true;
+    historyCooldownUntilRef.current = Date.now() + 650;
     const content = contentRef.current;
     const first = visibleMessages[0];
     const bubble = first && document.getElementById('chat-msg-' + first.id)?.lastElementChild;
@@ -477,6 +500,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       anchor.current = { bubble, offset: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top };
     }
     if (startIndex > 0) {
+      loadingHistory.current = true;
       setWindowStart(Math.max(0, startIndex - CHAT_PAGE_SIZE));
       return;
     }
@@ -490,16 +514,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       setHistoryStatus('failed');
     } finally {
       loadingHistory.current = false;
+      historyCooldownUntilRef.current = Date.now() + 650;
     }
   };
 
   React.useLayoutEffect(() => {
+    if (historyStatus === 'loading') return;
+    loadingHistory.current = false;
     const el = scrollRef.current;
     const content = contentRef.current;
     const saved = anchor.current;
-    if (!el || !content || !saved || historyStatus === 'loading') return;
+    if (!el || !content || !saved) return;
     anchor.current = null;
+    historyCooldownUntilRef.current = Date.now() + 650;
     if (!saved.bubble.isConnected) return;
+    if (manualMomentumRafRef.current !== null) {
+      window.cancelAnimationFrame(manualMomentumRafRef.current);
+      manualMomentumRafRef.current = null;
+    }
     const delta = saved.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top - saved.offset;
     el.scrollTop += delta;
     previousScroll.current = el.scrollTop;
@@ -787,6 +819,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     clearForcePinTimers();
+    if (e.pointerType !== 'touch' && !loadingHistory.current) {
+      historyGestureLockedRef.current = false;
+    }
     if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
     smoothScrollUntilRef.current = 0;
     feedTapStartRef.current = { x: e.clientX, y: e.clientY };
@@ -1150,6 +1185,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onTouchStart = (e: TouchEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      if (!loadingHistory.current) {
+        historyGestureLockedRef.current = false;
+      }
       if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
@@ -1242,6 +1280,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      const wheelNow = Date.now();
+      if (wheelNow - lastWheelAtRef.current > 240 && !loadingHistory.current) {
+        historyGestureLockedRef.current = false;
+      }
+      lastWheelAtRef.current = wheelNow;
       if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
       if (isCollapseActive()) {
@@ -1274,6 +1317,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       jumpBelowRef.current = null;
       hasReachedUnreadRef.current = false;
       smoothScrollUntilRef.current = 0;
+      loadingHistory.current = false;
+      historyGestureLockedRef.current = false;
+      historyCooldownUntilRef.current = 0;
+      anchor.current = null;
+      setHistoryStatus('idle');
       prevPanelRef.current = null;
       prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
       setShowJumpToUnread(false);
@@ -1425,6 +1473,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     clearForcePinTimers();
     cancelManualMomentum();
     smoothScrollUntilRef.current = 0;
+    historyCooldownUntilRef.current = Date.now() + 850;
     dismissComposerFocus();
     isNearBottomRef.current = false;
     if (index < startIndex) flushSync(() => setWindowStart(Math.max(0, index - 4)));
@@ -1503,7 +1552,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 if (media.panel && top !== previousScroll.current && feed.scrollHeight - feed.clientHeight - top > 4) {
                   dismissMediaPanel();
                 }
-                if (top < 100 && top < previousScroll.current && historyStatus === 'idle') void loadOlder();
+                if (shouldAutoLoadOlderHistory({
+                  top,
+                  previousTop: previousScroll.current,
+                  historyStatus,
+                  loading: loadingHistory.current,
+                  hasOlder,
+                  gestureLocked: historyGestureLockedRef.current,
+                  now: Date.now(),
+                  cooldownUntil: historyCooldownUntilRef.current,
+                  initialized: hasInitiallyScrolledRef.current,
+                })) {
+                  void loadOlder(false);
+                }
                 previousScroll.current = top;
                 handleScroll();
               }}
@@ -1514,7 +1575,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             >
               <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
                 {hasOlder && (
-                  <button type="button" disabled={historyStatus === 'loading'} onClick={loadOlder}
+                  <button type="button" disabled={historyStatus === 'loading'} onClick={() => void loadOlder(true)}
                     className="mx-auto flex h-8 items-center justify-center gap-1 px-4 text-xs text-slate-400">
                     {historyStatus === 'loading' ? <Loader2 className="size-4 animate-spin" aria-label="加载中" />
                       : historyStatus === 'failed' ? '加载失败，点此重试' : '查看更早的消息'}
