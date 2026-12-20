@@ -1849,7 +1849,13 @@ export default function App({ onInitialReady }: AppProps) {
   return (
     <div
       className={`flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
-        isFullPage ? 'h-dvh overflow-hidden' : isCloudMode && partner ? 'min-h-screen pb-24' : 'min-h-screen pb-[var(--safe-bottom)]'
+        inChatPage
+          ? 'fixed inset-0 overflow-hidden'
+          : isFullPage
+            ? 'h-dvh overflow-hidden'
+            : isCloudMode && partner
+              ? 'min-h-screen pb-24'
+              : 'min-h-screen pb-[var(--safe-bottom)]'
       }`}
     >
       {!isFullPage && (

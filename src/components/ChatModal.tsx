@@ -1012,8 +1012,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       // Reserve transform for horizontal page transitions. The top inset must
       // follow the visible screen immediately, even while entering chat.
       if (section) {
-        if (moved) section.style.top = top ? `${top}px` : '';
-        if (sizeChanged) section.style.maxHeight = constrained ? `${height}px` : '';
+        const nextTop = top ? `${top}px` : '';
+        const nextMaxHeight = constrained ? `${height}px` : '';
+        if (section.style.top !== nextTop) section.style.top = nextTop;
+        if (section.style.maxHeight !== nextMaxHeight) section.style.maxHeight = nextMaxHeight;
       }
 
       if (collapseAnchorRef.current?.active) {
@@ -1036,6 +1038,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (frame !== undefined || document.hidden) return;
       frame = window.requestAnimationFrame(() => {
         frame = undefined;
+        if (!focused && window.scrollY !== 0) window.scrollTo(0, 0);
         applyViewportFrame();
         if (performance.now() < sampleUntil) scheduleFrame();
       });
@@ -1080,8 +1083,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         gap > 120,
       );
       if (!hasSoftwareKeyboard) return;
-      // iOS tears down the soft keyboard when leaving the app without always blurring
-      // the textarea or resetting visualViewport.height, leaving an empty keyboard gap on return.
+      // iOS tears down or hides the soft keyboard when leaving the app or entering the app switcher
+      // without always blurring the textarea or resetting visualViewport/dvh, leaving an empty gap.
       hadKeyboardBeforeHide = true;
       clearForcePinTimers();
       endCollapse();
@@ -1090,6 +1093,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (activeInput && input) {
         input.blur();
       }
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
       if (section) {
         section.style.top = '';
         section.style.maxHeight = '';
@@ -1098,14 +1102,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
     const onWindowBlur = (e: FocusEvent) => {
       if (e.target !== window) return;
-      if (document.hidden) {
-        onHide();
-        return;
-      }
-      if (input && document.activeElement === input) {
-        clearForcePinTimers();
-        input.blur();
-      }
+      onHide();
     };
     const onResume = () => {
       if (document.hidden) return;
@@ -1122,7 +1119,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       } else {
         focused = !!input && document.activeElement === input;
       }
-      maxHeight = Math.max(window.innerHeight, vv.height);
+      maxHeight = Math.max(maxHeight, window.innerHeight, vv.height, section?.parentElement?.clientHeight || 0);
       applyViewportFrame();
       trackKeyboard();
       if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
