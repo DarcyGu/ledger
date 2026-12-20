@@ -7,6 +7,7 @@ import type { ChatDraft, OutgoingMedia } from '../types/chatMedia';
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack';
 import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, X } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, isLedgerReceipt, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
@@ -300,6 +301,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       onCloseRef.current();
     }, 220);
   }, []);
+
+  useEdgeSwipeBack(sectionRef, {
+    enabled: isOpen,
+    onBack: onClose,
+    reducedMotion: Boolean(prefersReducedMotion),
+    isClosingRef,
+  });
 
   useEffect(() => {
     if (!isOpen) {

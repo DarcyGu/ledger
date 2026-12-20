@@ -226,15 +226,7 @@ export default function App({ onInitialReady }: AppProps) {
   onInitialReadyRef.current = onInitialReady;
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
-  const getHashPage = (): 'chat' | 'pet' | null => {
-    if (typeof window === 'undefined') return null;
-    if (window.location.hash === '#chat') return 'chat';
-    if (window.location.hash === '#pet') return 'pet';
-    return null;
-  };
-  const [activePage, setActivePage] = useState<AppActivePage>(() => getHashPage() ?? 'calendar');
-  const activePageRef = useRef(activePage);
-  activePageRef.current = activePage;
+  const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -1408,9 +1400,6 @@ export default function App({ onInitialReady }: AppProps) {
     });
     setSelectedDateKey(dateKey);
     setOwnerFilter('mine');
-    if (typeof window !== 'undefined' && window.location.hash === '#pet') {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    }
     setActivePage('calendar');
   }, []);
 
@@ -1832,39 +1821,10 @@ export default function App({ onInitialReady }: AppProps) {
     requestAnimationFrame(() => window.scrollTo(0, scrollY));
   }, []);
 
-  useEffect(() => {
-    const syncFromHash = () => {
-      const hashPage = getHashPage();
-      const cur = activePageRef.current;
-      if (hashPage) {
-        if (cur === 'calendar' || cur === 'list') {
-          ledgerReturn.current = { page: cur, scrollY: window.scrollY };
-        }
-        if (cur !== hashPage) {
-          window.scrollTo(0, 0);
-          setActivePage(hashPage);
-        }
-        return;
-      }
-      if (cur === 'chat' || cur === 'pet') {
-        restoreLedgerFromSubpage();
-      }
-    };
-    window.addEventListener('popstate', syncFromHash);
-    window.addEventListener('hashchange', syncFromHash);
-    return () => {
-      window.removeEventListener('popstate', syncFromHash);
-      window.removeEventListener('hashchange', syncFromHash);
-    };
-  }, [restoreLedgerFromSubpage]);
-
-  // If someone lands on #chat or #pet while unavailable, clear the hash and return to calendar.
+  // If active subpage becomes unavailable (logout/unpair), return to calendar.
   useEffect(() => {
     if (verifying || awaitingSnapshot || (activePage !== 'chat' && activePage !== 'pet')) return;
     if (authUser && partner && (activePage !== 'pet' || isCloudMode)) return;
-    if (getHashPage()) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    }
     setActivePage('calendar');
   }, [verifying, awaitingSnapshot, activePage, authUser, partner, isCloudMode]);
 
@@ -1873,27 +1833,16 @@ export default function App({ onInitialReady }: AppProps) {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
     window.scrollTo(0, 0);
-    if (getHashPage() !== page) {
-      const baseUrl = `${window.location.pathname}${window.location.search}`;
-      window.history.pushState({ daxiPage: page }, '', `${baseUrl}#${page}`);
-    }
     setActivePage(page);
   }, [activePage]);
 
-  const closeSubpage = useCallback((page: 'chat' | 'pet') => {
-    if (getHashPage() === page && window.history.state?.daxiPage === page) {
-      window.history.back();
-      return;
-    }
-    if (getHashPage() === page) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    }
+  const closeSubpage = useCallback(() => {
     restoreLedgerFromSubpage();
   }, [restoreLedgerFromSubpage]);
 
   const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
-  const closeChatPage = useCallback(() => closeSubpage('chat'), [closeSubpage]);
-  const closePetPage = useCallback(() => closeSubpage('pet'), [closeSubpage]);
+  const closeChatPage = closeSubpage;
+  const closePetPage = closeSubpage;
 
   return (
     <div
@@ -1918,9 +1867,6 @@ export default function App({ onInitialReady }: AppProps) {
             if (page === 'chat') {
               if (activePage !== 'chat') openSubpage('chat');
               return;
-            }
-            if (getHashPage()) {
-              window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
             }
             setActivePage(page);
           }}
