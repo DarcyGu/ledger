@@ -143,6 +143,21 @@ export function shouldDismissKeyboardOnDrag(params: {
   return Math.hypot(params.currentX - params.startX, params.currentY - params.startY) > 8;
 }
 
+export function classifyPanelDismissalTouch(params: {
+  active: boolean;
+  edge: boolean;
+  selected: boolean;
+  interactive: boolean;
+  cancelable: boolean;
+  dx: number;
+  dy: number;
+}): 'ignore' | 'wait' | 'reserve' | 'native-dismiss' | 'manual-dismiss' {
+  if (!params.active || params.edge || params.selected) return 'ignore';
+  const moved = Math.hypot(params.dx, params.dy) > 8;
+  if (params.interactive || !params.cancelable) return moved ? 'native-dismiss' : 'wait';
+  return moved ? 'manual-dismiss' : 'reserve';
+}
+
 export function shouldLockVerticalKeyboardDismiss(
   dx: number,
   dy: number,
@@ -645,7 +660,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       distanceFromBottom: panelCollapse || scroll.current?.following
         ? 0 : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight),
       active: true,
-      deadline: Date.now() + (panelCollapse ? 250 : 900),
+      deadline: Date.now() + (panelCollapse ? 750 : 900),
     };
     applyCollapseAnchor();
   };
@@ -685,6 +700,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleFeedClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (prevPanelRef.current === 'plus' || prevPanelRef.current === 'stickers') captureCollapseAnchor(true);
     dismissMediaPanel();
     const start = feedTapStartRef.current;
     feedTapStartRef.current = null;
@@ -894,6 +910,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       lastY: number;
       lastTime: number;
       velocityY: number;
+      intercepted: boolean;
+      interactive: boolean;
       mode: 'undecided' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
     let drag: DragState | null = null;
@@ -973,6 +991,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         lastY: t.clientY,
         lastTime: performance.now(),
         velocityY: 0,
+        intercepted: false,
+        interactive: Boolean(e.target instanceof Element && e.target.closest('button, a, input, textarea, select')),
         mode: 'undecided',
       };
     };
@@ -987,6 +1007,39 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       const dt = Math.max(1, now - drag.lastTime);
 
       if (drag.mode === 'undecided') {
+        const dismissingPanel = prevPanelRef.current;
+        const openPanel = dismissingPanel === 'plus' || dismissingPanel === 'stickers';
+        const action = classifyPanelDismissalTouch({
+          active: Boolean(openPanel || viewportRef.current?.keyboardOpen),
+          edge: e.currentTarget === edgeHit,
+          selected: Boolean(window.getSelection()?.toString().length),
+          interactive: drag.interactive,
+          cancelable: e.cancelable,
+          dx,
+          dy,
+        });
+        if (action !== 'ignore') {
+          if (action === 'wait') return;
+          if (action === 'native-dismiss') {
+            drag.mode = 'scroll';
+            dismissComposerFocus(false);
+            return;
+          }
+          // Own the touch before native scrolling starts, then continue it through collapse.
+          e.preventDefault();
+          drag.intercepted = true;
+          if (action === 'reserve') return;
+          if (openPanel) captureCollapseAnchor(true);
+          else captureCollapseAnchor();
+          drag.mode = 'manual-scroll';
+          dragBy(deltaY);
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+          dismissComposerFocus(!openPanel);
+          return;
+        }
+
         if (dx > 8 && dx > Math.abs(dy) * 1.35) {
           drag.mode = 'horizontal';
           return;
@@ -1049,6 +1102,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const onTouchEnd = (event: TouchEvent) => {
       if (!event.touches.length) scroll.current?.touch(false);
+      if (!event.touches.length && event.type !== 'touchcancel' && drag?.intercepted && drag.mode === 'undecided' && !window.getSelection()?.toString().length) {
+        const panel = prevPanelRef.current;
+        if (panel === 'plus' || panel === 'stickers') captureCollapseAnchor(true);
+        dismissComposerFocus(true);
+      }
       finishDrag(event.type === 'touchcancel');
     };
 
@@ -1140,7 +1198,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const messageAdded =
       (lastMsgId !== prevMeta.lastId && messages.length >= prevMeta.count) ||
       (hasPreview && !prevMeta.hasPreview);
-    scroll.current?.layout(messageAdded && !prefersReducedMotion);
+    if (!applyCollapseAnchor()) scroll.current?.layout(messageAdded && !prefersReducedMotion);
   }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
 
   React.useLayoutEffect(() => {

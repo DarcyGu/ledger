@@ -11,7 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
   ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop, computePreservedScrollTop,
-  computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
+  classifyPanelDismissalTouch, computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
   petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
   resolveChatViewport, shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
   shouldLockVerticalKeyboardDismiss,
@@ -1508,4 +1508,19 @@ test('computePreservedScrollTop keeps original messages stationary when older me
     scrollHeight: 2700,
     clientHeight: 700,
   }), 2000);
+});
+
+test('panel dismissal owns eligible touch before scrolling and retains all directions', () => {
+  const base = { active: true, edge: false, selected: false, interactive: false, cancelable: true, dx: 0, dy: 0 };
+  assert.equal(classifyPanelDismissalTouch(base), 'reserve');
+  assert.equal(classifyPanelDismissalTouch({ ...base, dx: 8 }), 'reserve');
+  for (const [dx, dy] of [[9, 0], [-9, 0], [0, 9], [0, -9], [6, 6]] as const) {
+    assert.equal(classifyPanelDismissalTouch({ ...base, dx, dy }), 'manual-dismiss');
+  }
+  assert.equal(classifyPanelDismissalTouch({ ...base, interactive: true }), 'wait');
+  assert.equal(classifyPanelDismissalTouch({ ...base, interactive: true, dy: 9 }), 'native-dismiss');
+  assert.equal(classifyPanelDismissalTouch({ ...base, cancelable: false, dy: 9 }), 'native-dismiss');
+  assert.equal(classifyPanelDismissalTouch({ ...base, edge: true, dy: 9 }), 'ignore');
+  assert.equal(classifyPanelDismissalTouch({ ...base, selected: true, dy: 9 }), 'ignore');
+  assert.equal(classifyPanelDismissalTouch({ ...base, active: false, dy: 9 }), 'ignore');
 });
