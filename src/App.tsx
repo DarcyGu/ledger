@@ -42,6 +42,7 @@ import {
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
 import type { ChatDraft } from './types/chatMedia';
+import { clearChatImageCache } from './utils/chatImageCache';
 import { uploadAttachment } from './utils/chatMedia';
 import { ChatModal, computeUnreadChatState, petReplyStaggerMs } from './components/ChatModal';
 import { useChatNotifications } from './hooks/useChatNotifications';
@@ -479,6 +480,7 @@ export default function App({ onInitialReady }: AppProps) {
     sessionEpoch.current++;
     const previousId = authUserRef.current?.id;
     if (previousId) void writeLedgerCache(previousId, null);
+    void clearChatImageCache();
     for (const entry of pendingPatchRef.current.values()) window.clearTimeout(entry.timer);
     pendingPatchRef.current.clear();
     tempIdMapRef.current.clear();

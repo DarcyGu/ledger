@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { Download, Loader2, Pause, RotateCw, Volume2, X } from 'lucide-react';
 import { chatMediaApi } from '../api/client';
 import { attachmentUrl, uploadAttachment } from '../utils/chatMedia';
+import { loadCachedImageBlob } from '../utils/chatImageCache';
+import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { mediaLabel, type ChatMedia, type MediaLibrary, type OutgoingMedia } from '../types/chatMedia';
 import type { ChatMessage } from '../types/expense';
 import { useToast } from './BottomToast';
@@ -175,13 +177,17 @@ export function MediaBubble({ msg, ui, retry }: {
   const media = msg.media!;
   const voice = media.kind === 'voice', sticker = media.kind === 'sticker';
   const playing = ui.playing === media.id;
-  const [bad, setBad] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const local = useFileUrl(msg.localFile);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const hold = useHold(() => { if (!msg.deliveryStatus) ui.setAction({ type: 'menu', media, message: msg }); });
   const caption = ui.transcripts[media.id];
   const ratio = (media.width || 1) / (media.height || 1);
-  const src = msg.localFile ? local : attachmentUrl(media.id, true) + (attempt ? '&retry=' + attempt : '');
+  const remoteUrl = !voice && !msg.localFile ? attachmentUrl(media.id, !sticker) : null;
+  const cached = useCachedImageUrl(remoteUrl, { attempt, lazyRef: buttonRef });
+  const src = msg.localFile ? local : cached.src;
+  const bad = imgError || cached.failed;
   return <>
     <div className="flex items-center gap-2 max-w-full">
       {msg.deliveryStatus === 'failed' && msg.operationId &&
@@ -190,10 +196,10 @@ export function MediaBubble({ msg, ui, retry }: {
       {msg.deliveryStatus === 'sending' && <span className="flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
         <Loader2 size={15} className="animate-spin" />{msg.uploadProgress ? msg.uploadProgress + '%' : null}
       </span>}
-      <button type="button" disabled={!!msg.deliveryStatus} {...hold}
+      <button ref={buttonRef} type="button" disabled={!!msg.deliveryStatus} {...hold}
         onClick={() => {
           if (voice) ui.play(media, msg.isMine);
-          else if (bad) { setBad(false); setAttempt(n => n + 1); }
+          else if (bad) { setImgError(false); setAttempt(n => n + 1); }
           else ui.setAction({ type: 'photo', media });
         }}
         aria-label={voice ? (playing ? '暂停' : '播放') + media.seconds + '秒语音' : '查看' + mediaLabel[media.kind]}
@@ -209,7 +215,7 @@ export function MediaBubble({ msg, ui, retry }: {
           {playing && <span className="flex gap-0.5 items-center">{[6, 13, 9, 15].map(h =>
             <i key={h} className="w-0.5 bg-current rounded-full animate-pulse" style={{ height: h, animationDelay: h * 60 + 'ms' }} />)}</span>}
         </> : bad ? <span className="text-xs text-slate-400">点按重试</span> :
-          src && <img loading="lazy" src={src} draggable={false} onError={() => setBad(true)} alt={mediaLabel[media.kind]}
+          src && <img src={src} draggable={false} onError={() => setImgError(true)} alt={mediaLabel[media.kind]}
             className={`size-full pointer-events-none ${sticker ? 'object-contain' : 'object-cover'}`} />}
       </button>
       {voice && !msg.isMine && ui.library && !ui.library.played.includes(media.id) &&
@@ -258,10 +264,8 @@ function usePhotoSaver(media: ChatMedia, onError: (msg: string) => void) {
   const loadFile = useCallback(async (): Promise<File> => {
     if (fileRef.current) return fileRef.current;
     if (!loadingRef.current) {
-      loadingRef.current = fetch(src, { credentials: 'include' })
-        .then(async res => {
-          if (!res.ok) throw new Error('图片加载失败');
-          const blob = await res.blob();
+      loadingRef.current = loadCachedImageBlob(src)
+        .then(blob => {
           const mime = blob.type || media.mime || 'image/jpeg';
           const file = new File([blob], photoFilename(mime), { type: mime });
           fileRef.current = file;
@@ -323,8 +327,11 @@ function rubberBand(value: number, min: number, max: number, factor = 0.3): numb
 }
 
 function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () => void; onError: (msg: string) => void }) {
-  const [bad, setBad] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const src = attachmentUrl(media.id);
+  const cached = useCachedImageUrl(src);
+  const bad = imgError || cached.failed;
+  const displaySrc = cached.src;
   const { save, saving } = usePhotoSaver(media, onError);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -337,7 +344,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
     const stage = stageRef.current;
     const img = imgRef.current;
     const root = rootRef.current;
-    if (!stage || !img || !root || bad) return;
+    if (!stage || !img || !root || bad || !displaySrc) return;
 
     let state = { scale: 1, x: 0, y: 0 };
     let naturalW = media.width || 1;
@@ -802,7 +809,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       root.removeEventListener('gesturestart', preventNativeGesture);
       root.removeEventListener('gesturechange', preventNativeGesture);
     };
-  }, [bad, media.width, media.height, src]);
+  }, [bad, media.width, media.height, displaySrc]);
 
   return (
     <div
@@ -823,18 +830,20 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
       </div>
       <div
         ref={stageRef}
-        onClick={bad ? close : undefined}
+        onClick={bad || !displaySrc ? close : undefined}
         className="flex-1 min-h-0 flex items-center justify-center overflow-hidden touch-none"
       >
         {bad ? (
           <div className="text-slate-400 text-center">图片加载失败</div>
+        ) : !displaySrc ? (
+          <Loader2 className="size-7 text-white/70 animate-spin" />
         ) : (
           <img
             ref={imgRef}
-            src={src}
+            src={displaySrc}
             alt="聊天大图"
             draggable={false}
-            onError={() => setBad(true)}
+            onError={() => setImgError(true)}
             className="max-w-full max-h-full object-contain select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [transform-origin:center_center]"
           />
         )}

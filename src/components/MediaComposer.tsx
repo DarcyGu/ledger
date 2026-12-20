@@ -4,6 +4,7 @@ import { Camera, Check, CirclePlus, Crop, Image as PhotoIcon, Keyboard, Loader2,
 import { MAX_PHOTOS, type ChatMedia, type OutgoingMedia } from '../types/chatMedia';
 import { ImageCropper } from './ImageCropper';
 import { attachmentUrl, compressPhoto, decodePhoto, type CropRect } from '../utils/chatMedia';
+import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { VoiceRecorder } from './VoiceRecorder';
 import { useHold, type ChatMediaController } from './ChatMedia';
 
@@ -16,9 +17,11 @@ function StickerButton({ ui, media, arrange, send }: {
   const [dragging, setDragging] = useState(false);
   const [offset, setOffset] = useState([0, 0]);
   const pos = useRef([0, 0]);
+  const cellRef = useRef<HTMLDivElement | null>(null);
+  const { src } = useCachedImageUrl(attachmentUrl(media.id, false), { lazyRef: cellRef });
   const remove = () => ui.setAction({ type: 'remove', media });
   const hold = useHold(remove);
-  return <div data-sticker-id={media.id} className="relative aspect-square">
+  return <div ref={cellRef} data-sticker-id={media.id} className="relative aspect-square">
     <button type="button" aria-label={arrange ? '拖动排序' : '发送收藏表情'}
       className={`size-full relative p-1.5 rounded-xl select-none [-webkit-touch-callout:none] ${arrange ? 'touch-none bg-white/5' : 'active:bg-white/10'}`}
       style={dragging ? { zIndex: 5, opacity: 0.85, transform: 'translate(' + offset[0] + 'px,' + offset[1] + 'px) scale(1.08)' } : undefined}
@@ -43,7 +46,7 @@ function StickerButton({ ui, media, arrange, send }: {
         onPointerCancel() { setDragging(false); setOffset([0, 0]); },
       } : hold)}
       onClick={() => !arrange && send()}>
-      <img src={attachmentUrl(media.id, true)} loading="lazy" alt="" draggable={false} className="size-full object-contain pointer-events-none rounded-md" />
+      {src && <img src={src} alt="" draggable={false} className="size-full object-contain pointer-events-none rounded-md" />}
     </button>
     {arrange && <button type="button" aria-label="移除表情" onClick={remove}
       className="absolute top-0 right-0 size-6 grid place-items-center bg-slate-600 rounded-full"><X size={15} /></button>}

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Copy, Quote, X } from 'lucide-react';
 import type { ChatMessage, ChatQuote } from '../types/expense';
 import { attachmentUrl } from '../utils/chatMedia';
+import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { makeChatQuote } from '../utils/chatQuote';
 import { useHold, type ChatMediaController } from './ChatMedia';
 
@@ -19,10 +20,26 @@ export function MentionAvatar({ name, onMention, children }: {
   </button>;
 }
 
+function QuoteThumb({ media }: { media: NonNullable<ChatQuote['media']> }) {
+  const thumbRef = useRef<HTMLSpanElement | null>(null);
+  const url = attachmentUrl(media.id, media.kind !== 'sticker');
+  const { src } = useCachedImageUrl(url, { lazyRef: thumbRef });
+  return (
+    <span ref={thumbRef} className="size-8 rounded-md overflow-hidden bg-white/5 shrink-0 block">
+      {src && <img src={src} alt="" className="size-full object-cover" />}
+    </span>
+  );
+}
+
+function ExpandedQuoteImage({ mediaId }: { mediaId: string }) {
+  const { src } = useCachedImageUrl(attachmentUrl(mediaId));
+  if (!src) return null;
+  return <img src={src} className="max-h-[36dvh] rounded-lg mb-2" alt="" />;
+}
+
 export function QuoteSnippet({ quote }: { quote: ChatQuote }) {
   return <>
-    {quote.media && quote.media.kind !== 'voice' &&
-      <img src={attachmentUrl(quote.media.id, true)} alt="" loading="lazy" className="size-8 rounded-md object-cover shrink-0" />}
+    {quote.media && quote.media.kind !== 'voice' && <QuoteThumb media={quote.media} />}
     <span className="min-w-0 break-words line-clamp-2 leading-5">
       <span className="font-medium text-slate-300">{quote.senderName}：</span>{quote.text}
     </span>
@@ -53,8 +70,7 @@ export function QuotedMessage({ quote, jump }: { quote: ChatQuote; jump: (id: st
             <button type="button" aria-label="关闭" onClick={() => setExpanded(false)} className="grid size-9 place-items-center"><X size={18} /></button>
           </div>
           <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words">
-            {quote.media && quote.media.kind !== 'voice' &&
-              <img src={attachmentUrl(quote.media.id)} className="max-h-[36dvh] rounded-lg mb-2" alt="" />}
+            {quote.media && quote.media.kind !== 'voice' && <ExpandedQuoteImage mediaId={quote.media.id} />}
             {quote.media?.kind === 'voice' && <audio controls src={attachmentUrl(quote.media.id)} className="max-w-full" />}
             {quote.text}
           </div>
