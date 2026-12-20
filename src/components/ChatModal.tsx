@@ -898,6 +898,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const input = inputRef.current;
     let focused = !!input && document.activeElement === input;
+    let hadKeyboardBeforeHide = false;
     let collapseTimer: number | undefined;
     const endCollapse = () => {
       window.clearTimeout(collapseTimer);
@@ -969,11 +970,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
     const onFocus = () => {
       endCollapse();
+      hadKeyboardBeforeHide = false;
       focused = true;
       trackKeyboard();
     };
     const onBlur = () => {
       focused = false;
+      if (document.hidden) {
+        endCollapse();
+        applyViewportFrame();
+        return;
+      }
       // Some iOS keyboard dismissals never deliver the last viewport resize.
       // Follow the animation, then release the inline height unconditionally.
       if (previous?.keyboardOpen) {
@@ -985,17 +992,65 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
       trackKeyboard();
     };
+    const onHide = () => {
+      const gap = Math.max(maxHeight, window.innerHeight, vv.height) - vv.height;
+      const hasSoftwareKeyboard = Boolean(
+        previous?.keyboardOpen ||
+        previous?.trackingCollapse ||
+        collapseTimer !== undefined ||
+        (focused && gap > 120),
+      );
+      if (!hasSoftwareKeyboard) return;
+      // iOS tears down the soft keyboard when leaving the app without always blurring
+      // the textarea or resetting visualViewport.height, leaving an empty keyboard gap on return.
+      hadKeyboardBeforeHide = true;
+      clearForcePinTimers();
+      endCollapse();
+      collapseAnchorRef.current = null;
+      focused = false;
+      if (input && document.activeElement === input) {
+        input.blur();
+      }
+      if (section) {
+        section.style.top = '';
+        section.style.maxHeight = '';
+      }
+      applyViewportFrame();
+    };
     const onResume = () => {
       if (document.hidden) return;
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
       endCollapse();
-      focused = !!input && document.activeElement === input;
+      if (hadKeyboardBeforeHide) {
+        hadKeyboardBeforeHide = false;
+        clearForcePinTimers();
+        collapseAnchorRef.current = null;
+        if (input && document.activeElement === input) {
+          input.blur();
+        }
+        focused = false;
+      } else {
+        focused = !!input && document.activeElement === input;
+      }
+      maxHeight = Math.max(window.innerHeight, vv.height);
       applyViewportFrame();
+      trackKeyboard();
+      if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
+        scrollToBottom(false);
+        handleScroll();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) onHide();
+      else onResume();
     };
     applyViewportFrame();
     input?.addEventListener('focus', onFocus);
     input?.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', onHide);
     window.addEventListener('pageshow', onResume);
-    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     vv.addEventListener('resize', scheduleFrame);
     vv.addEventListener('scroll', scheduleFrame);
     window.addEventListener('resize', scheduleFrame);
@@ -1009,8 +1064,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       endCollapse();
       input?.removeEventListener('focus', onFocus);
       input?.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', onHide);
       window.removeEventListener('pageshow', onResume);
-      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       vv.removeEventListener('resize', scheduleFrame);
       vv.removeEventListener('scroll', scheduleFrame);
       window.removeEventListener('resize', scheduleFrame);
