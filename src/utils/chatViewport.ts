@@ -25,7 +25,7 @@ interface ChatViewportCallbacks {
   onFocus(): void;
   onBlur(): void;
   onInterrupt(): void;
-  onChange(next: ChatViewport, flagsChanged: boolean, keyboardInset: number): void;
+  onChange(next: ChatViewport, flagsChanged: boolean): void;
 }
 
 const KEYBOARD_ANIMATION_MS = 450;
@@ -69,9 +69,7 @@ export function observeChatViewport(
     const nextMaxHeight = constrained ? `${height}px` : '';
     if (section.style.top !== nextTop) section.style.top = nextTop;
     if (section.style.maxHeight !== nextMaxHeight) section.style.maxHeight = nextMaxHeight;
-    const keyboardInset = constrained && vv && vv.scale <= 1.01
-      ? Math.max(0, Math.round(layoutHeight) - height) : 0;
-    callbacks.onChange(next, flagsChanged, keyboardInset);
+    callbacks.onChange(next, flagsChanged);
   };
 
   const measure = () => {

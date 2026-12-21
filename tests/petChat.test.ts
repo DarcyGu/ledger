@@ -13,7 +13,7 @@ import {
   ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop, computePreservedScrollTop,
   computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
   petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
-  resolveChatViewport, shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
+  resolveChatViewport, shouldAutoLoadOlderHistory, shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
   shouldLockVerticalKeyboardDismiss,
 } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
@@ -1475,6 +1475,30 @@ test('bare quote @pet mentions instruct direct reply to quoted text, image/stick
   const batchData = JSON.parse(batchReq.contents[0].parts[0].text);
   assert.match(batchData.待回复消息[0].任务说明, /仅引用了这条消息并@你/);
   assert.equal(batchData.待回复消息[1].任务说明, undefined);
+});
+
+test('shouldAutoLoadOlderHistory triggers at most once per gesture and honors cooldown and loading state', () => {
+  const base = {
+    top: 80,
+    previousTop: 150,
+    historyStatus: 'idle' as const,
+    loading: false,
+    hasOlder: true,
+    gestureLocked: false,
+    now: 2000,
+    cooldownUntil: 1000,
+    initialized: true,
+  };
+  assert.equal(shouldAutoLoadOlderHistory(base), true);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, gestureLocked: true }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, now: 1200, cooldownUntil: 1650 }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, loading: true }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, historyStatus: 'loading' }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, historyStatus: 'failed' }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, initialized: false }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, hasOlder: false }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, top: 100, previousTop: 150 }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, top: 80, previousTop: 60 }), false);
 });
 
 test('computePreservedScrollTop keeps original messages stationary when older messages prepend', () => {

@@ -732,30 +732,23 @@ export default function App({ onInitialReady }: AppProps) {
     const query = older ? { before: cursor.before } : cursor.after == null
       ? { readAt: loadChatReadAt(uid, pid) } : { after: cursor.after };
     const res = await fetchChatMessagesApi(uid, pid, authTokenRef.current, query);
-    // Older pages stay outside React state until the feed stops moving. Advance
-    // the cursor with the page so closing chat cannot skip a buffered page.
-    const applyPage = () => {
-      if (sessionEpoch.current !== epoch || authUserRef.current?.id !== uid ||
-          partnerRef.current?.id !== pid || res.partner?.id !== pid || cursor !== chatHistory.current ||
-          (older && cursor.before !== query.before)) return;
+    if (sessionEpoch.current !== epoch || authUserRef.current?.id !== uid ||
+        partnerRef.current?.id !== pid || res.partner?.id !== pid || cursor !== chatHistory.current) return;
 
-      if (older || cursor.after == null) {
-        cursor.before = res.page?.before ?? undefined;
-        setHasOlderChat(cursor.before != null);
-      }
-      if (!older) {
-        // Only a contiguous HTTP response can advance this cursor. Realtime
-        // messages can arrive out of order or skip a disconnected interval.
-        cursor.after = res.page?.after;
-        setLoadedRoom(uid + ':' + pid);
-        setCanPreviewDigest(res.canPreviewDigest === true);
-      }
-      const incoming = res.messages.filter(m => !staggerHoldRef.current.has(m.id));
-      if (incoming.length) setChatMessages(prev => mergeChatMessages(prev, incoming));
-      applyServerReadAt(res.lastReadAt);
-    };
-    if (older) return applyPage;
-    applyPage();
+    if (older || cursor.after == null) {
+      cursor.before = res.page?.before ?? undefined;
+      setHasOlderChat(cursor.before != null);
+    }
+    if (!older) {
+      // Only a contiguous HTTP response can advance this cursor. Realtime
+      // messages can arrive out of order or skip a disconnected interval.
+      cursor.after = res.page?.after;
+      setLoadedRoom(uid + ':' + pid);
+      setCanPreviewDigest(res.canPreviewDigest === true);
+    }
+    const incoming = res.messages.filter(m => !staggerHoldRef.current.has(m.id));
+    if (incoming.length) setChatMessages(prev => mergeChatMessages(prev, incoming));
+    applyServerReadAt(res.lastReadAt);
   }, [applyServerReadAt]);
 
   const refreshChat = useCallback(async () => {
@@ -1915,7 +1908,7 @@ export default function App({ onInitialReady }: AppProps) {
             isOpen
             onClose={closeChatPage}
             messages={displayChatMessages}
-            onPrefetchOlder={hasOlderChat ? () => fetchChat(true) : undefined}
+            onLoadOlder={hasOlderChat ? () => fetchChat(true) : undefined}
             token={authToken}
             petName={petState?.name}
             audMode={audMode}

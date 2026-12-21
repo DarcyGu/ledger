@@ -1,10 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import type { MotionValue } from 'motion/react';
+import { createPortal, flushSync } from 'react-dom';
 import { Camera, Check, CirclePlus, Crop, Image as PhotoIcon, Keyboard, Loader2, Mic, Plus, Smile, X } from 'lucide-react';
 import { MAX_PHOTOS, type ChatMedia, type OutgoingMedia } from '../types/chatMedia';
 import { ImageCropper } from './ImageCropper';
-import { ComposerTray } from './ComposerTray';
 import { attachmentUrl, compressPhoto, decodePhoto, type CropRect } from '../utils/chatMedia';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { VoiceRecorder } from './VoiceRecorder';
@@ -100,10 +98,8 @@ function SelectionPreview({ selection, close, submit, busy }: {
     </div>, document.body);
 }
 
-export function MediaComposer({ ui, children, inputRef, keyboardInset, send }: {
-  ui: ChatMediaController; children: React.ReactNode;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  keyboardInset: MotionValue<number>;
+export function MediaComposer({ ui, children, focus, send }: {
+  ui: ChatMediaController; children: React.ReactNode; focus: () => void;
   send: (items: OutgoingMedia[]) => void;
 }) {
   const { panel, setPanel } = ui;
@@ -185,15 +181,15 @@ export function MediaComposer({ ui, children, inputRef, keyboardInset, send }: {
 
   const toggle = (next: 'voice' | 'stickers' | 'plus') => {
     if (next === panel) {
-      inputRef.current?.focus({ preventScroll: true });
-      setPanel(null);
+      flushSync(() => setPanel(null));
+      focus();
     } else {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       setPanel(next);
     }
   };
   const icon = 'grid place-items-center size-10 shrink-0 active:scale-90 transition-transform rounded-full text-slate-100 aria-pressed:text-emerald-300';
-  return <div>
+  return <>
     <input hidden type="file" aria-label="从相册选照片" multiple accept="image/*" ref={album} onChange={e => void select(e.target)} />
     <input hidden type="file" aria-label="拍摄照片" capture="environment" accept="image/*" ref={camera} onChange={e => void select(e.target)} />
     <input hidden type="file" aria-label="制作收藏表情" accept="image/*" ref={sticker} onChange={e => void select(e.target, true)} />
@@ -207,33 +203,31 @@ export function MediaComposer({ ui, children, inputRef, keyboardInset, send }: {
       <button type="button" className={icon} aria-label="更多功能" aria-pressed={panel === 'plus'}
         onClick={() => toggle('plus')}><CirclePlus size={26} strokeWidth={1.8} /></button>
     </div>
-    {loading && !selection && <div role="status" className="pt-2 text-xs text-emerald-300 text-center">正在处理照片…</div>}
-    <ComposerTray panel={panel === 'voice' ? null : panel} keyboardInset={keyboardInset} inputRef={inputRef}>
-      {panel === 'plus' && <div className="pt-5 pb-6 border-t border-white/5 grid grid-cols-4 gap-3 text-slate-300 text-[13px]">
-        {[{ name: '相册', node: album, Icon: PhotoIcon }, { name: '拍照', node: camera, Icon: Camera }].map(({ name, node, Icon }) =>
-          <button type="button" key={name} disabled={loading} onClick={() => node.current?.click()} className="flex flex-col items-center gap-2">
-            <span className="size-14 rounded-[18px] bg-white/10 text-white grid place-items-center active:bg-white/20"><Icon size={26} strokeWidth={1.7} /></span>
-            {name}
-          </button>)}
-      </div>}
-      {panel === 'stickers' && <div className="border-t border-white/5 pb-2">
-        <div className="flex items-center justify-between h-11 px-1 text-xs text-slate-400">
-          <span>{arrange ? '拖动排序' : '我的表情'}</span>
-          {ui.busy ? <Loader2 className="animate-spin" size={15} /> : !!ui.library?.stickers.length &&
-            <button type="button" className="text-emerald-300 text-sm p-2" onClick={() => setArrange(!arrange)}>{arrange ? '完成' : '管理'}</button>}
+    {loading && !selection && <div role="status" className="text-xs text-emerald-300 text-center">正在处理照片…</div>}
+    {panel === 'plus' && <div className="pt-5 pb-6 border-t border-white/5 grid grid-cols-4 gap-3 text-slate-300 text-[13px]">
+      {[{ name: '相册', node: album, Icon: PhotoIcon }, { name: '拍照', node: camera, Icon: Camera }].map(({ name, node, Icon }) =>
+        <button type="button" key={name} disabled={loading} onClick={() => node.current?.click()} className="flex flex-col items-center gap-2">
+          <span className="size-14 rounded-[18px] bg-white/10 text-white grid place-items-center active:bg-white/20"><Icon size={26} strokeWidth={1.7} /></span>
+          {name}
+        </button>)}
+    </div>}
+    {panel === 'stickers' && <div className="border-t border-white/5 pb-2">
+      <div className="flex items-center justify-between h-11 px-1 text-xs text-slate-400">
+        <span>{arrange ? '拖动排序' : '我的表情'}</span>
+        {ui.busy ? <Loader2 className="animate-spin" size={15} /> : !!ui.library?.stickers.length &&
+          <button type="button" className="text-emerald-300 text-sm p-2" onClick={() => setArrange(!arrange)}>{arrange ? '完成' : '管理'}</button>}
+      </div>
+      <div className="overflow-y-auto overscroll-contain h-[min(28dvh,235px)] touch-pan-y">
+        <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 px-1">
+          <button type="button" aria-label="添加自定义表情" disabled={loading}
+            className="grid place-items-center aspect-square bg-white/5 rounded-xl border border-dashed border-white/20 text-slate-300 active:bg-white/15"
+            onClick={() => sticker.current?.click()}><Plus size={28} /></button>
+          {ui.library?.stickers.map(m => <StickerButton key={m.id} ui={ui} media={m} arrange={arrange} send={() => send([{ media: m }])} />)}
         </div>
-        <div className="overflow-y-auto overscroll-contain h-[min(28dvh,235px)] touch-pan-y">
-          <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 px-1">
-            <button type="button" aria-label="添加自定义表情" disabled={loading}
-              className="grid place-items-center aspect-square bg-white/5 rounded-xl border border-dashed border-white/20 text-slate-300 active:bg-white/15"
-              onClick={() => sticker.current?.click()}><Plus size={28} /></button>
-            {ui.library?.stickers.map(m => <StickerButton key={m.id} ui={ui} media={m} arrange={arrange} send={() => send([{ media: m }])} />)}
-          </div>
-          {ui.loadFailed && <button type="button" onClick={ui.reload} className="block p-3 text-center text-sm text-slate-400">表情加载失败，点此重试</button>}
-        </div>
-      </div>}
-    </ComposerTray>
+        {ui.loadFailed && <button type="button" onClick={ui.reload} className="block p-3 text-center text-sm text-slate-400">表情加载失败，点此重试</button>}
+      </div>
+    </div>}
     {selection && <SelectionPreview selection={selection} close={() => setSelection(undefined)}
       submit={confirm} busy={loading} />}
-  </div>;
+  </>;
 }
