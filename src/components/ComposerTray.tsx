@@ -17,9 +17,12 @@ export function ComposerTray({ panel, keyboardInset, inputRef, children }: {
   useLayoutEffect(() => {
     const el = slot.current!;
     const fit = () => {
+      if (size.get() === 0) {
+        if (el.style.height !== '0px') el.style.height = '0px';
+        return;
+      }
       const available = size.get() - keyboardInset.get();
-      el.style.height = size.get() === 0 ? '0px'
-        : `max(0px, calc(${available}px + var(--tray-pad, 0px)))`;
+      el.style.height = `max(0px, calc(${available}px + var(--tray-pad, 0px)))`;
     };
     const offSize = size.on('change', fit);
     const offKeyboard = keyboardInset.on('change', fit);
