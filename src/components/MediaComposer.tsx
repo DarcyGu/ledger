@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal, flushSync } from 'react-dom';
+import { createPortal } from 'react-dom';
 import type { MotionValue } from 'motion/react';
 import { Camera, Check, CirclePlus, Crop, Image as PhotoIcon, Keyboard, Loader2, Mic, Plus, Smile, X } from 'lucide-react';
 import { MAX_PHOTOS, type ChatMedia, type OutgoingMedia } from '../types/chatMedia';
@@ -185,8 +185,8 @@ export function MediaComposer({ ui, children, inputRef, keyboardInset, send }: {
 
   const toggle = (next: 'voice' | 'stickers' | 'plus') => {
     if (next === panel) {
-      flushSync(() => setPanel(null));
       inputRef.current?.focus({ preventScroll: true });
+      setPanel(null);
     } else {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       setPanel(next);

@@ -786,6 +786,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const input = inputRef.current;
     if (!section || !input) return restoreRootScroll;
 
+    let mounted = false;
     const stop = observeChatViewport(section, input, {
       onFocus: handleInputFocus,
       onBlur: captureCollapseAnchor,
@@ -796,14 +797,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       },
       onChange(next, flagsChanged, inset) {
         viewportRef.current = next;
-        // Update the safe-area padding in the same frame as the keyboard
-        // inset, before React commits the shortcut row.
-        if (flagsChanged) composerRef.current?.toggleAttribute('data-keyboard', next.keyboardOpen);
         keyboardInset.set(inset);
-        if (flagsChanged) setViewport(next);
+        // Commit data-keyboard padding and the shortcut row together in a single frame
+        // so the composer never shifts twice during keyboard dismissal.
+        if (flagsChanged) {
+          if (mounted) flushSync(() => setViewport(next));
+          else setViewport(next);
+        }
         if (!applyCollapseAnchor() && hasInitiallyScrolledRef.current) scroll.current?.layout();
       },
     });
+    mounted = true;
     return () => {
       stop();
       viewportRef.current = null;
@@ -957,15 +961,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
         const panel = prevPanelRef.current;
-        if (dy < 0 && (panel === 'plus' || panel === 'stickers') &&
-            el.scrollHeight - el.clientHeight - el.scrollTop <= 4) {
-          // At the end of the feed an upward flick only dismisses the tray.
-          // Letting it fling against a shrinking scroll range can bounce into history.
-          drag.mode = 'dismiss-panel';
-          if (e.cancelable) e.preventDefault();
-          dismissMediaPanel();
-          return;
-        }
         if (isCollapseActive()) {
           drag.mode = 'dismiss-keyboard';
           drag.lastY = t.clientY;
@@ -973,6 +968,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           drag.velocityY = 0;
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
+        } else if (panel === 'plus' || panel === 'stickers') {
+          // Match keyboard swipe-to-dismiss: close the tray immediately and consume this drag
+          // so the shrinking bottom chrome cannot bounce or fling the feed into history.
+          drag.mode = 'dismiss-panel';
+          if (e.cancelable) e.preventDefault();
+          dismissComposerFocus(false);
         } else {
           drag.mode = 'scroll';
           scroll.current?.userInput(dy > 0);
@@ -1031,11 +1032,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
 
     const onWheel = (e: WheelEvent) => {
-      scroll.current?.userInput(e.deltaY < 0 && !isCollapseActive());
+      const panel = prevPanelRef.current;
+      scroll.current?.userInput(e.deltaY < 0 && !isCollapseActive() && panel !== 'plus' && panel !== 'stickers');
       cancelManualMomentum();
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
+      } else if (panel === 'plus' || panel === 'stickers') {
+        if (e.cancelable) e.preventDefault();
+        dismissComposerFocus(false);
       } else {
         dismissComposerFocus(false);
       }
@@ -1189,6 +1194,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   if (!isOpen) return null;
 
+  const hideComposerShortcuts = Boolean(viewport?.keyboardOpen || viewport?.trackingCollapse);
+
   return (
     <section
       ref={sectionRef}
@@ -1248,7 +1255,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 if (historyStatus === 'idle' && hasInitiallyScrolledRef.current &&
                     shouldPrefetchHistory(feed, previousScroll.current)) loadOlder();
                 previousScroll.current = top;
-                scroll.current?.scrolled();
+                if (!collapseAnchorRef.current?.active) scroll.current?.scrolled();
               }}
               onKeyDown={event => {
                 if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
@@ -1454,6 +1461,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
             {/* Composer */}
             <div ref={composerRef}
+              data-keyboard={hideComposerShortcuts ? '' : undefined}
               className="bg-[#1a1a22] border-t border-white/10 pt-2.5 pb-[var(--safe-bottom-compact)] max-sm:data-[keyboard]:pb-2.5 max-sm:data-[keyboard]:[--tray-pad:calc(var(--safe-bottom-compact)_-_0.625rem)] sm:pb-4 shrink-0 touch-pan-y"
             >
               <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
@@ -1470,7 +1478,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   ))}
                 </div>
               )}
-              {!viewport?.keyboardOpen && (
+              {!hideComposerShortcuts && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   {petName && (
                     <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
