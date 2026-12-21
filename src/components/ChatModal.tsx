@@ -18,8 +18,6 @@ import { LedgerShareCard, PetBatchCard } from './LedgerShareCard';
 
 export { resolveChatViewport } from '../utils/chatViewport';
 
-type HistoryStatus = 'idle' | 'loading' | 'failed';
-
 interface ChatModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -171,6 +169,23 @@ export function computeManualDragScrollTop(
   return Math.min(maxScroll, Math.max(0, currentScrollTop - deltaY));
 }
 
+export function shouldAutoLoadOlderHistory(params: {
+  top: number;
+  previousTop: number;
+  historyStatus: 'idle' | 'loading' | 'failed';
+  loading: boolean;
+  hasOlder: boolean;
+  gestureLocked: boolean;
+  now: number;
+  cooldownUntil: number;
+  initialized: boolean;
+}): boolean {
+  if (!params.initialized || !params.hasOlder) return false;
+  if (params.loading || params.historyStatus !== 'idle') return false;
+  if (params.gestureLocked || params.now < params.cooldownUntil) return false;
+  return params.top < 100 && params.top < params.previousTop;
+}
+
 export function computePreservedScrollTop(params: {
   currentScrollTop: number;
   bubbleOffsetTop: number;
@@ -181,24 +196,6 @@ export function computePreservedScrollTop(params: {
   const delta = params.bubbleOffsetTop - params.savedOffsetTop;
   const maxScroll = Math.max(0, params.scrollHeight - params.clientHeight);
   return Math.min(maxScroll, Math.max(0, params.currentScrollTop + delta));
-}
-
-export function shouldAutoLoadOlderHistory(params: {
-  top: number;
-  previousTop: number;
-  historyStatus: HistoryStatus;
-  loading: boolean;
-  hasOlder: boolean;
-  gestureLocked: boolean;
-  now: number;
-  cooldownUntil: number;
-  initialized: boolean;
-}): boolean {
-  if (!params.initialized || !params.hasOlder || params.loading || params.historyStatus !== 'idle') {
-    return false;
-  }
-  if (params.gestureLocked || params.now < params.cooldownUntil) return false;
-  return params.top <= 80 && params.top < params.previousTop;
 }
 
 export function petReplyStaggerMs(text = ''): number {
@@ -271,7 +268,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const composerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -467,86 +463,97 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const startIndex = windowStart ?? initialChatStart(messages, lastReadAt);
   const visibleMessages = messages.slice(startIndex);
   if (preview) visibleMessages.push(preview.message);
-  const [historyStatus, setHistoryStatus] = useState<HistoryStatus>('idle');
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
   const loadingHistory = useRef(false);
-  const historyGestureLocked = useRef(false);
-  const historyCooldownUntil = useRef(0);
-  const historyAnchorRef = useRef<{ bubble: Element; offsetTop: number } | null>(null);
+  const historyGestureLockedRef = useRef(false);
+  const historyCooldownUntilRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
   const previousScroll = useRef(0);
+  const anchor = useRef<{ bubble: Element; offset: number; firstId: string; count: number } | null>(null);
+  const justAnchoredHistoryRef = useRef(false);
+  const isTouchingRef = useRef(false);
+  const handoffToManualScrollRef = useRef(false);
   const hasOlder = startIndex > 0 || !!onLoadOlder;
 
   React.useLayoutEffect(() => {
     if (!isLoading && windowStart == null) setWindowStart(startIndex);
   }, [isLoading, windowStart, startIndex]);
 
-  const captureHistoryAnchor = () => {
+  const loadOlder = async (manual = false) => {
+    if (loadingHistory.current || !hasOlder || isLoading) return;
+    if (!manual) historyGestureLockedRef.current = true;
+    historyCooldownUntilRef.current = Date.now() + 650;
     const content = contentRef.current;
-    const bubble = content?.querySelector('[data-chat-bubble]');
-    if (!content || !bubble) {
-      historyAnchorRef.current = null;
+    const first = visibleMessages[0];
+    const bubble = first && document.getElementById('chat-msg-' + first.id)?.lastElementChild;
+    if (bubble && content && first) {
+      // Content-relative offsets allow the user to keep scrolling during the request.
+      anchor.current = {
+        bubble,
+        offset: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top,
+        firstId: first.id,
+        count: visibleMessages.length,
+      };
+    }
+    if (startIndex > 0) {
+      loadingHistory.current = true;
+      setWindowStart(Math.max(0, startIndex - CHAT_PAGE_SIZE));
       return;
     }
-    historyAnchorRef.current = {
-      bubble,
-      offsetTop: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top,
-    };
-  };
-
-  const restoreHistoryAnchor = () => {
-    const anchor = historyAnchorRef.current;
-    const el = scrollRef.current;
-    const content = contentRef.current;
-    historyAnchorRef.current = null;
-    if (!anchor || !el || !content || !anchor.bubble.isConnected) return;
-    const nextOffset = anchor.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top;
-    el.scrollTop = computePreservedScrollTop({
-      currentScrollTop: el.scrollTop,
-      savedOffsetTop: anchor.offsetTop,
-      bubbleOffsetTop: nextOffset,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    });
-    previousScroll.current = el.scrollTop;
-  };
-
-  const loadOlder = async (manual = false) => {
-    if (loadingHistory.current || isLoading || !hasOlder) return;
-    if (!manual && !shouldAutoLoadOlderHistory({
-      top: scrollRef.current?.scrollTop ?? 0,
-      previousTop: previousScroll.current,
-      historyStatus,
-      loading: loadingHistory.current,
-      hasOlder,
-      gestureLocked: historyGestureLocked.current,
-      now: Date.now(),
-      cooldownUntil: historyCooldownUntil.current,
-      initialized: hasInitiallyScrolledRef.current,
-    })) return;
-    historyGestureLocked.current = true;
     loadingHistory.current = true;
     setHistoryStatus('loading');
     try {
-      captureHistoryAnchor();
-      if (startIndex > 0) {
-        const nextStart = Math.max(0, startIndex - CHAT_PAGE_SIZE);
-        flushSync(() => setWindowStart(current => Math.min(current ?? startIndex, nextStart)));
-        restoreHistoryAnchor();
-        setHistoryStatus('idle');
-      } else if (onLoadOlder) {
-        await onLoadOlder();
-        setHistoryStatus('idle');
-      } else {
-        historyAnchorRef.current = null;
-        setHistoryStatus('idle');
-      }
-      historyCooldownUntil.current = Date.now() + 450;
+      await onLoadOlder?.();
+      setHistoryStatus('idle');
     } catch {
-      historyAnchorRef.current = null;
+      anchor.current = null;
       setHistoryStatus('failed');
     } finally {
       loadingHistory.current = false;
+      historyCooldownUntilRef.current = Date.now() + 650;
     }
   };
+
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    const saved = anchor.current;
+    const prepended = Boolean(
+      saved && (visibleMessages[0]?.id !== saved.firstId || visibleMessages.length > saved.count),
+    );
+    if (historyStatus === 'loading' && !prepended) return;
+    if (historyStatus !== 'loading') loadingHistory.current = false;
+    if (!el || !content || !saved) return;
+    anchor.current = null;
+    historyCooldownUntilRef.current = Date.now() + 650;
+    if (!saved.bubble.isConnected) return;
+    if (manualMomentumRafRef.current !== null) {
+      window.cancelAnimationFrame(manualMomentumRafRef.current);
+      manualMomentumRafRef.current = null;
+    }
+    const bubbleOffsetTop = saved.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    const targetTop = computePreservedScrollTop({
+      currentScrollTop: el.scrollTop,
+      bubbleOffsetTop,
+      savedOffsetTop: saved.offset,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    // Always kill active UIScrollView pan/inertia so it cannot snap scrollTop back to 0.
+    // If a finger is still down, keep overflowY hidden through this touch and hand off to 1:1 manual scrolling.
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = targetTop;
+    if (isTouchingRef.current) {
+      handoffToManualScrollRef.current = true;
+    } else {
+      handoffToManualScrollRef.current = false;
+      el.style.overflowY = '';
+    }
+    previousScroll.current = el.scrollTop;
+    justAnchoredHistoryRef.current = true;
+    handleScroll();
+  }, [startIndex, historyStatus, messages]);
 
   // Freeze the divider on entry or explicit jump. Scrolling into live messages
   // advances the read cursor without ever inserting a divider.
@@ -557,8 +564,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const firstUnreadRef = useRef<HTMLDivElement | null>(null);
   const hasInitiallyScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
-  const smoothScrollUntilRef = useRef(0);
-  const isTouchingRef = useRef(false);
   const hasReachedUnreadRef = useRef(false);
   const prevKeyboardOpenRef = useRef(false);
   const feedTapStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -567,7 +572,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     active: boolean;
     deadline: number;
   } | null>(null);
+  const forcePinTimersRef = useRef<number[]>([]);
+  const forcePinRafRef = useRef<number | null>(null);
   const manualMomentumRafRef = useRef<number | null>(null);
+  const smoothScrollUntilRef = useRef(0);
   const prevPanelRef = useRef<typeof media.panel>(null);
   const prevMsgMetaRef = useRef<{ count: number; lastId?: string; hasPreview: boolean }>({
     count: 0,
@@ -577,7 +585,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
-  const [showJumpBelow, setShowJumpBelow] = useState(false);
   const jumpBelowRef = useRef<string | null>(null);
   const pending = React.useMemo(
     () => computeUnreadChatState(messages, lastReadAt, true).unreadMessages,
@@ -588,13 +595,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     return pending.filter(m => !marked.has(m.id));
   }, [pending, entryUnread]);
   // The touch and resize listeners live longer than an individual render.
-  const readRef = useRef({ pending, below, onReadThrough });
-  readRef.current = { pending, below, onReadThrough };
+  const readRef = useRef({ pending, onReadThrough });
+  readRef.current = { pending, onReadThrough };
 
   const cancelManualMomentum = React.useCallback(() => {
     if (manualMomentumRafRef.current !== null) {
       window.cancelAnimationFrame(manualMomentumRafRef.current);
       manualMomentumRafRef.current = null;
+    }
+  }, []);
+
+  const clearForcePinTimers = React.useCallback(() => {
+    if (forcePinRafRef.current !== null) {
+      window.cancelAnimationFrame(forcePinRafRef.current);
+      forcePinRafRef.current = null;
+    }
+    if (forcePinTimersRef.current.length > 0) {
+      for (const id of forcePinTimersRef.current) window.clearTimeout(id);
+      forcePinTimersRef.current = [];
     }
   }, []);
 
@@ -605,41 +623,57 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     unreadCountRef.current = 0;
     setEntryUnread(cleared);
     setShowJumpToUnread(false);
-    setShowJumpBelow(false);
   };
 
   const scrollToBottom = (smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
     if (smooth) {
-      smoothScrollUntilRef.current = Date.now() + 450;
+      smoothScrollUntilRef.current = Date.now() + 550;
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     } else {
       smoothScrollUntilRef.current = 0;
       el.scrollTop = el.scrollHeight;
+      previousScroll.current = el.scrollTop;
     }
-    previousScroll.current = el.scrollTop;
-    isNearBottomRef.current = true;
+  };
+
+  const scrollToFirstUnread = (smooth = false) => {
+    const el = scrollRef.current;
+    const unreadEl = firstUnreadRef.current;
+    if (!el || !unreadEl) return;
+    const targetRect = unreadEl.getBoundingClientRect();
+    const containerRect = el.getBoundingClientRect();
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const targetScrollTop = Math.min(maxScroll, Math.max(0, targetRect.top - containerRect.top + el.scrollTop - 12));
+    // Update near-bottom before smooth scrolling so ResizeObserver cannot yank back to bottom.
+    isNearBottomRef.current = maxScroll - targetScrollTop <= 4;
+    if (smooth) {
+      el.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+    } else {
+      el.scrollTop = targetScrollTop;
+    }
   };
 
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (!collapseAnchorRef.current?.active && Date.now() >= smoothScrollUntilRef.current) {
-      isNearBottomRef.current = distanceFromBottom <= 80;
-    }
-    if (!hasInitiallyScrolledRef.current || document.hidden || isClosingRef.current) return;
-    const { pending, below, onReadThrough } = readRef.current;
-    setShowJumpBelow(below.length > 0 && !isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current);
-    if (pending.length && onReadThrough) {
+    // Keep near-bottom intent true while a programmatic smooth scroll to bottom is in flight.
+    isNearBottomRef.current = Date.now() < smoothScrollUntilRef.current
+      ? true
+      : distanceFromBottom <= 4;
+
+    const { pending, onReadThrough } = readRef.current;
+    if (hasInitiallyScrolledRef.current && pending.length && onReadThrough && !document.hidden && !isClosingRef.current) {
       let lastSeen = pending.length - 1;
-      if (distanceFromBottom > 4) {
+      if (!isNearBottomRef.current) {
         const bottom = el.getBoundingClientRect().bottom;
+        // Find the last bubble that reached the viewport, excluding its timestamp.
         let low = 0, high = pending.length;
         while (low < high) {
           const mid = (low + high) >>> 1;
-          const bubble = document.getElementById('chat-msg-' + pending[mid].id)?.querySelector('[data-chat-bubble]');
+          const bubble = document.getElementById('chat-msg-' + pending[mid].id)?.lastElementChild;
           if (bubble && bubble.getBoundingClientRect().top < bottom - 12) low = mid + 1;
           else high = mid;
         }
@@ -664,32 +698,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
   };
 
-  const scrollToFirstUnread = (smooth: boolean) => {
-    const el = scrollRef.current;
-    const divider = firstUnreadRef.current;
-    if (!el || !divider) return;
-    cancelManualMomentum();
-    collapseAnchorRef.current = null;
-    smoothScrollUntilRef.current = 0;
-    const targetTop = Math.max(0, el.scrollTop + divider.getBoundingClientRect().top - el.getBoundingClientRect().top - 12);
-    if (smooth) {
-      el.scrollTo({ top: targetTop, behavior: 'smooth' });
-    } else {
-      el.scrollTop = targetTop;
-    }
-    previousScroll.current = el.scrollTop;
-    handleScroll();
-  };
-
   const handleJumpToFirstUnread = () => {
+    clearForcePinTimers();
+    cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
     const index = visibleMessages.findIndex(m => m.id === firstUnreadId);
     scrollToFirstUnread(!prefersReducedMotion && index > 2);
+    previousScroll.current = scrollRef.current?.scrollTop ?? 0;
   };
 
   const handleJumpBelow = () => {
     if (!below.length) return;
+    clearForcePinTimers();
+    cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     const firstUnreadId = below[0].id;
     jumpBelowRef.current = firstUnreadId;
     hasReachedUnreadRef.current = true;
@@ -707,13 +731,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const applyCollapseAnchor = () => {
     const anchor = collapseAnchorRef.current;
     const el = scrollRef.current;
-    if (!anchor || !el || Date.now() > anchor.deadline) {
+    if (!anchor?.active || !el) return false;
+    if (Date.now() > anchor.deadline) {
       collapseAnchorRef.current = null;
       return false;
     }
-    el.scrollTop = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, anchor.distanceFromBottom);
-    isNearBottomRef.current = anchor.distanceFromBottom === 0;
-    previousScroll.current = el.scrollTop;
+    const target = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, anchor.distanceFromBottom);
+    el.scrollTop = target;
+    handleScroll();
     return true;
   };
 
@@ -721,7 +746,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     if (collapseAnchorRef.current?.active && Date.now() <= collapseAnchorRef.current.deadline) return;
-    const stayAtBottom = isNearBottomRef.current;
+    const stayAtBottom = isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current;
     const distanceFromBottom = stayAtBottom
       ? 0
       : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
@@ -731,22 +756,71 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       deadline: Date.now() + 900,
     };
     if (stayAtBottom) {
-      scrollToBottom(false);
+      smoothScrollUntilRef.current = 0;
+      isNearBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      previousScroll.current = el.scrollTop;
     }
   };
 
-  const forceScrollToBottom = () => {
+  const stopMomentumAndScrollBottom = () => {
     cancelManualMomentum();
+    const el = scrollRef.current;
+    if (!el) return;
+    if (Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 1) return;
+    // Briefly toggling overflowY cancels in-flight iOS WebKit kinetic inertia immediately.
+    const prevOverflowY = el.style.overflowY;
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = el.scrollHeight;
+    el.style.overflowY = prevOverflowY;
+  };
+
+  const forceScrollToBottom = () => {
+    clearForcePinTimers();
+    cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
-    scrollToBottom(false);
+    isNearBottomRef.current = true;
+    stopMomentumAndScrollBottom();
+    if (scrollRef.current) previousScroll.current = scrollRef.current.scrollTop;
     handleScroll();
+    // Re-pin across iOS/Android keyboard slide-up frames until the user scrolls or blurs.
+    forcePinRafRef.current = window.requestAnimationFrame(() => {
+      forcePinRafRef.current = null;
+      scrollToBottom(false);
+      handleScroll();
+    });
+    forcePinTimersRef.current = [80, 220, 380].map((delay) =>
+      window.setTimeout(() => {
+        if (!isNearBottomRef.current) return;
+        scrollToBottom(false);
+        handleScroll();
+      }, delay),
+    );
   };
 
   const handleInputFocus = () => {
     media.setPanel(null);
+    collapseAnchorRef.current = null;
     forceScrollToBottom();
   };
+
+  const handleInputBlur = () => {
+    clearForcePinTimers();
+    const wasSmoothToBottom = Date.now() < smoothScrollUntilRef.current;
+    if (wasSmoothToBottom) {
+      smoothScrollUntilRef.current = 0;
+      isNearBottomRef.current = true;
+    }
+    if (!collapseAnchorRef.current?.active && (wasSmoothToBottom || isNearBottomRef.current)) {
+      scrollToBottom(false);
+      handleScroll();
+    }
+  };
+
+  useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
 
   const dismissMediaPanel = () => media.setPanel(panel => panel === 'voice' ? panel : null);
   const dismissComposerFocus = (anchorForKeyboardCollapse = false) => {
@@ -762,6 +836,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearForcePinTimers();
+    if (e.pointerType !== 'touch' && !loadingHistory.current) {
+      historyGestureLockedRef.current = false;
+    }
+    if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
+    smoothScrollUntilRef.current = 0;
     feedTapStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
@@ -872,14 +952,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const stop = observeChatViewport(section, input, {
       onFocus: handleInputFocus,
-      onBlur: captureCollapseAnchor,
+      onBlur: handleInputBlur,
       onInterrupt() {
-        cancelManualMomentum();
+        clearForcePinTimers();
         collapseAnchorRef.current = null;
         smoothScrollUntilRef.current = 0;
       },
       onChange(next, flagsChanged) {
         viewportRef.current = next;
+        if (flagsChanged) setViewport(next);
 
         if (collapseAnchorRef.current?.active) {
           applyCollapseAnchor();
@@ -888,7 +969,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           scrollToBottom(false);
           handleScroll();
         }
-        if (flagsChanged) setViewport(next);
       },
     });
     return () => {
@@ -931,7 +1011,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       lastY: number;
       lastTime: number;
       velocityY: number;
-      mode: 'undecided' | 'dismiss-keyboard' | 'dismiss-panel' | 'manual-scroll' | 'scroll' | 'horizontal';
+      mode: 'undecided' | 'dismiss-keyboard' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
     let drag: DragState | null = null;
 
@@ -971,8 +1051,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     const onTouchStart = (e: TouchEvent) => {
       isTouchingRef.current = e.touches.length > 0;
-      historyGestureLocked.current = false;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
+      clearForcePinTimers();
       cancelManualMomentum();
+      if (!loadingHistory.current) {
+        historyGestureLockedRef.current = false;
+      }
       if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
@@ -1009,7 +1094,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
-        const panel = prevPanelRef.current;
         if (isCollapseActive()) {
           drag.mode = 'dismiss-keyboard';
           drag.lastY = t.clientY;
@@ -1017,12 +1101,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           drag.velocityY = 0;
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
-        } else if (panel === 'plus' || panel === 'stickers') {
-          // Match keyboard swipe-to-dismiss: close the tray immediately and consume this drag
-          // so the shrinking bottom chrome cannot bounce or fling the feed into history.
-          drag.mode = 'dismiss-panel';
-          if (e.cancelable) e.preventDefault();
-          dismissComposerFocus(false);
         } else {
           drag.mode = 'scroll';
           drag.lastY = t.clientY;
@@ -1032,9 +1110,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         return;
       }
 
-      if (drag.mode === 'scroll') return;
-      if (drag.mode === 'dismiss-panel') {
-        if (e.cancelable) e.preventDefault();
+      if (drag.mode === 'scroll') {
+        if (handoffToManualScrollRef.current) {
+          handoffToManualScrollRef.current = false;
+          drag.mode = 'manual-scroll';
+          if (e.cancelable) e.preventDefault();
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        }
+        drag.lastY = t.clientY;
+        drag.lastTime = now;
         return;
       }
 
@@ -1069,28 +1155,35 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const finishDrag = (cancelled: boolean) => {
       const finished = drag;
       drag = null;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       if (!cancelled && finished?.mode === 'manual-scroll' && Math.abs(finished.velocityY) > 0.15) {
         startManualMomentum(finished.velocityY);
       }
     };
 
-    const onTouchEnd = (event: TouchEvent) => {
-      isTouchingRef.current = event.touches.length > 0;
-      finishDrag(event.type === 'touchcancel');
+    const onTouchEnd = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      finishDrag(false);
+    };
+    const onTouchCancel = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      finishDrag(true);
     };
 
     const onWheel = (e: WheelEvent) => {
-      const panel = prevPanelRef.current;
+      clearForcePinTimers();
       cancelManualMomentum();
+      const wheelNow = Date.now();
+      if (wheelNow - lastWheelAtRef.current > 240 && !loadingHistory.current) {
+        historyGestureLockedRef.current = false;
+      }
+      lastWheelAtRef.current = wheelNow;
       if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
-      if (e.deltaY < 0) historyGestureLocked.current = false;
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
-      } else if (panel === 'plus' || panel === 'stickers') {
-        if (e.cancelable) e.preventDefault();
-        dismissComposerFocus(false);
       } else {
         dismissComposerFocus(false);
       }
@@ -1099,32 +1192,40 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
       cancelManualMomentum();
+      isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [isOpen, cancelManualMomentum]);
+  }, [isOpen, clearForcePinTimers, cancelManualMomentum]);
 
   React.useLayoutEffect(() => {
     if (!isOpen) {
       hasInitiallyScrolledRef.current = false;
       jumpBelowRef.current = null;
       hasReachedUnreadRef.current = false;
+      smoothScrollUntilRef.current = 0;
       loadingHistory.current = false;
-      historyGestureLocked.current = false;
-      historyAnchorRef.current = null;
+      historyGestureLockedRef.current = false;
+      historyCooldownUntilRef.current = 0;
+      anchor.current = null;
+      justAnchoredHistoryRef.current = false;
+      isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (scrollRef.current?.style.overflowY === 'hidden') scrollRef.current.style.overflowY = '';
       setHistoryStatus('idle');
       prevPanelRef.current = null;
       prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
       setShowJumpToUnread(false);
-      setShowJumpBelow(false);
       return;
     }
     const el = scrollRef.current;
@@ -1139,10 +1240,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     if (!hasInitiallyScrolledRef.current) {
       if (isLoading) return;
+      // Scroll immediately before paint so reopening never flashes the top of history.
       scrollToBottom(false);
       hasInitiallyScrolledRef.current = true;
       handleScroll();
-      return;
+      const raf = window.requestAnimationFrame(() => {
+        if (isNearBottomRef.current) scrollToBottom(false);
+        handleScroll();
+      });
+      const timer = window.setTimeout(() => {
+        if (isNearBottomRef.current) {
+          scrollToBottom(false);
+          handleScroll();
+        }
+      }, 120);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        window.clearTimeout(timer);
+      };
     }
 
     const panelJustOpened = prevPanel !== media.panel && (media.panel === 'plus' || media.panel === 'stickers');
@@ -1154,12 +1269,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
     if (jumpBelowRef.current && jumpBelowRef.current === firstUnreadId) {
       jumpBelowRef.current = null;
+      smoothScrollUntilRef.current = 0;
       scrollToFirstUnread(!prefersReducedMotion);
+      handleScroll();
       return;
     }
 
-    if (historyAnchorRef.current) {
-      restoreHistoryAnchor();
+    if (justAnchoredHistoryRef.current) {
+      justAnchoredHistoryRef.current = false;
+      handleScroll();
       return;
     }
 
@@ -1167,40 +1285,58 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       (lastMsgId !== prevMeta.lastId && messages.length >= prevMeta.count) ||
       (hasPreview && !prevMeta.hasPreview);
     const inSmoothWindow = Date.now() < smoothScrollUntilRef.current;
+
     if (messageAdded && (isNearBottomRef.current || inSmoothWindow)) {
       scrollToBottom(!prefersReducedMotion);
       return;
     }
-    if (!collapseAnchorRef.current?.active && (isNearBottomRef.current || inSmoothWindow) && !isTouchingRef.current) {
+    if (isNearBottomRef.current && !inSmoothWindow) {
       scrollToBottom(false);
+      handleScroll();
+      const timer = window.setTimeout(() => {
+        if (isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
+          scrollToBottom(false);
+          handleScroll();
+        }
+      }, 40);
+      return () => window.clearTimeout(timer);
+    } else if (!inSmoothWindow) {
       handleScroll();
     }
   }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
 
-  React.useLayoutEffect(() => {
+  useEffect(() => {
     if (!isOpen) {
       prevKeyboardOpenRef.current = false;
       feedTapStartRef.current = null;
       collapseAnchorRef.current = null;
+      clearForcePinTimers();
       return;
     }
     const keyboardOpen = Boolean(viewport?.keyboardOpen);
     const trackingCollapse = Boolean(viewport?.trackingCollapse);
-    const opening = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
+    const keyboardJustOpened = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
     prevKeyboardOpenRef.current = keyboardOpen;
-    if (opening && isNearBottomRef.current) {
-      scrollToBottom(false);
-      handleScroll();
+
+    if (keyboardJustOpened) {
+      forceScrollToBottom();
+      return;
     }
     if (collapseAnchorRef.current?.active) {
       applyCollapseAnchor();
-      if (!keyboardOpen && !trackingCollapse) collapseAnchorRef.current = null;
+      if (!keyboardOpen && !trackingCollapse) {
+        collapseAnchorRef.current = null;
+      }
       return;
     }
     if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current) return;
-    scrollToBottom(false);
-    handleScroll();
-  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse]);
+    const raf = window.requestAnimationFrame(() => {
+      if (Date.now() < smoothScrollUntilRef.current) return;
+      scrollToBottom(false);
+      handleScroll();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -1211,7 +1347,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setDraftText('');
     setPicking(false);
     dismissUnread();
-    scrollToBottom(false);
+    isNearBottomRef.current = true;
     hasInitiallyScrolledRef.current = true;
     void onSendMessage({ text: cleanText, operationId, quote });
     setQuote(undefined);
@@ -1228,7 +1364,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     autoMention.current = '';
     setPicking(false);
     dismissUnread();
-    scrollToBottom(false);
+    isNearBottomRef.current = true;
     hasInitiallyScrolledRef.current = true;
     items.forEach((item, i) => {
       void onSendMessage({
@@ -1241,10 +1377,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const jumpToQuote = (id: string) => {
     const index = messages.findIndex(m => m.id === id);
     if (index < 0) return false;
-    dismissComposerFocus();
+    clearForcePinTimers();
     cancelManualMomentum();
-    collapseAnchorRef.current = null;
     smoothScrollUntilRef.current = 0;
+    historyCooldownUntilRef.current = Date.now() + 850;
+    dismissComposerFocus();
+    isNearBottomRef.current = false;
     if (index < startIndex) flushSync(() => setWindowStart(Math.max(0, index - 4)));
     const el = scrollRef.current;
     const row = document.getElementById('chat-msg-' + id);
@@ -1256,7 +1394,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       Math.max(0, el.scrollTop + rect.top - el.getBoundingClientRect().top - Math.max(10, (el.clientHeight - rect.height) / 2)),
     );
     el.scrollTo({ top: targetTop, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
-    if (row.isConnected && !prefersReducedMotionRef.current) row.animate?.([
+    previousScroll.current = targetTop;
+    if (!prefersReducedMotion) row.animate?.([
       { backgroundColor: 'rgb(52 211 153 / 0.22)' }, { backgroundColor: 'transparent' },
     ], { duration: 1100 });
     return true;
@@ -1320,15 +1459,21 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 if (media.panel && top !== previousScroll.current && feed.scrollHeight - feed.clientHeight - top > 4) {
                   dismissMediaPanel();
                 }
-                void loadOlder(false);
+                if (shouldAutoLoadOlderHistory({
+                  top,
+                  previousTop: previousScroll.current,
+                  historyStatus,
+                  loading: loadingHistory.current,
+                  hasOlder,
+                  gestureLocked: historyGestureLockedRef.current,
+                  now: Date.now(),
+                  cooldownUntil: historyCooldownUntilRef.current,
+                  initialized: hasInitiallyScrolledRef.current,
+                })) {
+                  void loadOlder(false);
+                }
                 previousScroll.current = top;
                 handleScroll();
-              }}
-              onKeyDown={event => {
-                if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
-                  if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) historyGestureLocked.current = false;
-                  cancelManualMomentum();
-                }
               }}
               onPointerDown={handleFeedPointerDown}
               onPointerCancel={() => { feedTapStartRef.current = null; }}
@@ -1395,7 +1540,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                           )}
 
                           <div
-                            data-chat-bubble
                             className={`flex items-start gap-2.5 ${
                               msg.isMine ? 'flex-row-reverse' : 'flex-row'
                             }`}
@@ -1499,7 +1643,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               <AnimatePresence>
                 {[
                   { above: true, count: showJumpToUnread ? unreadCount : 0, jump: handleJumpToFirstUnread, Icon: ChevronUp },
-                  { above: false, count: showJumpBelow ? below.length : 0, jump: handleJumpBelow, Icon: ChevronDown },
+                  { above: false, count: hasInitiallyScrolledRef.current ? below.length : 0, jump: handleJumpBelow, Icon: ChevronDown },
                 ].map(({ above, count, jump, Icon }) => count > 0 && (
                   <motion.div
                     key={above ? 'above' : 'below'}
@@ -1527,7 +1671,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             </div>
 
             {/* Composer */}
-            <div ref={composerRef}
+            <div
               className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
                 viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
               } sm:pb-4 shrink-0 touch-pan-y`}

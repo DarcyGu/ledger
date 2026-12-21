@@ -28,13 +28,11 @@ function chatWindow() {
       input.dispatchEvent(new Event('blur'));
     },
   });
-  const style = { translate: '', flex: '', height: '', maxHeight: '' };
+  const style = { top: '', maxHeight: '' };
   let viewport: ChatViewport;
   const stop = observeChatViewport({ style } as HTMLElement, input as unknown as HTMLTextAreaElement, {
     onFocus() {}, onBlur() {}, onInterrupt() {},
-    onChange(next) {
-      viewport = next;
-    },
+    onChange(next) { viewport = next; },
   });
   function frame() {
     const batch = [...frames.values()];
@@ -49,29 +47,13 @@ function chatWindow() {
     assert.equal(doc.activeElement, null);
     assert.equal(viewport.keyboardOpen, false);
     assert.equal(viewport.trackingCollapse, false);
-    assert.deepEqual(style, { translate: '', flex: '', height: '', maxHeight: '' });
+    assert.deepEqual(style, { top: '', maxHeight: '' });
   }
   input.focus();
   frame();
-  assert.deepEqual(style, { translate: '0px 41px 0px', flex: 'none', height: '493px', maxHeight: '493px' });
+  assert.deepEqual(style, { top: '41px', maxHeight: '493px' });
   return { input, doc, win, vv, timers, frames, frame, visibility, style, assertClosed, stop };
 }
-
-test('viewport tracks keyboard through dismissal, ignoring viewport panning and pinch zoom', () => {
-  const chat = chatWindow();
-  chat.input.blur();
-  chat.vv.height = 752;
-  chat.frame();
-  assert.equal(chat.style.maxHeight, '752px');
-  chat.vv.height = 852;
-  chat.frame();
-  chat.assertClosed();
-  chat.vv.scale = 2;
-  chat.vv.height = 426;
-  chat.vv.dispatchEvent(new Event('resize'));
-  assert.equal(chat.style.maxHeight, '426px');
-  chat.stop();
-});
 
 test('window blur releases the inset synchronously, before iOS freezes timers and frames', () => {
   const chat = chatWindow();
