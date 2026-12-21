@@ -28,7 +28,7 @@ function chatWindow() {
       input.dispatchEvent(new Event('blur'));
     },
   });
-  const style = { top: '', maxHeight: '' };
+  const style = { translate: '', flex: '', height: '', maxHeight: '' };
   let viewport: ChatViewport;
   const stop = observeChatViewport({ style } as HTMLElement, input as unknown as HTMLTextAreaElement, {
     onFocus() {}, onBlur() {}, onInterrupt() {},
@@ -47,11 +47,11 @@ function chatWindow() {
     assert.equal(doc.activeElement, null);
     assert.equal(viewport.keyboardOpen, false);
     assert.equal(viewport.trackingCollapse, false);
-    assert.deepEqual(style, { top: '', maxHeight: '' });
+    assert.deepEqual(style, { translate: '', flex: '', height: '', maxHeight: '' });
   }
   input.focus();
   frame();
-  assert.deepEqual(style, { top: '41px', maxHeight: '493px' });
+  assert.deepEqual(style, { translate: '0px 41px 0px', flex: 'none', height: '493px', maxHeight: '493px' });
   return { input, doc, win, vv, timers, frames, frame, visibility, style, assertClosed, stop };
 }
 

@@ -960,7 +960,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       },
       onChange(next, flagsChanged) {
         viewportRef.current = next;
-        if (flagsChanged) setViewport(next);
 
         if (collapseAnchorRef.current?.active) {
           applyCollapseAnchor();
@@ -969,6 +968,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           scrollToBottom(false);
           handleScroll();
         }
+        if (flagsChanged) setViewport(next);
       },
     });
     return () => {
@@ -1011,7 +1011,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       lastY: number;
       lastTime: number;
       velocityY: number;
-      mode: 'undecided' | 'dismiss-keyboard' | 'manual-scroll' | 'scroll' | 'horizontal';
+      mode: 'undecided' | 'dismiss-keyboard' | 'dismiss-panel' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
     let drag: DragState | null = null;
 
@@ -1094,6 +1094,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
+        const panel = prevPanelRef.current;
         if (isCollapseActive()) {
           drag.mode = 'dismiss-keyboard';
           drag.lastY = t.clientY;
@@ -1101,6 +1102,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           drag.velocityY = 0;
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
+        } else if (panel === 'plus' || panel === 'stickers') {
+          drag.mode = 'dismiss-panel';
+          if (e.cancelable) e.preventDefault();
+          dismissComposerFocus(false);
         } else {
           drag.mode = 'scroll';
           drag.lastY = t.clientY;
@@ -1121,6 +1126,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         drag.lastY = t.clientY;
         drag.lastTime = now;
+        return;
+      }
+
+      if (drag.mode === 'dismiss-panel') {
+        if (e.cancelable) e.preventDefault();
         return;
       }
 
@@ -1181,9 +1191,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       lastWheelAtRef.current = wheelNow;
       if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
       smoothScrollUntilRef.current = 0;
+      const panel = prevPanelRef.current;
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
+      } else if (panel === 'plus' || panel === 'stickers') {
+        if (e.cancelable) e.preventDefault();
+        dismissComposerFocus(false);
       } else {
         dismissComposerFocus(false);
       }
@@ -1305,7 +1319,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
   }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!isOpen) {
       prevKeyboardOpenRef.current = false;
       feedTapStartRef.current = null;
@@ -1330,12 +1344,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       return;
     }
     if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current) return;
-    const raf = window.requestAnimationFrame(() => {
-      if (Date.now() < smoothScrollUntilRef.current) return;
-      scrollToBottom(false);
-      handleScroll();
-    });
-    return () => window.cancelAnimationFrame(raf);
+    scrollToBottom(false);
+    handleScroll();
   }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
   const handleSubmit = (e?: React.FormEvent) => {
