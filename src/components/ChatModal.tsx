@@ -490,6 +490,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     active: boolean;
     deadline: number;
   } | null>(null);
+  const forcePinTimersRef = useRef<number[]>([]);
+  const forcePinRafRef = useRef<number | null>(null);
   const manualMomentumRafRef = useRef<number | null>(null);
   const prevPanelRef = useRef<typeof media.panel>(null);
   const prevMsgMetaRef = useRef<{ count: number; lastId?: string; hasPreview: boolean }>({
@@ -520,6 +522,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       manualMomentumRafRef.current = null;
     }
   }, []);
+
+  const clearForcePinTimers = React.useCallback(() => {
+    if (forcePinRafRef.current !== null) {
+      window.cancelAnimationFrame(forcePinRafRef.current);
+      forcePinRafRef.current = null;
+    }
+    if (forcePinTimersRef.current.length > 0) {
+      for (const id of forcePinTimersRef.current) window.clearTimeout(id);
+      forcePinTimersRef.current = [];
+    }
+  }, []);
+
+  useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
 
   const dismissUnread = () => {
     const cleared: EntryUnreadSnapshot = { locked: true, unreadIds: [], firstUnreadId: undefined, unreadCount: 0 };
@@ -584,6 +599,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   }, [isOpen]);
 
   const prepareJump = () => {
+    clearForcePinTimers();
     cancelManualMomentum();
     collapseAnchorRef.current = null;
     historyBuffer.current?.pause();
@@ -626,41 +642,87 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const applyCollapseAnchor = () => {
     const anchor = collapseAnchorRef.current;
     const el = scrollRef.current;
-    if (!anchor || !el || Date.now() > anchor.deadline || scroll.current?.jumping) {
+    if (!anchor?.active || !el) return false;
+    if (Date.now() > anchor.deadline || scroll.current?.jumping) {
       collapseAnchorRef.current = null;
       return false;
     }
-    const top = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, anchor.distanceFromBottom);
-    scroll.current?.anchor(top, anchor.distanceFromBottom === 0);
+    const target = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, anchor.distanceFromBottom);
+    el.scrollTop = target;
+    scroll.current?.anchor(target, anchor.distanceFromBottom === 0);
     previousScroll.current = el.scrollTop;
     return true;
   };
 
   const captureCollapseAnchor = () => {
     const el = scrollRef.current;
-    if (!el || scroll.current?.jumping || !viewportRef.current?.keyboardOpen) return;
-    if (collapseAnchorRef.current && Date.now() <= collapseAnchorRef.current.deadline) return;
+    if (!el || scroll.current?.jumping) return;
+    if (collapseAnchorRef.current?.active && Date.now() <= collapseAnchorRef.current.deadline) return;
+    const stayAtBottom = Boolean(scroll.current?.following);
+    const distanceFromBottom = stayAtBottom
+      ? 0
+      : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
     collapseAnchorRef.current = {
-      distanceFromBottom: scroll.current?.following
-        ? 0 : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight),
+      distanceFromBottom,
       active: true,
       deadline: Date.now() + 900,
     };
-    applyCollapseAnchor();
+    if (stayAtBottom) {
+      el.scrollTop = el.scrollHeight;
+      scroll.current?.followLatest(true);
+      previousScroll.current = el.scrollTop;
+    }
+  };
+
+  const stopMomentumAndScrollBottom = () => {
+    cancelManualMomentum();
+    const el = scrollRef.current;
+    if (!el) return;
+    if (Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 1) return;
+    // Briefly toggling overflowY cancels in-flight iOS WebKit kinetic inertia immediately.
+    const prevOverflowY = el.style.overflowY;
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = el.scrollHeight;
+    el.style.overflowY = prevOverflowY;
   };
 
   const forceScrollToBottom = () => {
+    clearForcePinTimers();
     historyBuffer.current?.pause();
     cancelManualMomentum();
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
+    stopMomentumAndScrollBottom();
     scroll.current?.followLatest(true);
     previousScroll.current = scrollRef.current?.scrollTop ?? 0;
+    // Re-pin across iOS/Android keyboard slide-up frames until the user scrolls or blurs.
+    forcePinRafRef.current = window.requestAnimationFrame(() => {
+      forcePinRafRef.current = null;
+      scroll.current?.followLatest(true);
+      previousScroll.current = scrollRef.current?.scrollTop ?? 0;
+    });
+    forcePinTimersRef.current = [80, 220, 380].map((delay) =>
+      window.setTimeout(() => {
+        if (!scroll.current?.following) return;
+        scroll.current.followLatest(true);
+        previousScroll.current = scrollRef.current?.scrollTop ?? 0;
+      }, delay),
+    );
   };
 
   const handleInputFocus = () => {
     media.setPanel(null);
+    collapseAnchorRef.current = null;
     forceScrollToBottom();
+  };
+
+  const handleInputBlur = () => {
+    clearForcePinTimers();
+    if (!collapseAnchorRef.current?.active && scroll.current?.following) {
+      scroll.current.followLatest(true);
+      previousScroll.current = scrollRef.current?.scrollTop ?? 0;
+    }
   };
 
   const dismissMediaPanel = () => media.setPanel(panel => panel === 'voice' ? panel : null);
@@ -677,6 +739,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    clearForcePinTimers();
     scroll.current?.userInput();
     feedTapStartRef.current = { x: e.clientX, y: e.clientY };
   };
@@ -786,11 +849,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const input = inputRef.current;
     if (!section || !input) return restoreRootScroll;
 
-    let mounted = false;
     const stop = observeChatViewport(section, input, {
       onFocus: handleInputFocus,
-      onBlur: captureCollapseAnchor,
+      onBlur: handleInputBlur,
       onInterrupt() {
+        clearForcePinTimers();
         cancelManualMomentum();
         collapseAnchorRef.current = null;
         scroll.current?.interrupt();
@@ -798,22 +861,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       onChange(next, flagsChanged, inset) {
         viewportRef.current = next;
         keyboardInset.set(inset);
-        // Commit data-keyboard padding and the shortcut row together in a single frame
-        // so the composer never shifts twice during keyboard dismissal.
-        if (flagsChanged) {
-          if (mounted) flushSync(() => setViewport(next));
-          else setViewport(next);
+        if (collapseAnchorRef.current?.active) {
+          applyCollapseAnchor();
+          if (!next.keyboardOpen && !next.trackingCollapse) {
+            collapseAnchorRef.current = null;
+          }
+        } else if (hasInitiallyScrolledRef.current && scroll.current?.following) {
+          scroll.current.followLatest(true);
+          previousScroll.current = scrollRef.current?.scrollTop ?? 0;
         }
-        if (!applyCollapseAnchor() && hasInitiallyScrolledRef.current) scroll.current?.layout();
+        if (flagsChanged) setViewport(next);
       },
     });
-    mounted = true;
     return () => {
       stop();
       viewportRef.current = null;
       restoreRootScroll();
     };
-  }, [isOpen]);
+  }, [isOpen, clearForcePinTimers, cancelManualMomentum]);
 
   // Keep the latest message visible above the composer when the iOS keyboard opens or images finish loading,
   // and keep messages gliding down with the closing keyboard like WeChat.
@@ -924,6 +989,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      clearForcePinTimers();
       scroll.current?.touch(true);
       cancelManualMomentum();
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
@@ -1032,6 +1098,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
 
     const onWheel = (e: WheelEvent) => {
+      clearForcePinTimers();
       const panel = prevPanelRef.current;
       scroll.current?.userInput(e.deltaY < 0 && !isCollapseActive() && panel !== 'plus' && panel !== 'stickers');
       cancelManualMomentum();
@@ -1060,7 +1127,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [isOpen, cancelManualMomentum]);
+  }, [isOpen, clearForcePinTimers, cancelManualMomentum]);
 
   React.useLayoutEffect(() => {
     if (!isOpen) {
@@ -1114,27 +1181,38 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     scroll.current?.layout(messageAdded && !prefersReducedMotion);
   }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
 
-  React.useLayoutEffect(() => {
+  useEffect(() => {
     if (!isOpen) {
       prevKeyboardOpenRef.current = false;
       feedTapStartRef.current = null;
       collapseAnchorRef.current = null;
+      clearForcePinTimers();
       return;
     }
     const keyboardOpen = Boolean(viewport?.keyboardOpen);
-    const opening = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
+    const trackingCollapse = Boolean(viewport?.trackingCollapse);
+    const keyboardJustOpened = shouldForceScrollForKeyboard(prevKeyboardOpenRef.current, keyboardOpen);
     prevKeyboardOpenRef.current = keyboardOpen;
-    if (opening && scroll.current?.following && !scroll.current.busy) {
+
+    if (keyboardJustOpened) {
+      forceScrollToBottom();
+      return;
+    }
+    if (collapseAnchorRef.current?.active) {
+      applyCollapseAnchor();
+      if (!keyboardOpen && !trackingCollapse) {
+        collapseAnchorRef.current = null;
+      }
+      return;
+    }
+    if (!viewport || !hasInitiallyScrolledRef.current || !scroll.current?.following) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (!scroll.current?.following) return;
       scroll.current.followLatest(true);
-    }
-    // The shortcut row and safe-area padding are committed after the last
-    // visualViewport frame. Keep the anchor until this layout pass completes.
-    if (applyCollapseAnchor()) {
-      if (!keyboardOpen && !viewport?.trackingCollapse) collapseAnchorRef.current = null;
-    } else if (hasInitiallyScrolledRef.current) {
-      scroll.current?.layout();
-    }
-  }, [isOpen, viewport?.keyboardOpen, viewport?.trackingCollapse]);
+      previousScroll.current = scrollRef.current?.scrollTop ?? 0;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -1193,8 +1271,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   if (!isOpen) return null;
-
-  const hideComposerShortcuts = Boolean(viewport?.keyboardOpen || viewport?.trackingCollapse);
 
   return (
     <section
@@ -1461,8 +1537,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
             {/* Composer */}
             <div ref={composerRef}
-              data-keyboard={hideComposerShortcuts ? '' : undefined}
-              className="bg-[#1a1a22] border-t border-white/10 pt-2.5 pb-[var(--safe-bottom-compact)] max-sm:data-[keyboard]:pb-2.5 max-sm:data-[keyboard]:[--tray-pad:calc(var(--safe-bottom-compact)_-_0.625rem)] sm:pb-4 shrink-0 touch-pan-y"
+              className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 sm:pb-4 shrink-0 touch-pan-y ${
+                viewport?.keyboardOpen
+                  ? 'pb-2.5 max-sm:[--tray-pad:calc(var(--safe-bottom-compact)_-_0.625rem)]'
+                  : 'pb-[var(--safe-bottom-compact)]'
+              }`}
             >
               <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
 
@@ -1478,7 +1557,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   ))}
                 </div>
               )}
-              {!hideComposerShortcuts && (
+              {!viewport?.keyboardOpen && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   {petName && (
                     <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
