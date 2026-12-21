@@ -64,10 +64,14 @@ export function observeChatViewport(
     if (!flagsChanged && height === previous?.height && constrained === previous.constrained && top === previous.top) return;
     previous = next;
 
-    // Leave transform to the horizontal swipe transition.
-    const nextTop = top ? `${top}px` : '';
+    // Use the independent translate property so edge swipe-back can keep owning transform.
+    const nextTranslate = top ? `0px ${top}px 0px` : '';
+    const nextFlex = constrained ? 'none' : '';
+    const nextHeight = constrained ? `${height}px` : '';
     const nextMaxHeight = constrained ? `${height}px` : '';
-    if (section.style.top !== nextTop) section.style.top = nextTop;
+    if (section.style.translate !== nextTranslate) section.style.translate = nextTranslate;
+    if (section.style.flex !== nextFlex) section.style.flex = nextFlex;
+    if (section.style.height !== nextHeight) section.style.height = nextHeight;
     if (section.style.maxHeight !== nextMaxHeight) section.style.maxHeight = nextMaxHeight;
     callbacks.onChange(next, flagsChanged);
   };
@@ -88,12 +92,11 @@ export function observeChatViewport(
     apply(next);
   };
 
-  // Scroll and resize may arrive separately or omit an intermediate frame.
+  // Sample across animation frames to catch omitted iOS intermediate events.
   const scheduleFrame = () => {
     if (frame !== undefined || doc.hidden) return;
     frame = win.requestAnimationFrame(() => {
       frame = undefined;
-      if (!focused && win.scrollY !== 0) win.scrollTo(0, 0);
       measure();
       if (win.performance.now() < sampleUntil) scheduleFrame();
     });
@@ -101,6 +104,10 @@ export function observeChatViewport(
   const trackKeyboard = () => {
     sampleUntil = win.performance.now() + KEYBOARD_ANIMATION_MS;
     scheduleFrame();
+  };
+  const onViewportEvent = () => {
+    measure();
+    if (focused || collapseTimer !== undefined) scheduleFrame();
   };
 
   // A switcher snapshot can freeze timers before visibilitychange. Disarm blur
@@ -145,7 +152,7 @@ export function observeChatViewport(
     if (doc.hidden) return interrupt();
     focused = false;
     callbacks.onBlur();
-    if (previous?.keyboardOpen) {
+    if (previous?.keyboardOpen || (vv && layoutHeight - vv.height > 4)) {
       endCollapse();
       collapseTimer = win.setTimeout(() => {
         collapseTimer = undefined;
@@ -167,10 +174,10 @@ export function observeChatViewport(
   win.addEventListener('pageshow', event => { if (event.persisted) resume(); }, { signal });
   win.addEventListener('focus', () => { if (awaitingInteraction) resume(); }, { signal });
   doc.addEventListener('visibilitychange', () => doc.hidden ? interrupt() : resume(), { signal });
-  vv?.addEventListener('resize', scheduleFrame, { signal });
-  vv?.addEventListener('scroll', scheduleFrame, { signal });
-  win.addEventListener('resize', scheduleFrame, { signal });
-  win.addEventListener('orientationchange', scheduleFrame, { signal });
+  vv?.addEventListener('resize', onViewportEvent, { signal });
+  vv?.addEventListener('scroll', onViewportEvent, { signal });
+  win.addEventListener('resize', onViewportEvent, { signal });
+  win.addEventListener('orientationchange', onViewportEvent, { signal });
 
   if (doc.hidden) interrupt();
   else measure();
@@ -178,7 +185,9 @@ export function observeChatViewport(
     listeners.abort();
     cancelFrame();
     endCollapse();
-    section.style.top = '';
+    section.style.translate = '';
+    section.style.flex = '';
+    section.style.height = '';
     section.style.maxHeight = '';
   };
 }
