@@ -713,11 +713,18 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const talk = !!pet && !address.other && (media ? media.letPetSee === true || toPet : !!text) && !stop && !parsed.share;
   const canBook = !quote && !media && !!text && !stop && !clear && !parsed.share && !address.other && !address.mentioned;
   const explicitBooking = canBook && isExplicitBookingCommand(address.body);
-  const guidance = (talk || explicitBooking)
-    ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body))
-    : undefined;
-  const booking = canBook && !guidance
+  const explicitParsed = explicitBooking
     ? parsePetBooking(address.body, false, body.audMode === true) : undefined;
+  const guidance = explicitParsed?.items
+    ? undefined
+    : (talk || explicitBooking)
+      ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body))
+      : undefined;
+  const booking = explicitParsed?.items
+    ? explicitParsed
+    : canBook && !guidance
+      ? (explicitParsed ?? parsePetBooking(address.body, false, body.audMode === true))
+      : undefined;
   const now = Date.now();
   // Allow a request sent just before local midnight to arrive just after.
   const sentAt = typeof body.sentAt === 'number' && Math.abs(now - body.sentAt) <= 120000 ? body.sentAt : now;

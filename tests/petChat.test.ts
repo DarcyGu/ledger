@@ -53,14 +53,21 @@ test('batch entry accepts compact or spaced prices, mixed separators, decimals a
 test('never drop incomplete, unsafe or malformed parts and book the rest', () => {
   for (const s of ['鸡排11 奶茶', '鸡排 奶茶8', '鸡排11 奶茶-8', '鸡排11 奶茶0', '鸡排11 奶茶8.123',
     '鸡排11 奶茶8刀r', '鸡排11 奶茶¥8刀', '鸡排11 奶茶100000001', '鸡排11 奶茶8 12', '鸡排11 8刀',
-    '鸡排11 删掉奶茶8', '鸡排11 昨天奶茶8', '鸡排11 奶茶8吗？', '鸡排11 奶茶8 换装', '帮小满记账 鸡排11 奶茶8']) {
+    '鸡排11 奶茶8吗？', '鸡排11 奶茶8 换装', '帮小满记账 鸡排11 奶茶8']) {
     assert.equal(parsePetBooking('记账 ' + s, false, false)?.items, undefined, s);
   }
+  assert.deepEqual(parsePetBooking('记账 转账88元', false, false)?.items, [{ title: '转账', amount: 88, currency: 'CNY' }]);
+  assert.deepEqual(parsePetBooking('记账 红包88', false, false)?.items, [{ title: '红包', amount: 88, currency: 'CNY' }]);
+  assert.deepEqual(parsePetBooking('记账 还款200 退款50', false, false)?.items, [
+    { title: '还款', amount: 200, currency: 'CNY' },
+    { title: '退款', amount: 50, currency: 'CNY' },
+  ]);
+  assert.deepEqual(parsePetBooking('记账 删掉午餐 11元', false, false)?.items, [{ title: '删掉午餐', amount: 11, currency: 'CNY' }]);
   assert.match(parsePetBooking('记账 鸡排11 奶茶 公交3元', false, false)?.error ?? '', /第 2 笔/);
 });
 
 test('unsupported commands never turn into a price preview, or override the real controls', () => {
-  for (const text of ['删掉鸡排 11', '把上一笔账单删了', '改鸡排 11', '帮我修改昨天那笔消费', '记账 删掉午餐 11元']) {
+  for (const text of ['删掉鸡排 11', '把上一笔账单删了', '改鸡排 11', '帮我修改昨天那笔消费']) {
     assert.match(actionGuidance(text)!, /左滑/, text);
     assert.equal(parsePetExpense(text, false, false), null, text);
   }
@@ -140,9 +147,13 @@ test('@pet mentions never book while direct commands, currency units, and batche
   assert.equal(parsePetBooking('Win11 真好用', false, false), undefined);
   assert.equal(parsePetBooking('鸡排11 真好吃', false, false), undefined);
   assert.match(parsePetBooking('鸡排11元 奶茶', false, false)?.error ?? '', /第 2 笔/);
-  for (const s of ['11r', '鸡排 -1', '鸡排 0', '鸡排 ¥11刀', '鸡排 1.111', '昨天鸡排 11', '晚饭 11点',
-    '我喜欢 11', '你猜 11', '明晚见 11', '预算 11', '鸡排11刀吗', '花了 11', '鸡排 11 咖啡 12', '别记账 鸡排 11']) {
+  for (const s of ['11r', '鸡排 -1', '鸡排 0', '鸡排 ¥11刀', '鸡排 1.111', '晚饭 11点',
+    '鸡排11刀吗', '鸡排 11 咖啡 12', '别记账 鸡排 11']) {
     assert.equal(parsePetExpense('记账 ' + s, false, true), null, s);
+  }
+  // Casual chat without 记账 still stays blocked by the word blacklists.
+  for (const s of ['预算 11', '转账88元', '红包88', 'delete coffee 12']) {
+    assert.equal(parsePetExpense(s, false, false), null, s);
   }
 });
 
