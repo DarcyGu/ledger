@@ -110,4 +110,29 @@ const BootstrapApp: React.FC = () => {
   );
 };
 
-createRoot(document.getElementById('root')!).render(<BootstrapApp />);
+const AdminConsole = React.lazy(() =>
+  import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole })),
+);
+
+const isAdminRoute =
+  typeof window !== 'undefined' &&
+  /^\/admin(?:\/|$)/.test(window.location.pathname);
+
+if (isAdminRoute) {
+  dismissAppSplash();
+  createRoot(document.getElementById('root')!).render(
+    <AppErrorBoundary>
+      <React.Suspense
+        fallback={
+          <div className="min-h-screen bg-[#14141b] text-[#fbfbfa] flex items-center justify-center text-sm text-slate-400">
+            加载管理后台…
+          </div>
+        }
+      >
+        <AdminConsole />
+      </React.Suspense>
+    </AppErrorBoundary>,
+  );
+} else {
+  createRoot(document.getElementById('root')!).render(<BootstrapApp />);
+}

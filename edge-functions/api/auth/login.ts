@@ -50,6 +50,10 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       return jsonResponse({ error: '账号或密码错误' }, 401);
     }
 
+    if (user.disabled === true) {
+      return jsonResponse({ error: '该账号已被停用，请联系管理员' }, 403);
+    }
+
     const [token, partner] = await Promise.all([
       createUpstashSession(cfg, user),
       getPartnerInfo(cfg, user),

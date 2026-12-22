@@ -69,6 +69,26 @@ import { onRequestPost as edgePetBudget } from './edge-functions/api/pet/budget.
 import { onRequestPost as edgePetUpdate } from './edge-functions/api/pet/update.ts';
 import { onRequestGet as edgePetCoinsGet } from './edge-functions/api/pet/coins.ts';
 import { onRequestPost as internalPetReply } from './cloud-functions/api/internal/pet-reply.ts';
+import { onRequestGet as adminStatusGet } from './edge-functions/api/admin/status.ts';
+import { onRequestPost as adminSetupPost } from './edge-functions/api/admin/setup.ts';
+import { onRequestPost as adminLoginPost } from './edge-functions/api/admin/login.ts';
+import { onRequestPost as adminLogoutPost } from './edge-functions/api/admin/logout.ts';
+import { onRequestPost as adminPasswordPost } from './edge-functions/api/admin/password.ts';
+import {
+  onRequestGet as adminConfigGet,
+  onRequestPut as adminConfigPut,
+} from './edge-functions/api/admin/config.ts';
+import { onRequestPost as adminConfigResetPost } from './edge-functions/api/admin/config/reset.ts';
+import { onRequestPost as adminConfigImportPost } from './edge-functions/api/admin/config/import.ts';
+import {
+  onRequestGet as adminUsersGet,
+  onRequestPost as adminUsersPost,
+} from './edge-functions/api/admin/users.ts';
+import {
+  onRequestDelete as adminUserDelete,
+  onRequestPatch as adminUserPatch,
+} from './edge-functions/api/admin/users/[id].ts';
+import { onRequestGet as publicConfigGet } from './edge-functions/api/config/public.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -208,6 +228,8 @@ async function runEdgeHandler(
       SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
       VITE_SUPABASE_ANON_KEY: process.env.VITE_SUPABASE_ANON_KEY,
       SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+      ADMIN_USERNAME: process.env.ADMIN_USERNAME,
+      ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
     },
     params,
     waitUntil: (promise: Promise<unknown>) => {
@@ -350,6 +372,52 @@ async function startServer() {
       ok: true,
       dbMode: upstashConfigured ? 'upstash-redis' : db.mode,
     });
+  });
+
+  // Public runtime config (non-sensitive parameters only)
+  app.get('/api/config/public', (req, res) => {
+    void runEdgeHandler(req, res, publicConfigGet);
+  });
+
+  // Admin Console APIs (always available in both Redis and local dev mode)
+  app.get('/api/admin/status', (req, res) => {
+    void runEdgeHandler(req, res, adminStatusGet);
+  });
+  app.post('/api/admin/setup', (req, res) => {
+    void runEdgeHandler(req, res, adminSetupPost);
+  });
+  app.post('/api/admin/login', (req, res) => {
+    void runEdgeHandler(req, res, adminLoginPost);
+  });
+  app.post('/api/admin/logout', (req, res) => {
+    void runEdgeHandler(req, res, adminLogoutPost);
+  });
+  app.post('/api/admin/password', (req, res) => {
+    void runEdgeHandler(req, res, adminPasswordPost);
+  });
+  app.get('/api/admin/config', (req, res) => {
+    void runEdgeHandler(req, res, adminConfigGet);
+  });
+  app.put('/api/admin/config', (req, res) => {
+    void runEdgeHandler(req, res, adminConfigPut);
+  });
+  app.post('/api/admin/config/reset', (req, res) => {
+    void runEdgeHandler(req, res, adminConfigResetPost);
+  });
+  app.post('/api/admin/config/import', (req, res) => {
+    void runEdgeHandler(req, res, adminConfigImportPost);
+  });
+  app.get('/api/admin/users', (req, res) => {
+    void runEdgeHandler(req, res, adminUsersGet);
+  });
+  app.post('/api/admin/users', (req, res) => {
+    void runEdgeHandler(req, res, adminUsersPost);
+  });
+  app.patch('/api/admin/users/:id', (req, res) => {
+    void runEdgeHandler(req, res, adminUserPatch, { id: req.params.id });
+  });
+  app.delete('/api/admin/users/:id', (req, res) => {
+    void runEdgeHandler(req, res, adminUserDelete, { id: req.params.id });
   });
 
   // Real-time AUD -> CNY exchange rate proxy

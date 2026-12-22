@@ -1,4 +1,9 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type CSSProperties } from 'react';
+import {
+  DEFAULT_ACCESSORY_PLACEMENTS,
+  type PetAccessoryPlacement,
+  type PetItemPlacement,
+} from '../../edge-functions/_lib/petPlacements';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 
 declare const __PET_ARTWORK_VERSIONS__: Record<string, string> | undefined;
@@ -14,15 +19,26 @@ export function petArtworkUrl(id: string) {
 }
 
 // The shop, room and cat share a single set of transparent cutouts.
-export function PetArtwork({ id, className }: { id: string; className?: string }) {
+export function PetArtwork({
+  id,
+  className,
+  style,
+}: {
+  id: string;
+  className?: string;
+  style?: CSSProperties;
+}) {
   const imgRef = useRef<HTMLImageElement | null>(null);
   const { src } = useCachedImageUrl(petArtworkUrl(id), { cache: 'pet', lazyRef: imgRef });
+  const mergedStyle = !src
+    ? { ...style, visibility: 'hidden' as const }
+    : style;
   return (
     <img
       ref={imgRef}
       className={className}
       src={src ?? undefined}
-      style={!src ? { visibility: 'hidden' } : undefined}
+      style={mergedStyle}
       data-art={id}
       alt=""
       draggable={false}
@@ -30,23 +46,36 @@ export function PetArtwork({ id, className }: { id: string; className?: string }
   );
 }
 
-// Anchors in the original 512 × 768 portrait. The accessories follow the cat
-// as it breathes or jumps. Rotate around the bridge of the nose or hat brim.
-const placements = {
-  acc_santa_hat: { x: 117, y: -42, width: 400, height: 243, transform: 'rotate(3 256 106)' },
-  acc_bow: { x: 179, y: 318, width: 155, height: 118, transform: 'rotate(-3 257 337)' },
-  acc_scarf: { x: 79, y: 258, width: 352, height: 258, transform: 'rotate(-2 258 330)' },
-  acc_glasses: { x: 142, y: 168, width: 231, height: 97, transform: 'rotate(-5 257 217)' },
-  acc_beret: { x: 149, y: -20, width: 213, height: 135, transform: 'rotate(11 255 92)' },
-  acc_crown: { x: 168, y: -19, width: 178, height: 120, transform: 'rotate(-9 257 85)' },
-};
+export function resolveAccessoryPlacement(
+  id: string,
+  placement?: PetItemPlacement | PetAccessoryPlacement,
+): PetAccessoryPlacement | null {
+  if (placement && placement.kind === 'accessory') return placement;
+  return DEFAULT_ACCESSORY_PLACEMENTS[id] ?? null;
+}
 
-export function PetAccessory({ id }: { id: string }) {
+export function PetAccessory({
+  id,
+  placement,
+}: {
+  id: string;
+  placement?: PetItemPlacement | PetAccessoryPlacement;
+}) {
   const key = useId();
   const { src } = useCachedImageUrl(petArtworkUrl(id), { cache: 'pet' });
-  const anchor = placements[id as keyof typeof placements];
+  const anchor = resolveAccessoryPlacement(id, placement);
   if (!anchor || !src) return null;
-  const image = <image href={src} {...anchor} preserveAspectRatio="none" />;
+  const image = (
+    <image
+      href={src}
+      x={anchor.x}
+      y={anchor.y}
+      width={anchor.width}
+      height={anchor.height}
+      transform={`rotate(${anchor.rotate} ${anchor.pivotX} ${anchor.pivotY})`}
+      preserveAspectRatio="none"
+    />
+  );
   if (id === 'acc_scarf' || id === 'acc_santa_hat') {
     // Tuck the brim behind the exposed ear and the collar behind the chin.
     const visiblePart = id === 'acc_santa_hat'

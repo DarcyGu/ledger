@@ -2,6 +2,19 @@
   "buildCommand": "npm run build",
   "outputDirectory": "./dist",
   "cloudFunctions": { "nodejs": { "maxDuration": 120 } },
+  "redirects": [
+    {
+      "source": "/admin/",
+      "destination": "/admin",
+      "statusCode": 301
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/admin",
+      "destination": "/index.html"
+    }
+  ],
   "schedules": [
     {
       "name": "pet-daily",

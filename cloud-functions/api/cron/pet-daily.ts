@@ -2,11 +2,11 @@ import { notifyChat } from '../../_lib/chatPush.ts';
 import { chatRoomKey, getUpstashConfig, redisCmd, type UpstashConfig } from '../../../edge-functions/_lib/upstashLedger.ts';
 import { broadcastSupabaseEvents, getTopicsForUserAndPartner } from '../../../edge-functions/_lib/supabaseRealtime.ts';
 import { isPreviewSite } from '../../../edge-functions/_lib/digestPreview.ts';
-import { beijingDay, buildDaily, checkRoom, dailyKeys, dailyRate, type DigestEnv } from '../../../edge-functions/_lib/petDaily.ts';
+import { beijingDay, buildDaily, checkDailyOptIn, checkRoom, dailyKeys, dailyRate, type DigestEnv } from '../../../edge-functions/_lib/petDaily.ts';
 
 type Context = { request: Request; env?: DigestEnv };
 
-const postOnce = checkRoom + `
+const postOnce = checkRoom + checkDailyOptIn + `
   if redis.call('EXISTS', KEYS[4]) == 1 then return nil end
   local position = redis.call('RPUSH', KEYS[5], ARGV[3]) - 1
   redis.call('SET', KEYS[4], 'sent', 'EX', 259200)

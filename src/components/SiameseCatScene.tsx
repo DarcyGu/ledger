@@ -1,5 +1,7 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useState, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
+import type { PetPlacementsMap } from '../../edge-functions/_lib/petPlacements';
+import { usePetPlacements } from '../hooks/usePetPlacements';
 import type { PetCatalogItem } from '../types/pet';
 import { PetAccessory, PetArtwork } from './PetArtwork';
 
@@ -8,6 +10,34 @@ interface SiameseCatSceneProps {
   interactive?: boolean;
   externalHappyKey?: number;
   petName?: string;
+  placements?: PetPlacementsMap;
+}
+
+function getBackgroundStyle(id: string, placements: PetPlacementsMap): CSSProperties | undefined {
+  const override = placements[id];
+  if (!override || override.kind !== 'background') return undefined;
+  return { objectPosition: `${override.posX}% ${override.posY}%` };
+}
+
+function getBedStyle(id: string, placements: PetPlacementsMap): CSSProperties | undefined {
+  const override = placements[id];
+  if (!override || override.kind !== 'bed') return undefined;
+  const style = { '--depth': String(override.depth) } as CSSProperties;
+  if (override.offsetX !== 0 || override.offsetY !== 0 || override.scale !== 1) {
+    style.transform = `translate(${override.offsetX}cqw, ${override.offsetY}cqh) scale(${override.scale})`;
+    style.transformOrigin = 'center bottom';
+  }
+  return style;
+}
+
+function getPropStyle(id: string, placements: PetPlacementsMap): CSSProperties | undefined {
+  const override = placements[id];
+  if (!override || override.kind !== 'prop') return undefined;
+  if (override.offsetX === 0 && override.offsetY === 0 && override.scale === 1) return undefined;
+  return {
+    transform: `translate(${override.offsetX}cqw, ${override.offsetY}cqh) scale(${override.scale})`,
+    transformOrigin: 'center bottom',
+  };
 }
 
 export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
@@ -15,7 +45,9 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   interactive = true,
   externalHappyKey = 0,
   petName = '暹罗猫',
+  placements: placementsProp,
 }) => {
+  const placements = usePetPlacements(placementsProp);
   const prefersReducedMotion = useReducedMotion();
   const catId = useId();
   const [reaction, setReaction] = useState<{ bounce: boolean } | null>(null);
@@ -32,6 +64,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   }, [reaction]);
 
   const itemAt = (slot: PetCatalogItem['slot']) => items.find(item => item.slot === slot)?.id;
+  const background = itemAt('background') ?? 'bg_mint';
   const bed = itemAt('bed') ?? 'bed_wicker';
   const accessories = items.filter(item => item.category === 'accessory');
   // Only the viewer's right ear is tucked under the Santa hat.
@@ -42,7 +75,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   const furniture = (['window', 'left', 'right'] as const).map(slot => {
     const id = itemAt(slot);
     return id && (
-      <div key={slot} className={`room-object room-${slot}`} data-art={id}>
+      <div key={slot} className={`room-object room-${slot}`} data-art={id} style={getPropStyle(id, placements)}>
         <PetArtwork id={id} />
       </div>
     );
@@ -57,9 +90,17 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
 
   return (
     <div className="pet-room">
-      <PetArtwork id={itemAt('background') ?? 'bg_mint'} className="room-panorama" />
+      <PetArtwork
+        id={background}
+        className="room-panorama"
+        style={getBackgroundStyle(background, placements)}
+      />
       {furniture}
-      <PetArtwork id={bed} className="room-bed" />
+      <PetArtwork
+        id={bed}
+        className="room-bed"
+        style={getBedStyle(bed, placements)}
+      />
       <button
         type="button"
         className="room-cat"
@@ -128,7 +169,9 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
                   mask={`url(#${catId}-eyes)`}
                 />
               )}
-              {accessories.map(item => <PetAccessory key={item.slot} id={item.id} />)}
+              {accessories.map(item => (
+                <PetAccessory key={item.slot} id={item.id} placement={placements[item.id]} />
+              ))}
             </svg>
           </motion.g>
 
@@ -152,7 +195,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
           )}
         </svg>
       </button>
-      {toy && <PetArtwork id={toy} className="room-toy" />}
+      {toy && <PetArtwork id={toy} className="room-toy" style={getPropStyle(toy, placements)} />}
     </div>
   );
 };

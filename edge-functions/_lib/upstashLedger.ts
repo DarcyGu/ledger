@@ -21,6 +21,8 @@ export interface UpstashEnv {
   SUPABASE_ANON_KEY?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  ADMIN_USERNAME?: string;
+  ADMIN_PASSWORD?: string;
 }
 
 export interface EdgeRequestContext {
@@ -38,6 +40,8 @@ export interface StoredUserRecord {
   passwordHash: string;
   avatar?: string;
   partnerId?: string;
+  disabled?: boolean;
+  dailyDigestEnabled?: boolean;
   createdAt: string;
 }
 
@@ -206,7 +210,7 @@ export async function redisCmd<T = unknown>(
   return data.result as T;
 }
 
-async function redisPipeline(
+export async function redisPipeline(
   cfg: UpstashConfig,
   commands: Array<Array<string | number>>,
 ): Promise<Array<{ result?: unknown; error?: string }>> {
@@ -560,7 +564,7 @@ export async function authenticateUpstashRequest(
   const user: StoredUserRecord | null = hint
     ? JSON.parse(String(replies[1]))
     : await getUserById(cfg, userId);
-  if (user === null) return null;
+  if (user === null || user.disabled === true) return null;
   if (user.id !== userId) throw new Error('账号记录格式异常');
   const renew = checkExpiry && (!hint || Number(replies.at(-1)) <= RENEW_BELOW_SECONDS);
   return { user, tokenHash, token, renew };

@@ -6,6 +6,7 @@ import { petSenderId, sanitizeSharedPetState, shiftUtcDateKey } from './petConfi
 import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
 import { catComment, summarize } from './petComment.ts';
+import { getRuntimeConfig } from './runtimeConfigStore.ts';
 
 export type DigestEnv = UpstashEnv & {
   PET_DAILY_CRON_ENABLED?: string;
@@ -33,11 +34,21 @@ export const checkRoom = `
   if a.id ~= ARGV[1] or b.id ~= ARGV[2] or a.partnerId ~= b.id or b.partnerId ~= a.id then return nil end
 `;
 
+// Scheduled daily digest sends only when both partners are active and opted in.
+// Omitted dailyDigestEnabled defaults to true for backward compatibility.
+export const checkDailyOptIn = `
+  if a.disabled == true or b.disabled == true then return nil end
+  if a.dailyDigestEnabled == false or b.dailyDigestEnabled == false then return nil end
+`;
+
 // Filter by date inside Redis. Never pull either person's whole history
 // or their password hash / avatar into the scheduled function.
 // A scheduled snapshot has a sixth key (sent marker). A private preview has no marker.
 const readDay = checkRoom + `
-  if KEYS[6] and redis.call('EXISTS', KEYS[6]) == 1 then return nil end
+  if KEYS[6] then
+    if redis.call('EXISTS', KEYS[6]) == 1 then return nil end
+    ` + checkDailyOptIn + `
+  end
   local function entries(key)
     local items = {}
     for _, raw in ipairs(redis.call('HVALS', key)) do
@@ -80,13 +91,18 @@ export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string
   if (!pet) return;
   const bills = [rawA, rawB].map(rows => rows.map(row => JSON.parse(row)));
   const rate = bills.some(rows => rows.some(item => item.currency === 'AUD')) ? await getRate() : 1;
+  const runtimeConfig = await getRuntimeConfig(env);
+  if (!runtimeConfig.ai.dailyDigestEnabled && mode.kind === 'scheduled') return;
   const senderId = petSenderId(a, b);
   const key = petModelKey(env);
   const days: [ReturnType<typeof summarize>, ReturnType<typeof summarize>] = [
     summarize(day, bills[0], pet.budgetsByUser[a], rate),
     summarize(day, bills[1], pet.budgetsByUser[b], rate),
   ];
-  const { text, source } = await catComment(key, day, senderId, [nameA, nameB], days);
+  const { text, source } = await catComment(key, day, senderId, [nameA, nameB], days, {
+    model: runtimeConfig.ai.dailyModel,
+    thinking: runtimeConfig.ai.dailyThinking,
+  });
   const message = {
     id: senderId + ':daily:' + day, senderId, senderName: pet.name, text, createdAt: new Date().toISOString(),
   };
