@@ -288,11 +288,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     onCloseRef.current();
   }, []);
 
+  const onSwipeStartRef = useRef(() => {});
+
   useEdgeSwipeBack(sectionRef, {
     enabled: isOpen,
     onBack: onClose,
     reducedMotion: Boolean(prefersReducedMotion),
     isClosingRef,
+    onSwipeStart: () => onSwipeStartRef.current(),
   });
 
   useEffect(() => {
@@ -615,6 +618,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       forcePinTimersRef.current = [];
     }
   }, []);
+
+  onSwipeStartRef.current = () => {
+    cancelManualMomentum();
+    clearForcePinTimers();
+    collapseAnchorRef.current = null;
+    smoothScrollUntilRef.current = 0;
+  };
 
   const dismissUnread = () => {
     const cleared: EntryUnreadSnapshot = { locked: true, unreadIds: [], firstUnreadId: undefined, unreadCount: 0 };
@@ -1090,6 +1100,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (drag.mode === 'undecided') {
         if (dx > 8 && dx > Math.abs(dy) * 1.35) {
           drag.mode = 'horizontal';
+          cancelManualMomentum();
           return;
         }
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);

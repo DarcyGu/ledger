@@ -6,6 +6,7 @@ interface UseEdgeSwipeBackOptions {
   reducedMotion?: boolean;
   isClosingRef?: RefObject<boolean>;
   edgeWidth?: number;
+  onSwipeStart?: () => void;
 }
 
 const DEFAULT_EDGE_WIDTH = 24;
@@ -36,12 +37,15 @@ export function useEdgeSwipeBack(
     reducedMotion = false,
     isClosingRef,
     edgeWidth = DEFAULT_EDGE_WIDTH,
+    onSwipeStart,
   }: UseEdgeSwipeBackOptions,
 ): void {
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
+  const onSwipeStartRef = useRef(onSwipeStart);
+  onSwipeStartRef.current = onSwipeStart;
 
   useEffect(() => {
     if (!enabled) return;
@@ -59,11 +63,37 @@ export function useEdgeSwipeBack(
     } | null = null;
     let finishTimer: number | null = null;
     let animatingOut = false;
+    let frozenScrollers: Array<{ el: HTMLElement; overflowY: string }> = [];
 
     const clearTimer = () => {
       if (finishTimer !== null) {
         window.clearTimeout(finishTimer);
         finishTimer = null;
+      }
+    };
+
+    const unfreezeScroll = () => {
+      for (const item of frozenScrollers) {
+        item.el.style.overflowY = item.overflowY;
+      }
+      frozenScrollers = [];
+    };
+
+    const freezeScroll = (target: EventTarget | null) => {
+      if (frozenScrollers.length > 0 || !(target instanceof Element)) return;
+      let node: Element | null = target;
+      while (node && node !== el) {
+        if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight + 1) {
+          const overflowY = window.getComputedStyle(node).overflowY;
+          if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+            frozenScrollers.push({ el: node, overflowY: node.style.overflowY });
+            node.style.overflowY = 'hidden';
+            // Flush layout so WebKit terminates any in-flight native momentum immediately.
+            void node.offsetHeight;
+            node.scrollTop = node.scrollTop;
+          }
+        }
+        node = node.parentElement;
       }
     };
 
@@ -112,6 +142,8 @@ export function useEdgeSwipeBack(
           return;
         }
         edge.active = true;
+        onSwipeStartRef.current?.();
+        freezeScroll(e.target);
         const activeEl = document.activeElement;
         if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
           activeEl.blur();
@@ -122,6 +154,7 @@ export function useEdgeSwipeBack(
       }
 
       if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
       const clampedDx = Math.max(0, Math.min(edge.width, dx));
       const dt = Math.max(1, now - edge.lastTime);
       const instantVelocity = (t.clientX - edge.lastX) / dt;
@@ -136,6 +169,7 @@ export function useEdgeSwipeBack(
       const current = edge;
       edge = null;
       if (!current?.active) return;
+      e.stopPropagation();
 
       const touch = e.changedTouches[0];
       const finalX = touch ? touch.clientX : current.lastX;
@@ -147,6 +181,7 @@ export function useEdgeSwipeBack(
 
       if (shouldCommit) {
         if (reducedMotionRef.current) {
+          unfreezeScroll();
           clearSwipeStyles(el);
           if (isClosingRef) isClosingRef.current = true;
           onBackRef.current();
@@ -162,6 +197,7 @@ export function useEdgeSwipeBack(
           finishTimer = null;
           animatingOut = false;
           if (isClosingRef) isClosingRef.current = false;
+          unfreezeScroll();
           clearSwipeStyles(el);
           onBackRef.current();
         }, duration);
@@ -170,27 +206,33 @@ export function useEdgeSwipeBack(
 
       if (reducedMotionRef.current) {
         clearSwipeStyles(el);
+        finishTimer = window.setTimeout(() => {
+          finishTimer = null;
+          unfreezeScroll();
+        }, 0);
         return;
       }
       el.style.transition = `transform 220ms ${EASE_OUT}`;
       el.style.transform = 'translate3d(0, 0, 0)';
       finishTimer = window.setTimeout(() => {
         finishTimer = null;
+        unfreezeScroll();
         clearSwipeStyles(el);
       }, 240);
     };
 
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
     return () => {
       clearTimer();
+      unfreezeScroll();
       clearSwipeStyles(el);
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('touchstart', onTouchStart, { capture: true });
+      el.removeEventListener('touchmove', onTouchMove, { capture: true });
+      el.removeEventListener('touchend', onTouchEnd, { capture: true });
+      el.removeEventListener('touchcancel', onTouchEnd, { capture: true });
     };
   }, [enabled, ref, isClosingRef, edgeWidth]);
 }
