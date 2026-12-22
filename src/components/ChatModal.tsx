@@ -1033,7 +1033,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       lastY: number;
       lastTime: number;
       velocityY: number;
-      mode: 'undecided' | 'dismiss-keyboard' | 'dismiss-panel' | 'manual-scroll' | 'scroll' | 'horizontal';
+      mode: 'undecided' | 'dismiss-keyboard' | 'manual-scroll' | 'scroll' | 'horizontal';
     };
     let drag: DragState | null = null;
 
@@ -1134,9 +1134,26 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
         } else if (panel === 'plus' || panel === 'stickers') {
-          drag.mode = 'dismiss-panel';
           if (e.cancelable) e.preventDefault();
-          dismissComposerFocus(false);
+          const distanceFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+          collapseAnchorRef.current = {
+            distanceFromBottom,
+            active: true,
+            deadline: Date.now() + 250,
+          };
+          flushSync(() => {
+            dismissMediaPanel();
+          });
+          prevPanelRef.current = null;
+          collapseAnchorRef.current = null;
+          const anchoredTop = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, distanceFromBottom);
+          el.scrollTop = computeManualDragScrollTop(anchoredTop, deltaY, el.scrollHeight, el.clientHeight);
+          previousScroll.current = el.scrollTop;
+          handleScroll();
+          drag.mode = 'manual-scroll';
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
         } else {
           drag.mode = 'scroll';
           drag.lastY = t.clientY;
@@ -1157,11 +1174,6 @@ export const ChatModal: React.FC<ChatModalProps> = ({
         }
         drag.lastY = t.clientY;
         drag.lastTime = now;
-        return;
-      }
-
-      if (drag.mode === 'dismiss-panel') {
-        if (e.cancelable) e.preventDefault();
         return;
       }
 
@@ -1347,7 +1359,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       scrollToBottom(!prefersReducedMotion);
       return;
     }
-    if (isNearBottomRef.current && !inSmoothWindow) {
+    if (isNearBottomRef.current && !inSmoothWindow && !isTouchingRef.current && !collapseAnchorRef.current?.active) {
       scrollToBottom(false);
       handleScroll();
       const timer = window.setTimeout(() => {
