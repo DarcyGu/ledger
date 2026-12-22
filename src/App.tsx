@@ -42,7 +42,7 @@ import {
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
 import type { ChatDraft } from './types/chatMedia';
-import { clearChatImageCache } from './utils/chatImageCache';
+import { setChatImageCacheAccount } from './utils/chatImageCache';
 import { uploadAttachment } from './utils/chatMedia';
 import { ChatModal, computeUnreadChatState, petReplyStaggerMs } from './components/ChatModal';
 import { useChatNotifications } from './hooks/useChatNotifications';
@@ -478,9 +478,7 @@ export default function App({ onInitialReady }: AppProps) {
 
   const clearAccount = useCallback(() => {
     sessionEpoch.current++;
-    const previousId = authUserRef.current?.id;
-    if (previousId) void writeLedgerCache(previousId, null);
-    void clearChatImageCache();
+    setChatImageCacheAccount(null);
     for (const entry of pendingPatchRef.current.values()) window.clearTimeout(entry.timer);
     pendingPatchRef.current.clear();
     tempIdMapRef.current.clear();
@@ -522,6 +520,7 @@ export default function App({ onInitialReady }: AppProps) {
       clearAccount();
     }
     setRequestAccount(user.id);
+    setChatImageCacheAccount(user.id);
     setAwaitingSnapshot(false);
     setLoadingLedger(false);
     setAuthUser(user);
@@ -552,6 +551,7 @@ export default function App({ onInitialReady }: AppProps) {
           void readLedgerCache(uid, pid).then(cache => {
             if (!current() || received || !cache || authUserRef.current) return;
             setRequestAccount(uid);
+            setChatImageCacheAccount(uid);
             setAwaitingSnapshot(true);
             setAuthUser(cache.user);
             setPartner(cache.partner);
@@ -1137,6 +1137,7 @@ export default function App({ onInitialReady }: AppProps) {
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
       const epoch = ++sessionEpoch.current;
       setRequestAccount(auth.user.id);
+      setChatImageCacheAccount(auth.user.id);
       setLoadingLedger(true);
       setSyncStatus('syncing');
       setAuthToken(auth.token ?? null);

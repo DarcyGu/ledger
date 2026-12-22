@@ -17,22 +17,39 @@ interface CacheBucket {
   clearVersion: number;
 }
 
-const buckets: Record<ImageCacheKind, CacheBucket> = {
-  chat: {
-    name: CHAT_IMAGE_CACHE_NAME,
+function createBucket(name: string): CacheBucket {
+  return {
+    name,
     memoryUrls: new Map(),
     memorySizes: new Map(),
     inflightBlobs: new Map(),
     clearVersion: 0,
-  },
-  pet: {
-    name: PET_IMAGE_CACHE_NAME,
-    memoryUrls: new Map(),
-    memorySizes: new Map(),
-    inflightBlobs: new Map(),
-    clearVersion: 0,
-  },
-};
+  };
+}
+
+const petBucket: CacheBucket = createBucket(PET_IMAGE_CACHE_NAME);
+const chatBuckets = new Map<string, CacheBucket>();
+let activeChatAccountId: string | null = null;
+
+export function getChatImageCacheName(accountId: string): string {
+  return `${CHAT_IMAGE_CACHE_NAME}:${encodeURIComponent(accountId)}`;
+}
+
+function getChatBucket(accountId?: string | null): CacheBucket | null {
+  const id = accountId === undefined ? activeChatAccountId : accountId;
+  if (!id) return null;
+  const name = getChatImageCacheName(id);
+  let bucket = chatBuckets.get(name);
+  if (!bucket) {
+    bucket = createBucket(name);
+    chatBuckets.set(name, bucket);
+  }
+  return bucket;
+}
+
+function getBucket(kind: ImageCacheKind, accountId?: string | null): CacheBucket | null {
+  return kind === 'pet' ? petBucket : getChatBucket(accountId);
+}
 
 const refCounts = new Map<string, number>();
 const staleUrls = new Set<string>();
@@ -77,7 +94,8 @@ export function getMemoryCachedImageUrl(
   kind: ImageCacheKind = 'chat',
 ): string | null {
   if (!url || typeof window === 'undefined') return null;
-  return buckets[kind].memoryUrls.get(normalizeCacheKey(url)) ?? null;
+  const bucket = getBucket(kind);
+  return bucket?.memoryUrls.get(normalizeCacheKey(url)) ?? null;
 }
 
 export function retainImageUrl(objectUrl: string): void {
@@ -195,21 +213,21 @@ function isValidImageBlob(response: Response, blob: Blob): boolean {
 
 export async function loadCachedImageBlob(
   url: string,
-  options?: { bypassCache?: boolean; cache?: ImageCacheKind },
+  options?: { bypassCache?: boolean; cache?: ImageCacheKind; accountId?: string | null },
 ): Promise<Blob> {
   const kind = options?.cache ?? 'chat';
-  const bucket = buckets[kind];
+  const bucket = getBucket(kind, options?.accountId);
   const key = normalizeCacheKey(url);
   const bypass = Boolean(options?.bypassCache);
-  const version = bucket.clearVersion;
+  const version = bucket?.clearVersion ?? 0;
 
-  if (!bypass) {
+  if (!bypass && bucket) {
     const pending = bucket.inflightBlobs.get(key);
     if (pending) return pending;
   }
 
   const task = (async () => {
-    if (!bypass) {
+    if (!bypass && bucket) {
       const cached = await readFromPersistentCache(bucket, key);
       if (cached) return cached;
     }
@@ -224,17 +242,19 @@ export async function loadCachedImageBlob(
     if (!isValidImageBlob(response, blob)) {
       throw new Error('图片加载失败');
     }
-    void writeToPersistentCache(bucket, kind, key, blob, version);
+    if (bucket) {
+      void writeToPersistentCache(bucket, kind, key, blob, version);
+    }
     return blob;
   })();
 
-  if (!bypass) {
+  if (!bypass && bucket) {
     bucket.inflightBlobs.set(key, task);
   }
   try {
     return await task;
   } finally {
-    if (!bypass && bucket.inflightBlobs.get(key) === task) {
+    if (!bypass && bucket && bucket.inflightBlobs.get(key) === task) {
       bucket.inflightBlobs.delete(key);
     }
   }
@@ -242,26 +262,37 @@ export async function loadCachedImageBlob(
 
 export async function loadCachedImageUrl(
   url: string,
-  options?: { bypassCache?: boolean; cache?: ImageCacheKind },
+  options?: { bypassCache?: boolean; cache?: ImageCacheKind; accountId?: string | null },
 ): Promise<string> {
   const kind = options?.cache ?? 'chat';
-  const bucket = buckets[kind];
+  const bucket = getBucket(kind, options?.accountId);
   const key = normalizeCacheKey(url);
   const bypass = Boolean(options?.bypassCache);
-  if (!bypass) {
+  if (!bypass && bucket) {
     const hit = bucket.memoryUrls.get(key);
     if (hit) return hit;
   }
-  const version = bucket.clearVersion;
-  const blob = await loadCachedImageBlob(key, { bypassCache: bypass, cache: kind });
+  const version = bucket?.clearVersion ?? 0;
+  const blob = await loadCachedImageBlob(key, {
+    bypassCache: bypass,
+    cache: kind,
+    accountId: options?.accountId,
+  });
+  if (!bucket) {
+    const tempUrl = URL.createObjectURL(blob);
+    staleUrls.add(tempUrl);
+    return tempUrl;
+  }
   return rememberObjectUrl(bucket, key, blob, version);
 }
 
 export async function readPersistentImageCacheUrl(
   url: string,
   kind: ImageCacheKind = 'chat',
+  accountId?: string | null,
 ): Promise<string | null> {
-  const bucket = buckets[kind];
+  const bucket = getBucket(kind, accountId);
+  if (!bucket) return null;
   const key = normalizeCacheKey(url);
   const hit = bucket.memoryUrls.get(key);
   if (hit) return hit;
@@ -272,7 +303,7 @@ export async function readPersistentImageCacheUrl(
 }
 
 export async function pruneStalePetImageCache(versions: Record<string, string>): Promise<void> {
-  const bucket = buckets.pet;
+  const bucket = petBucket;
   const isCurrent = (key: string) => {
     const match = /^\/assets\/pet\/([^/?]+)\.webp(?:\?v=([^&]+))?$/.exec(key);
     if (!match) return false;
@@ -333,22 +364,7 @@ async function getBucketStats(bucket: CacheBucket): Promise<ChatImageCacheStats>
   }
 }
 
-export async function getImageCacheStats(): Promise<ChatImageCacheStats> {
-  const [chatStats, petStats] = await Promise.all([
-    getBucketStats(buckets.chat),
-    getBucketStats(buckets.pet),
-  ]);
-  return {
-    bytes: chatStats.bytes + petStats.bytes,
-    count: chatStats.count + petStats.count,
-  };
-}
-
-export async function getChatImageCacheStats(): Promise<ChatImageCacheStats> {
-  return getBucketStats(buckets.chat);
-}
-
-async function clearBucket(bucket: CacheBucket): Promise<void> {
+function retireBucketMemory(bucket: CacheBucket): void {
   bucket.clearVersion += 1;
   bucket.inflightBlobs.clear();
   for (const objectUrl of bucket.memoryUrls.values()) {
@@ -356,6 +372,37 @@ async function clearBucket(bucket: CacheBucket): Promise<void> {
   }
   bucket.memoryUrls.clear();
   bucket.memorySizes.clear();
+}
+
+export function setChatImageCacheAccount(accountId: string | null): void {
+  const next = accountId || null;
+  if (activeChatAccountId === next) return;
+  if (activeChatAccountId) {
+    const prevBucket = chatBuckets.get(getChatImageCacheName(activeChatAccountId));
+    if (prevBucket) retireBucketMemory(prevBucket);
+  }
+  activeChatAccountId = next;
+}
+
+export async function getImageCacheStats(accountId?: string | null): Promise<ChatImageCacheStats> {
+  const [chatStats, petStats] = await Promise.all([
+    getChatImageCacheStats(accountId),
+    getBucketStats(petBucket),
+  ]);
+  return {
+    bytes: chatStats.bytes + petStats.bytes,
+    count: chatStats.count + petStats.count,
+  };
+}
+
+export async function getChatImageCacheStats(accountId?: string | null): Promise<ChatImageCacheStats> {
+  const bucket = getChatBucket(accountId);
+  if (!bucket) return { bytes: 0, count: 0 };
+  return getBucketStats(bucket);
+}
+
+async function clearBucket(bucket: CacheBucket): Promise<void> {
+  retireBucketMemory(bucket);
   if (hasCacheApi()) {
     try {
       await window.caches.delete(bucket.name);
@@ -365,10 +412,22 @@ async function clearBucket(bucket: CacheBucket): Promise<void> {
   }
 }
 
-export async function clearChatImageCache(): Promise<void> {
-  await clearBucket(buckets.chat);
+export async function clearChatImageCache(accountId?: string | null): Promise<void> {
+  const bucket = getChatBucket(accountId);
+  if (!bucket) return;
+  await clearBucket(bucket);
+}
+
+export async function clearImageCachesForAccount(accountId?: string | null): Promise<void> {
+  const tasks: Promise<void>[] = [clearBucket(petBucket)];
+  const chatBucket = getChatBucket(accountId);
+  if (chatBucket) tasks.push(clearBucket(chatBucket));
+  await Promise.all(tasks);
 }
 
 export async function clearAllImageCaches(): Promise<void> {
-  await Promise.all([clearBucket(buckets.chat), clearBucket(buckets.pet)]);
+  await Promise.all([
+    ...Array.from(chatBuckets.values(), bucket => clearBucket(bucket)),
+    clearBucket(petBucket),
+  ]);
 }

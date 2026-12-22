@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CHAT_IMAGE_CACHE_NAME,
   PET_IMAGE_CACHE_NAME,
   clearAllImageCaches,
   clearChatImageCache,
+  clearImageCachesForAccount,
   formatCacheSize,
+  getChatImageCacheName,
   getChatImageCacheStats,
   getImageCacheStats,
   getMemoryCachedImageUrl,
@@ -14,6 +15,7 @@ import {
   pruneStalePetImageCache,
   releaseImageUrl,
   retainImageUrl,
+  setChatImageCacheAccount,
 } from '../src/utils/chatImageCache.ts';
 
 function createFakeCacheStorage() {
@@ -65,7 +67,7 @@ test('formatCacheSize renders KB/MB with 0KB minimum', () => {
   assert.equal(formatCacheSize(128.4 * 1024 * 1024), '128MB');
 });
 
-test('chat and pet image caches persist, auto-prune updated pet images, report combined size, and clear selectively', async t => {
+test('chat image cache is isolated per account, preserved on logout, and cleared only for the current account', async t => {
   const fakeCaches = createFakeCacheStorage();
   const prevWindow = (globalThis as { window?: unknown }).window;
   const revoked: string[] = [];
@@ -80,7 +82,8 @@ test('chat and pet image caches persist, auto-prune updated pet images, report c
     revoked.push(url);
   });
 
-  const chatPayload = new Uint8Array(2048).fill(7);
+  const chatPayloadA = new Uint8Array(2048).fill(7);
+  const chatPayloadB = new Uint8Array(4096).fill(9);
   const petOldPayload = new Uint8Array(1024).fill(1);
   const petNewPayload = new Uint8Array(3072).fill(2);
   let fetchCalls = 0;
@@ -99,36 +102,43 @@ test('chat and pet image caches persist, auto-prune updated pet images, report c
     if (raw.includes('/assets/pet/')) {
       return new Response(petOldPayload, { status: 200, headers: { 'Content-Type': 'image/webp' } });
     }
-    return new Response(chatPayload, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    if (raw.includes('00000000-0000-0000-0000-000000000002')) {
+      return new Response(chatPayloadB, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    }
+    return new Response(chatPayloadA, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
   });
 
   t.after(async () => {
+    setChatImageCacheAccount(null);
     await clearAllImageCaches();
     (globalThis as { window?: unknown }).window = prevWindow;
   });
 
-  const chatUrl = '/api/chat/media?id=00000000-0000-0000-0000-000000000001&thumb=1';
+  const chatUrlA = '/api/chat/media?id=00000000-0000-0000-0000-000000000001&thumb=1';
+  const chatUrlB = '/api/chat/media?id=00000000-0000-0000-0000-000000000002&thumb=1';
   const petOldUrl = '/assets/pet/acc_bow.webp?v=old';
   const petNewUrl = '/assets/pet/acc_bow.webp?v=new';
 
+  assert.deepEqual(await getChatImageCacheStats(null), { bytes: 0, count: 0 });
   assert.deepEqual(await getImageCacheStats(), { bytes: 0, count: 0 });
 
-  // Concurrent chat requests share one network call.
-  const [b1, b2] = await Promise.all([loadCachedImageBlob(chatUrl), loadCachedImageBlob(chatUrl)]);
+  // Account A caches a chat image.
+  setChatImageCacheAccount('user-a');
+  const [b1, b2] = await Promise.all([loadCachedImageBlob(chatUrlA), loadCachedImageBlob(chatUrlA)]);
   assert.equal(fetchCalls, 1);
   assert.equal(b1.size, 2048);
   assert.equal(b2.size, 2048);
 
-  const chatObjUrl = await loadCachedImageUrl(chatUrl + '&retry=2');
+  const chatObjUrlA = await loadCachedImageUrl(chatUrlA + '&retry=2');
   assert.equal(fetchCalls, 1);
-  assert.equal(getMemoryCachedImageUrl(chatUrl), chatObjUrl);
+  assert.equal(getMemoryCachedImageUrl(chatUrlA), chatObjUrlA);
+  assert.equal(await fakeCaches.has(getChatImageCacheName('user-a')), true);
 
   // Reject HTML SPA fallback instead of caching garbage.
   await assert.rejects(loadCachedImageBlob('/api/chat/media?id=html-fallback'), /图片加载失败/);
 
   // Load old pet image version, then load new version -> old version must be pruned.
   const oldPetObjUrl = await loadCachedImageUrl(petOldUrl, { cache: 'pet' });
-  assert.equal(await fakeCaches.has(CHAT_IMAGE_CACHE_NAME), true);
   assert.equal(await fakeCaches.has(PET_IMAGE_CACHE_NAME), true);
   assert.deepEqual(await getImageCacheStats(), { bytes: 2048 + 1024, count: 2 });
 
@@ -143,18 +153,58 @@ test('chat and pet image caches persist, auto-prune updated pet images, report c
   await pruneStalePetImageCache({ acc_bow: 'next' });
   assert.deepEqual(await getImageCacheStats(), { bytes: 2048, count: 1 });
 
-  // Re-cache new pet image and confirm clearChatImageCache leaves pet cache intact.
+  // Re-cache new pet image.
   await loadCachedImageUrl(petNewUrl, { cache: 'pet' });
-  retainImageUrl(chatObjUrl);
-  await clearChatImageCache();
-  assert.deepEqual(await getChatImageCacheStats(), { bytes: 0, count: 0 });
+
+  // Logout retires memory URLs but preserves persistent cache on disk.
+  setChatImageCacheAccount(null);
+  assert.equal(getMemoryCachedImageUrl(chatUrlA), null);
+  assert.equal(await fakeCaches.has(getChatImageCacheName('user-a')), true);
+  assert.deepEqual(await getChatImageCacheStats('user-a'), { bytes: 2048, count: 1 });
+
+  // Switch to Account B and cache a different chat image.
+  setChatImageCacheAccount('user-b');
+  assert.equal(getMemoryCachedImageUrl(chatUrlA), null);
+  await loadCachedImageUrl(chatUrlB);
+  assert.equal(await fakeCaches.has(getChatImageCacheName('user-b')), true);
+  assert.deepEqual(await getChatImageCacheStats('user-b'), { bytes: 4096, count: 1 });
+  assert.deepEqual(await getChatImageCacheStats('user-a'), { bytes: 2048, count: 1 });
+
+  // Clearing Account B via manual cache clear removes Account B's chat images AND pet cache,
+  // while leaving Account A's chat images intact.
+  assert.deepEqual(await getImageCacheStats('user-b'), { bytes: 4096 + 3072, count: 2 });
+  assert.deepEqual(await getImageCacheStats(null), { bytes: 3072, count: 1 });
+  await clearImageCachesForAccount('user-b');
+  assert.deepEqual(await getChatImageCacheStats('user-b'), { bytes: 0, count: 0 });
+  assert.deepEqual(await getImageCacheStats(null), { bytes: 0, count: 0 });
+  assert.deepEqual(await getChatImageCacheStats('user-a'), { bytes: 2048, count: 1 });
+
+  // Re-cache pet image and confirm logged-out manual clear only removes pet cache.
+  await loadCachedImageUrl(petNewUrl, { cache: 'pet' });
+  assert.deepEqual(await getImageCacheStats(null), { bytes: 3072, count: 1 });
+  await clearImageCachesForAccount(null);
+  assert.deepEqual(await getImageCacheStats(null), { bytes: 0, count: 0 });
+  assert.deepEqual(await getChatImageCacheStats('user-a'), { bytes: 2048, count: 1 });
+
+  // Re-cache pet image so clearChatImageCache('user-a') below confirms pet stays intact.
+  await loadCachedImageUrl(petNewUrl, { cache: 'pet' });
+
+  // Logging back into Account A hits persistent cache without a new network fetch.
+  const callsBeforeRelogin = fetchCalls;
+  setChatImageCacheAccount('user-a');
+  const restoredObjUrlA = await loadCachedImageUrl(chatUrlA);
+  assert.equal(fetchCalls, callsBeforeRelogin);
+
+  retainImageUrl(restoredObjUrlA);
+  await clearChatImageCache('user-a');
+  assert.deepEqual(await getChatImageCacheStats('user-a'), { bytes: 0, count: 0 });
   assert.deepEqual(await getImageCacheStats(), { bytes: 3072, count: 1 });
-  assert.equal(revoked.includes(chatObjUrl), false);
+  assert.equal(revoked.includes(restoredObjUrlA), false);
 
-  releaseImageUrl(chatObjUrl);
-  assert.equal(revoked.includes(chatObjUrl), true);
+  releaseImageUrl(restoredObjUrlA);
+  assert.equal(revoked.includes(restoredObjUrlA), true);
 
-  // clearAllImageCaches clears both chat and pet caches.
+  // clearAllImageCaches clears all chat buckets and pet cache.
   await clearAllImageCaches();
   assert.deepEqual(await getImageCacheStats(), { bytes: 0, count: 0 });
 });

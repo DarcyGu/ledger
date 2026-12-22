@@ -14,7 +14,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
 import {
-  clearAllImageCaches,
+  clearImageCachesForAccount,
   formatCacheSize,
   getImageCacheStats,
   pruneStalePetImageCache,
@@ -98,7 +98,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
     let cancelled = false;
     setCacheStats(null);
     void pruneStalePetImageCache(PET_ARTWORK_VERSIONS)
-      .then(() => getImageCacheStats())
+      .then(() => getImageCacheStats(user?.id ?? null))
       .then(stats => {
         if (!cancelled) setCacheStats(stats);
       });
@@ -110,14 +110,14 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       cancelled = true;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose, clearToast]);
+  }, [isOpen, onClose, clearToast, user?.id]);
 
   const handleClearImageCache = async () => {
     if (busyAction || !cacheStats || (cacheStats.bytes === 0 && cacheStats.count === 0)) return;
     setBusyAction('clear-cache');
     clearToast();
     try {
-      await clearAllImageCaches();
+      await clearImageCachesForAccount(user?.id ?? null);
       setCacheStats({ bytes: 0, count: 0 });
       showSuccess('缓存已清理');
     } catch {
