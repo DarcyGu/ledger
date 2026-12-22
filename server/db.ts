@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import type { ChatQuote, ChatSharePayload } from '../src/types/expense.ts';
+import { makeChatQuote } from '../src/utils/chatQuote.ts';
+import { CHAT_BATCH_SIZE, CHAT_PAGE_SIZE, type ChatCursor, type ChatQuery } from '../src/types/chatHistory.ts';
 import { Pool } from 'pg';
 import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
@@ -119,12 +122,14 @@ export interface LedgerDatabase {
   listChatMessages(user: {
     id: string;
     username: string;
-  }): Promise<{
+  }, query?: ChatQuery): Promise<{
+    page?: ChatCursor;
     messages: Array<{
       id: string;
       senderId: string;
       senderName: string;
       senderAvatar?: string | null;
+      quote?: ChatQuote;
       isMine: boolean;
       text?: string;
       share?: unknown;
@@ -137,13 +142,15 @@ export interface LedgerDatabase {
     id: string;
     senderId: string;
     partnerId: string;
+    quoteId?: string;
     text?: string;
-    share?: unknown;
+    share?: ChatSharePayload | null;
   }): Promise<{
     id: string;
     senderId: string;
     senderName: string;
     senderAvatar?: string | null;
+    quote?: ChatQuote;
     isMine: boolean;
     text?: string;
     share?: unknown;
@@ -257,8 +264,9 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     Array<{
       id: string;
       senderId: string;
+      quote?: ChatQuote;
       text?: string;
-      share?: unknown;
+      share?: ChatSharePayload | null;
       createdAt: string;
     }>
   >();
@@ -574,7 +582,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     };
   }
 
-  async listChatMessages(user: { id: string; username: string }) {
+  async listChatMessages(user: { id: string; username: string }, query?: ChatQuery) {
     const partner = await this.getPartnerInfo(user.id);
     if (!partner) {
       return { messages: [], partner: null, lastReadAt: 0 };
@@ -584,18 +592,33 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     const meRecord = this.usersById.get(user.id);
     const stored = this.chatRooms.get(roomKey) ?? [];
     const lastReadAt = this.chatReadMap.get(`${user.id}:${partner.id}`) ?? 0;
+    let end = Math.min(stored.length, query?.before ?? stored.length);
+    let start = Math.max(0, end - (query ? CHAT_PAGE_SIZE : 100));
+    const seen = Math.max(lastReadAt, query?.readAt ?? 0);
+    if (query?.after != null) {
+      start = Math.min(query.after, stored.length);
+      end = Math.min(stored.length, start + CHAT_BATCH_SIZE);
+    } else if (query?.readAt != null) {
+      while (start > 0 && end - start < CHAT_BATCH_SIZE && Date.parse(stored[start - 1].createdAt) > seen) start--;
+    }
     return {
-      partner,
+      partner: query ? { id: partner.id, username: partner.username } : partner,
       lastReadAt,
-      messages: stored.slice(-100).map((msg) => {
+      page: query && {
+        before: start || null, after: end,
+        moreAfter: query.after != null && end < stored.length,
+        moreUnread: query.readAt != null && start > 0 && Date.parse(stored[start - 1].createdAt) > seen,
+      },
+      messages: stored.slice(start, end).map((msg) => {
         const isMine = msg.senderId === user.id;
         return {
           id: msg.id,
           senderId: msg.senderId,
           senderName: isMine ? user.username : partner.username,
-          senderAvatar: isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
+          senderAvatar: query ? null : isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
           isMine,
           text: msg.text,
+          quote: msg.quote,
           share: msg.share ?? null,
           createdAt: msg.createdAt,
         };
@@ -607,25 +630,30 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     id: string;
     senderId: string;
     partnerId: string;
+    quoteId?: string;
     text?: string;
-    share?: unknown;
+    share?: ChatSharePayload | null;
   }) {
     const [a, b] = [params.senderId, params.partnerId].sort();
     const roomKey = `${a}:${b}`;
     const list = this.chatRooms.get(roomKey) ?? [];
+    const source = params.quoteId && list.find(m => m.id === params.quoteId);
+    if (params.quoteId && !source) throw new Error('找不到引用的消息');
+    const quote = source ? makeChatQuote({
+      ...source, senderName: this.usersById.get(source.senderId)?.username ?? '',
+      isMine: source.senderId === params.senderId,
+    }) : undefined;
     const nowMs = Date.now();
     const createdAt = new Date(nowMs).toISOString();
     const entry = {
       id: params.id,
       senderId: params.senderId,
+      quote,
       text: params.text,
       share: params.share ?? null,
       createdAt,
     };
     list.push(entry);
-    if (list.length > 200) {
-      list.splice(0, list.length - 200);
-    }
     this.chatRooms.set(roomKey, list);
     const readKey = `${params.senderId}:${params.partnerId}`;
     this.chatReadMap.set(readKey, Math.max(this.chatReadMap.get(readKey) ?? 0, nowMs));
@@ -637,6 +665,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       senderAvatar: sender?.avatar ?? null,
       isMine: true,
       text: entry.text,
+      quote,
       share: entry.share,
       createdAt,
     };

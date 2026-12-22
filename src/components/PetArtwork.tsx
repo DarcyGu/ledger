@@ -1,12 +1,33 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
+import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
+
+declare const __PET_ARTWORK_VERSIONS__: Record<string, string> | undefined;
+
+export const PET_ARTWORK_VERSIONS: Record<string, string> =
+  typeof __PET_ARTWORK_VERSIONS__ !== 'undefined' && __PET_ARTWORK_VERSIONS__
+    ? __PET_ARTWORK_VERSIONS__
+    : {};
 
 export function petArtworkUrl(id: string) {
-  return `/assets/pet/${id}.webp`;
+  const version = PET_ARTWORK_VERSIONS[id];
+  return version ? `/assets/pet/${id}.webp?v=${version}` : `/assets/pet/${id}.webp`;
 }
 
 // The shop, room and cat share a single set of transparent cutouts.
 export function PetArtwork({ id, className }: { id: string; className?: string }) {
-  return <img className={className} src={petArtworkUrl(id)} data-art={id} alt="" draggable={false} />;
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const { src } = useCachedImageUrl(petArtworkUrl(id), { cache: 'pet', lazyRef: imgRef });
+  return (
+    <img
+      ref={imgRef}
+      className={className}
+      src={src ?? undefined}
+      style={!src ? { visibility: 'hidden' } : undefined}
+      data-art={id}
+      alt=""
+      draggable={false}
+    />
+  );
 }
 
 // Anchors in the original 512 × 768 portrait. The accessories follow the cat
@@ -22,9 +43,10 @@ const placements = {
 
 export function PetAccessory({ id }: { id: string }) {
   const key = useId();
+  const { src } = useCachedImageUrl(petArtworkUrl(id), { cache: 'pet' });
   const anchor = placements[id as keyof typeof placements];
-  if (!anchor) return null;
-  const image = <image href={petArtworkUrl(id)} {...anchor} preserveAspectRatio="none" />;
+  if (!anchor || !src) return null;
+  const image = <image href={src} {...anchor} preserveAspectRatio="none" />;
   if (id === 'acc_scarf' || id === 'acc_santa_hat') {
     // Tuck the brim behind the exposed ear and the collar behind the chin.
     const visiblePart = id === 'acc_santa_hat'

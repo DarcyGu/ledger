@@ -1,5 +1,9 @@
+import { makeChatQuote } from '../../src/utils/chatQuote.ts';
+import type { ChatQuote } from '../../src/types/expense.ts';
+import { assetKey, chatStore, modelMedia, stickersKey, validMediaId, type StoredAsset } from './chatMedia.ts';
+import { mediaLabel, type MediaKind } from '../../src/types/chatMedia.ts';
 import {
-  authenticateUpstashRequest, authorizeRoom, chatReadKey, chatRoomKey, expensesHashKey,
+  authenticateUpstashRequest, authorizeRoom, chatReadKey, chatRoomKey, decodeChatMessages, expensesHashKey,
   jsonResponse, petQueueKeys, petRoomKey, readEnv, redisCmd, sessionKey, sessionLookup, sha256Hex, userKeyById,
   validateChatMessagePayload, validateExpensePayload, type ChatMessageRecord, type EdgeRequestContext, type UpstashConfig, type UpstashEnv,
 } from './upstashLedger.ts';
@@ -17,7 +21,22 @@ import { actionGuidance } from './petChatPolicy.ts';
 import { petModelKey } from './petDaily.ts';
 
 const readPair = authorizeRoom + `
-  return {'ok', me.username, partner.username, room}
+  if ARGV[3] == '' then return {'ok', me.username, partner.username, room} end
+  -- Resolve the source in the authorized room. The client never supplies its contents.
+  local function matches(raw)
+    if not raw or not string.find(raw, ARGV[3], 1, true) then return false end
+    local ok, m = pcall(cjson.decode, raw)
+    return ok and type(m) == 'table' and m.id == ARGV[3]
+  end
+  if ARGV[4] ~= '' then
+    local raw = redis.call('LINDEX', KEYS[5], tonumber(ARGV[4]))
+    if matches(raw) then return {'ok', me.username, partner.username, room, raw} end
+  end
+  -- Older realtime clients and rolling deployments can lack a position.
+  for _, raw in ipairs(redis.call('LRANGE', KEYS[5], -200, -1)) do
+    if matches(raw) then return {'ok', me.username, partner.username, room, raw} end
+  end
+  return {'missing_quote'}
 `;
 
 // IDs stay in the queue until their answers and memory changes commit together.
@@ -96,6 +115,20 @@ const send = authorizeRoom + queueChatPush + `
   local talk = active and data.talk
   local receipt = data.bookingReceipt or (talk and data.talkReceipt) or nil
   local item = data.message
+  local asset
+  if data.mediaId then
+    local rawAsset = redis.call('HGET', KEYS[14], data.mediaId)
+    if not rawAsset then return {'missing_media'} end
+    asset = cjson.decode(rawAsset)
+    item.media = asset.media
+    if data.mediaKind == 'sticker' then
+      if item.media.kind == 'voice' or not redis.call('LPOS', KEYS[15], data.mediaId) then return {'missing_media'} end
+      item.media.kind = 'sticker'
+    elseif item.media.kind ~= data.mediaKind or asset.owner ~= ARGV[1] then
+      return {'missing_media'}
+    end
+    redis.call('HSET', KEYS[5] .. ':media', data.mediaId, rawAsset)
+  end
   if active and data.stop then
     redis.call('DEL', KEYS[6], KEYS[7], KEYS[12], KEYS[13])
     item.petUntil = 0
@@ -104,9 +137,20 @@ const send = authorizeRoom + queueChatPush + `
     redis.call('SET', KEYS[6], data.untilMs, 'PX', data.idle)
     if talk and not receipt then
       item.petPending = true
+      local quotedAsset = nil
+      local quotedDescription = nil
+      if item.quote and item.quote.media then
+        local id = item.quote.media.id
+        quotedDescription = redis.call('HGET', KEYS[5] .. ':descriptions', id) or nil
+        if not asset and not quotedDescription then
+          local stored = redis.call('HGET', KEYS[5] .. ':media', id)
+          if stored then quotedAsset = cjson.decode(stored) end
+        end
+      end
       redis.call('RPUSH', KEYS[12], item.id)
       redis.call('HSET', KEYS[13], item.id, cjson.encode({
-        id=item.id, senderId=item.senderId, createdAt=item.createdAt, question=data.question,
+        id=item.id, senderId=item.senderId, createdAt=item.createdAt, question=data.question, asset=asset or quotedAsset,
+        quote=item.quote, quotedDescription=quotedDescription, isQuotedAsset=quotedAsset ~= nil,
         day=data.day, sessionKey=KEYS[1], petName=ARGV[3], origin=data.origin
       }))
       redis.call('PEXPIRE', KEYS[12], data.idle)
@@ -143,11 +187,16 @@ const send = authorizeRoom + queueChatPush + `
     res.reply = data.talkReceipt
   end
   if data.bookingReceipt then item.quiet = true end
+  item.position = redis.call('LLEN', KEYS[5])
   redis.call('RPUSH', KEYS[5], cjson.encode(item))
   item.quiet = nil
-  if res.reply then redis.call('RPUSH', KEYS[5], cjson.encode(res.reply)) end
+  if res.reply then
+    res.reply.position = item.position + 1
+    redis.call('RPUSH', KEYS[5], cjson.encode(res.reply))
+  end
   if data.now > (tonumber(redis.call('GET', KEYS[11])) or 0) then
     redis.call('SET', KEYS[11], data.now)
+    redis.call('SET', KEYS[11] .. ':iso', item.createdAt)
   end
   local saved = cjson.encode(res)
   redis.call('SET', KEYS[8], saved, 'EX', 86400)
@@ -199,10 +248,20 @@ const readContext = authorizeRoom + `
   end
   local aData = scan(KEYS[7])
   local bData = scan(KEYS[8])
-  return {'ok', room, redis.call('LRANGE',KEYS[5],-80,-1), aData[1], bData[1],
+  local recent = redis.call('LRANGE',KEYS[5],-80,-1)
+  local descriptions = {}
+  for _, raw in ipairs(recent) do
+    if string.find(raw, '"media":', 1, true) then
+      local ok, msg = pcall(cjson.decode, raw)
+      if ok and type(msg.media) == 'table' and msg.media.id then
+        descriptions[msg.media.id] = redis.call('HGET', KEYS[5] .. ':descriptions', msg.media.id) or nil
+      end
+    end
+  end
+  return {'ok', room, recent, aData[1], bData[1],
     redis.call('HVALS',KEYS[9]), redis.call('HVALS',KEYS[10]),
     redis.call('HGET',KEYS[9],'_cutoff') or '0', redis.call('HGET',KEYS[10],'_cutoff') or '0',
-    aData[2], bData[2], redis.call('HVALS',KEYS[11]), redis.call('HKEYS',KEYS[12])}
+    aData[2], bData[2], redis.call('HVALS',KEYS[11]), redis.call('HKEYS',KEYS[12]), cjson.encode(descriptions)}
 `;
 
 const queryLedgerLua = authorizeRoom + `
@@ -249,6 +308,10 @@ const queryLedgerLua = authorizeRoom + `
 `;
 
 type QueuedTurn = {
+  quote?: ChatQuote;
+  isQuotedAsset?: boolean;
+  quotedDescription?: string;
+  asset?: StoredAsset;
   id: string;
   senderId: string;
   createdAt: string;
@@ -277,6 +340,12 @@ const claimTurns = authorizeRoom + `
       redis.call('HDEL', KEYS[7], id)
     else
       if day and day ~= turn.day then break end
+      -- Keep text tools available and bound the audio transcription/output budget.
+      if #turns > 0 then
+        local prior = turns[1].asset
+        if (turn.asset ~= nil) ~= (prior ~= nil) then break end
+        if prior and (prior.media.kind == 'voice' or turn.asset.media.kind == 'voice' or #turns >= 4) then break end
+      end
       day = turn.day
       table.insert(turns, turn)
     end
@@ -304,7 +373,12 @@ const commitReply = authorizeRoom + queueChatPush + `
     return KEYS[7]
   end
   local latest
+  local start = redis.call('LLEN', KEYS[5])
+  local position = start
   for _, answer in ipairs(answers) do
+    if answer.mediaId and answer.description then
+      redis.call('HSETNX', KEYS[5] .. ':descriptions', answer.mediaId, answer.description)
+    end
     for _, rem in ipairs(answer.forgetTopics) do
       redis.call('HDEL', archive(rem.target), rem.topic)
     end
@@ -313,7 +387,8 @@ const commitReply = authorizeRoom + queueChatPush + `
       redis.call('HSET', archive(fact.target), fact.topic, row)
     end
     for _, msg in ipairs(answer.messages) do
-      redis.call('RPUSH', KEYS[5], cjson.encode(msg))
+      msg.position = position
+      position = redis.call('RPUSH', KEYS[5], cjson.encode(msg))
       latest = msg.createdAt
     end
     if answer.failure then
@@ -324,7 +399,7 @@ const commitReply = authorizeRoom + queueChatPush + `
     redis.call('HDEL', KEYS[11], answer.id)
   end
   redis.call('DEL',KEYS[6])
-  return {'ok', redis.call('LLEN', KEYS[10]), latest and queuePush(latest) or 0}
+  return {'ok', redis.call('LLEN', KEYS[10]), latest and queuePush(latest) or 0, start}
 `;
 
 type Person = { id: string; username: string };
@@ -418,13 +493,13 @@ export type PetReplyPushDelivery = (origin: string, ticket: string) => Promise<u
 
 async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: string[], me: Person, partner: Person,
   turns: QueuedTurn[], lease: string, deliverPush?: PetReplyPushDelivery) {
-  const { day, question } = turns[0];
+  const { day } = turns[0];
   const input = turns[turns.length - 1];
   const prefix = keys[4];
   const facts = [prefix + ':memory:' + me.id, prefix + ':memory:' + partner.id, prefix + ':shared-memory'];
   const bounds = getPeriodBounds(day);
-  const [status, raw, rawMessages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB, shared, queuedIds] = await redisCmd<
-    [string, string, string[], string[], string[], string[], string[], string, string, LuaSums, LuaSums, string[], string[]]>(cfg,
+  const [status, raw, rawMessages, mine, theirs, own, other, cutoffA, cutoffB, rawSumA, rawSumB, shared, queuedIds, rawDescriptions] = await redisCmd<
+    [string, string, string[], string[], string[], string[], string[], string, string, LuaSums, LuaSums, string[], string[], string]>(cfg,
     'EVAL', readContext, 12, ...keys, expensesHashKey(me.id), expensesHashKey(partner.id), ...facts, petQueueKeys(prefix)[1],
     // A Sydney partner can already be on the next calendar day in Beijing.
     me.id, partner.id, lease, localDay(Date.parse(input.createdAt), -840)!,
@@ -443,6 +518,14 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     .filter(r => r && typeof r === 'object');
   const pending = new Set(queuedIds);
   const chat = decode(rawMessages).filter(m => !pending.has(m.id) && Date.parse(m.createdAt) > Math.max(+cutoffA, +cutoffB));
+  const descriptions: Record<string, string> = JSON.parse(rawDescriptions || '{}');
+  for (const msg of chat) {
+    if (msg.media) {
+      const label = mediaLabel[msg.media.kind as MediaKind];
+      const description = descriptions[msg.media.id];
+      msg.text = [msg.text, '[' + label + (description ? ' · ' + description : '') + ']'].filter(Boolean).join(' ');
+    }
+  }
   const mineBills = decode(mine);
   const theirBills = decode(theirs);
   const summaries: [PeriodSummaries, PeriodSummaries] = [
@@ -503,11 +586,44 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
   let results: (PetAnswer | null)[];
   let failure = '';
   try {
-    results = await askPetTurns(petModelKey(ctx.env ?? {}), {
-      pet, day, question, names: [me.username, partner.username], ids: [me.id, partner.id],
-      chat, bills: [mineBills, theirBills], memories: [decode(own), decode(other)], sharedMemories: decode(shared),
-      queued: true, rate, now: Date.parse(input.createdAt), summaries, queryLedger,
-    }, turns.map(t => ({ id: t.id, senderId: t.senderId, question: t.question, at: Date.parse(t.createdAt) })));
+    const inputs = await Promise.all(turns.map(async t => {
+      const quote = t.quote && t.quotedDescription
+        ? { ...t.quote, text: t.quote.text + ' · ' + t.quotedDescription } : t.quote;
+      const turn = { id: t.id, senderId: t.senderId, question: t.question, at: Date.parse(t.createdAt), quote };
+      if (!t.asset) return turn;
+      const cached = descriptions[t.asset.media.id];
+      const kind = t.quote?.media?.kind ?? t.asset.media.kind;
+      const label = mediaLabel[kind];
+      let inlineData;
+      if (!cached) {
+        try { inlineData = await modelMedia(ctx.mediaStore ?? chatStore(), t.asset); }
+        catch { return null; }
+      }
+      if (t.isQuotedAsset) {
+        if (cached) {
+          return { ...turn, quote: t.quote && { ...t.quote, text: t.quote.text + ' · ' + cached } };
+        }
+        return { ...turn, attachment: { kind, inlineData, quoted: true } };
+      }
+      return { ...turn, question: [t.question, '[' + label + (cached ? ' · ' + cached : '') + ']'].filter(Boolean).join(' '),
+        attachment: { kind, inlineData } };
+    }));
+    // Keep one missing blob from dropping other messages in the same burst.
+    const available = inputs.filter(t => t !== null);
+    const firstIsPartner = available[0]?.senderId === partner.id;
+    const [first, second] = firstIsPartner ? [partner, me] : [me, partner];
+    const replies = available.length ? await askPetTurns(petModelKey(ctx.env ?? {}), {
+      pet, day, question: available[0].question, names: [first.username, second.username], ids: [first.id, second.id],
+      chat, bills: firstIsPartner ? [theirBills, mineBills] : [mineBills, theirBills],
+      memories: firstIsPartner ? [decode(other), decode(own)] : [decode(own), decode(other)], sharedMemories: decode(shared),
+      queued: true, rate, now: Date.parse(input.createdAt), summaries: firstIsPartner ? [summaries[1], summaries[0]] : summaries, queryLedger,
+    }, available) : [];
+    let n = 0;
+    results = inputs.map(t => {
+      if (t) return replies[n++];
+      const text = '这条附件我没能打开，可以再发一次吗？';
+      return { text, messages: [text], facts: [], forgetTopics: [] };
+    });
   } catch (err) {
     failure = safeFailure(err);
     console.warn('[pet-chat]', failure);
@@ -527,6 +643,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     const result = results[i];
     return {
       id: turn.id, senderId: turn.senderId,
+      mediaId: turn.asset?.media.id, description: result?.description,
       facts: result?.facts ?? [], forgetTopics: result?.forgetTopics ?? [],
       failure: result ? undefined : failure || 'invalid_output',
       messages: (result?.messages ?? []).map((text, idx) => ({
@@ -538,10 +655,10 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
   });
   const pushOrigin = [...turns].reverse().find(turn => typeof turn.origin === 'string' && turn.origin)?.origin;
   const push = chatPushJob(ctx, prefix, pushOrigin);
-  const [committed, remaining, queued] = await redisCmd<[string, number, number]>(cfg, 'EVAL', commitReply, 14,
+  const [committed, remaining, queued, start] = await redisCmd<[string, number, number, number]>(cfg, 'EVAL', commitReply, 14,
     ...keys, ...facts, ...petQueueKeys(prefix), ...push.keys, me.id, partner.id, lease, pet.name, JSON.stringify(answers));
   if (committed !== 'ok') return;
-  const messages = answers.flatMap(answer => answer.messages);
+  const messages = answers.flatMap(answer => answer.messages).map((m, i) => ({ ...m, position: start + i }));
   if (messages.length) {
     if (queued) runInBackground(ctx, () => deliverPush ? deliverPush(push.origin, push.ticket) : push.dispatch());
     await broadcastSupabaseEvents(ctx.env, {
@@ -566,35 +683,65 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const expected = ctx.request.headers.get('x-ledger-user');
   if (!pid || pid === uid || (expected && expected !== uid) ||
       (body.partnerId !== undefined && body.partnerId !== pid)) return denied('unpaired');
-  const parsed = validateChatMessagePayload(body, new Set([uid, pid]));
+  const media = body.media as { id: string; kind: MediaKind; letPetSee?: boolean } | undefined;
+  if (media !== undefined && (!validMediaId(media?.id) || !['photo', 'sticker', 'voice'].includes(media.kind) || body.share)) {
+    return jsonResponse({ error: '附件无效' }, 400);
+  }
+  const parsed = validateChatMessagePayload(body, new Set([uid, pid]), !!media);
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
   const base = [sessionKey(lookup.tokenHash), userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid)];
-  const [status, name, partnerName, raw] = await redisCmd<string[]>(cfg, 'EVAL', readPair, 4, ...base, uid, pid);
+  const { quoteId, quotePosition } = body;
+  if ((quoteId !== undefined && (typeof quoteId !== 'string' || !quoteId || quoteId.length > 256)) ||
+      (quotePosition !== undefined && (typeof quotePosition !== 'number' || !Number.isSafeInteger(quotePosition) || quotePosition < 0))) {
+    return jsonResponse({ error: '引用信息无效' }, 400);
+  }
+  const room = chatRoomKey(uid, pid);
+  const [status, name, partnerName, raw, source] = await redisCmd<string[]>(
+    cfg, 'EVAL', readPair, 5, ...base, room, uid, pid, String(quoteId ?? ''), typeof quotePosition === 'number' ? quotePosition : '');
+  if (status === 'missing_quote') return jsonResponse({ error: '找不到引用的消息' }, 400);
   if (status !== 'ok') return denied(status);
   const me = { id: uid, username: name }, partner = { id: pid, username: partnerName };
+  const original = source && decodeChatMessages([source], me, partner)[0];
+  if (quoteId && !original) return jsonResponse({ error: '引用的消息不可用' }, 400);
+  const quote = original ? makeChatQuote(original) : undefined;
   const pet = raw ? sanitizeSharedPetState(JSON.parse(raw)) : null;
   const text = parsed.text ?? '';
   const address = addressPet(text, pet?.name ?? '', partnerName);
-  const stop = !!pet && /^(退出自动回复|停止自动回复|先别回复了)$/.test(address.body);
-  const clear = !!pet && address.body === '清空我的记忆';
-  const talk = !!pet && !!text && !stop && !parsed.share && (!address.other || address.mentioned);
-  const canBook = !!text && !stop && !clear && !parsed.share && !address.other && !address.mentioned;
+  const toPet = !address.other && (address.mentioned || quote?.kind === 'pet');
+  const stop = !address.other && !media && !!pet && /^(退出自动回复|停止自动回复|先别回复了)$/.test(address.body);
+  const clear = !address.other && !media && !!pet && address.body === '清空我的记忆';
+  const talk = !!pet && !address.other && (media ? media.letPetSee === true || toPet : !!text) && !stop && !parsed.share;
+  const canBook = !quote && !media && !!text && !stop && !clear && !parsed.share && !address.other && !address.mentioned;
   const explicitBooking = canBook && isExplicitBookingCommand(address.body);
-  const guidance = (talk || explicitBooking)
-    ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body))
-    : undefined;
-  const booking = canBook && !guidance
+  const explicitParsed = explicitBooking
     ? parsePetBooking(address.body, false, body.audMode === true) : undefined;
+  const guidance = explicitParsed?.items
+    ? undefined
+    : (talk || explicitBooking)
+      ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body))
+      : undefined;
+  const booking = explicitParsed?.items
+    ? explicitParsed
+    : canBook && !guidance
+      ? (explicitParsed ?? parsePetBooking(address.body, false, body.audMode === true))
+      : undefined;
   const now = Date.now();
   // Allow a request sent just before local midnight to arrive just after.
   const sentAt = typeof body.sentAt === 'number' && Math.abs(now - body.sentAt) <= 120000 ? body.sentAt : now;
   const day = localDay(sentAt, body.timezoneOffset);
   const id = 'msg-' + crypto.randomUUID();
   const createdAt = new Date(now).toISOString();
-  const message = { id, senderId: uid, createdAt, text: parsed.text, share: parsed.share ?? undefined };
+  const message = {
+    id, senderId: uid, createdAt, text: parsed.text, share: parsed.share ?? undefined,
+    quote, directedToPartner: address.other || undefined,
+  };
   const op = typeof body.operationId === 'string' && /^[\w-]{12,80}$/.test(body.operationId)
     ? body.operationId : id;
-  const digest = await sha256Hex(JSON.stringify([text, parsed.share, body.audMode, body.timezoneOffset]));
+  const digest = await sha256Hex(JSON.stringify([
+    text, parsed.share, body.audMode, body.timezoneOffset,
+    ...(media ? [media.id, media.kind, !!media.letPetSee] : []),
+    ...(quote ? [quote.id] : []),
+  ]));
   const items = booking?.items;
   const valid = items && day && items.every(item => validateExpensePayload({ ...item, date: day }).ok);
   const expenses = valid ? items.map((item, i) => ({
@@ -619,16 +766,17 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const talkReceipt = !bookingReceipt && talk && (clear || guidance)
     ? makeReceipt(clear ? '已经清空了我对' + name + '的长期记忆。' : guidance!, 'pet')
     : undefined;
-  const room = chatRoomKey(uid, pid);
   const pending = room + ':pending';
   const push = chatPushJob(ctx, room);
-  const [state, saved, queued] = await redisCmd<[string, string, number]>(cfg, 'EVAL', send, 15, ...base, room, room + ':active', pending,
-    room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid), ...petQueueKeys(room).slice(0, 2), ...push.keys,
+  const [state, saved, queued] = await redisCmd<[string, string, number]>(cfg, 'EVAL', send, 17, ...base, room, room + ':active', pending,
+    room + ':op:' + uid + ':' + op, expensesHashKey(uid), room + ':memory:' + uid, chatReadKey(uid, pid), ...petQueueKeys(room).slice(0, 2),
+    assetKey(uid), stickersKey(uid), ...push.keys,
     uid, pid, pet?.name ?? '', JSON.stringify({
-      message, digest, now, untilMs: now + PET_IDLE_MS, idle: PET_IDLE_MS, mentioned: address.mentioned,
+      message, mediaId: media?.id, mediaKind: media?.kind, digest, now, untilMs: now + PET_IDLE_MS, idle: PET_IDLE_MS, mentioned: toPet,
       stop, talk, expenses, clear, bookingReceipt, talkReceipt, question: address.body, day: day ?? createdAt.slice(0, 10),
       origin: push.origin,
     }));
+  if (state === 'missing_media') return jsonResponse({ error: '附件不存在，请重新选择' }, 400);
   if (state !== 'ok' && state !== 'replay') return denied(state);
   const result: Saved = JSON.parse(saved);
   if (digest !== result.digest) return jsonResponse({ error: '请重新发送这条消息' }, 409);

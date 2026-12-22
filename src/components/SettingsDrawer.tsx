@@ -13,6 +13,14 @@ import type { useChatNotifications } from '../hooks/useChatNotifications';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
 import { compressAvatarFile } from '../utils/avatar';
+import {
+  clearImageCachesForAccount,
+  formatCacheSize,
+  getImageCacheStats,
+  pruneStalePetImageCache,
+  type ChatImageCacheStats,
+} from '../utils/chatImageCache';
+import { PET_ARTWORK_VERSIONS } from './PetArtwork';
 import { useToast } from './BottomToast';
 import { IosUserIcon } from './IosIcons';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -74,6 +82,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const [showIOSTip, setShowIOSTip] = useState(false);
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [cacheStats, setCacheStats] = useState<ChatImageCacheStats | null>(null);
   const { toast, showSuccess, showError, clearToast } = useToast();
 
   useEffect(() => {
@@ -86,12 +95,37 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
       setSyncLocalChecked(false);
       return;
     }
+    let cancelled = false;
+    setCacheStats(null);
+    void pruneStalePetImageCache(PET_ARTWORK_VERSIONS)
+      .then(() => getImageCacheStats(user?.id ?? null))
+      .then(stats => {
+        if (!cancelled) setCacheStats(stats);
+      });
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, clearToast]);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose, clearToast, user?.id]);
+
+  const handleClearImageCache = async () => {
+    if (busyAction || !cacheStats || (cacheStats.bytes === 0 && cacheStats.count === 0)) return;
+    setBusyAction('clear-cache');
+    clearToast();
+    try {
+      await clearImageCachesForAccount(user?.id ?? null);
+      setCacheStats({ bytes: 0, count: 0 });
+      showSuccess('缓存已清理');
+    } catch {
+      showError('清理缓存失败');
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handleDragEnd = (
     _event: MouseEvent | TouchEvent | PointerEvent,
@@ -684,7 +718,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 </div>
               )}
 
-              {/* Currency / AUD Mode Group (Last setting group before Logout) */}
+              {/* Currency / AUD Mode Group */}
               <div className="space-y-1.5">
                 <div className="px-1 text-xs font-medium text-slate-400">货币</div>
                 <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -716,6 +750,26 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       </span>
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Cache Group */}
+              <div className="space-y-1.5">
+                <div className="px-1 text-xs font-medium text-slate-400">缓存</div>
+                <div className="bg-[#fbfbfa] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                  <div className="flex items-center justify-between gap-2 px-4 min-h-[48px]">
+                    <span className="font-num text-[15px] text-slate-800">
+                      {cacheStats === null ? '计算中…' : formatCacheSize(cacheStats.bytes)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || !cacheStats || (cacheStats.bytes === 0 && cacheStats.count === 0)}
+                      onClick={() => void handleClearImageCache()}
+                      className="min-h-[32px] px-3 rounded-xl bg-slate-100 text-rose-600 text-xs font-semibold active:bg-slate-200 disabled:text-slate-300 disabled:bg-slate-100/70 shrink-0"
+                    >
+                      {busyAction === 'clear-cache' ? '清理中…' : '清理'}
+                    </button>
+                  </div>
                 </div>
               </div>
 

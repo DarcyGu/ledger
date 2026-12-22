@@ -24,7 +24,7 @@ test('only HTTPS push providers receive encrypted data', () => {
   }
 });
 
-test('worker shows only a generic count, updates badge and opens the chat', async () => {
+test('worker shows only a generic count, updates badge and opens the homepage like tapping the icon', async () => {
   const listeners: Record<string, Function> = {};
   const events: unknown[] = [];
   const self = {
@@ -42,7 +42,34 @@ test('worker shows only a generic count, updates badge and opens the chat', asyn
   });
   await dispatch('push', { data: { json: () => ({ count: 3, at: 42, text: '私密内容' }) } });
   await dispatch('notificationclick', { notification: { tag: 'ledger-chat', close() {} } });
-  assert.equal(JSON.stringify(events), JSON.stringify([['你有新消息', null, { count: 3, at: 42 }], 3, '/#chat']));
+  assert.equal(JSON.stringify(events), JSON.stringify([['你有新消息', null, { count: 3, at: 42 }], 3, '/']));
+});
+
+test('notification click focuses an existing window as-is without navigating or calling openWindow', async () => {
+  const listeners: Record<string, Function> = {};
+  const posted: unknown[] = [];
+  let openedWindow = false;
+  let focused = false;
+  const self = {
+    location: { origin: 'https://ledger.example' },
+    addEventListener: (type: string, cb: Function) => { listeners[type] = cb; },
+    registration: { pushManager: null },
+    clients: {
+      matchAll: async () => [{
+        url: 'https://ledger.example/',
+        postMessage: (msg: unknown) => posted.push(msg),
+        focus: async () => { focused = true; return undefined; },
+      }],
+      openWindow: async () => { openedWindow = true; },
+    },
+  };
+  runInNewContext(readFileSync('public/chat-push.js', 'utf8'), { self, URL });
+  await new Promise<void>((resolve, reject) => {
+    listeners.notificationclick({ notification: { tag: 'ledger-chat', close() {} }, waitUntil: (p: Promise<void>) => p.then(resolve, reject) });
+  });
+  assert.equal(JSON.stringify(posted), JSON.stringify([]));
+  assert.equal(focused, true);
+  assert.equal(openedWindow, false);
 });
 
 test('chatPushJob preserves the saved public origin on internal cloud function requests', async t => {

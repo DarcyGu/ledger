@@ -41,6 +41,9 @@ import {
 } from './api/client';
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
+import type { ChatDraft } from './types/chatMedia';
+import { setChatImageCacheAccount } from './utils/chatImageCache';
+import { uploadAttachment } from './utils/chatMedia';
 import { ChatModal, computeUnreadChatState, petReplyStaggerMs } from './components/ChatModal';
 import { useChatNotifications } from './hooks/useChatNotifications';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -224,15 +227,7 @@ export default function App({ onInitialReady }: AppProps) {
   onInitialReadyRef.current = onInitialReady;
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
-  const getHashPage = (): 'chat' | 'pet' | null => {
-    if (typeof window === 'undefined') return null;
-    if (window.location.hash === '#chat') return 'chat';
-    if (window.location.hash === '#pet') return 'pet';
-    return null;
-  };
-  const [activePage, setActivePage] = useState<AppActivePage>(() => getHashPage() ?? 'calendar');
-  const activePageRef = useRef(activePage);
-  activePageRef.current = activePage;
+  const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -246,6 +241,8 @@ export default function App({ onInitialReady }: AppProps) {
   const [outgoingChatMessages, setOutgoingChatMessages] = useState<ChatMessage[]>([]);
   const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
+  const [hasOlderChat, setHasOlderChat] = useState(false);
+  const chatHistory = useRef<{ before?: number; after?: number; syncing?: boolean; again?: boolean }>({});
   const [loadedRoom, setLoadedRoom] = useState<string | null>(null);
   const chatRoom = authUser && partner ? authUser.id + ':' + partner.id : null;
   const isLoadingChat = !!chatRoom && chatRoom !== loadedRoom;
@@ -281,13 +278,12 @@ export default function App({ onInitialReady }: AppProps) {
   isChatOpenRef.current = isChatOpen;
   const chatMessagesRef = useRef(chatMessages);
   chatMessagesRef.current = chatMessages;
-  const outgoingPayloadsRef = useRef<Map<string, {
-    text: string;
+  const uploadTail = useRef<Promise<void> | null>(null);
+  const outgoingPayloadsRef = useRef<Map<string, ChatDraft & {
     partnerId: string;
     audMode: boolean;
     timezoneOffset: number;
     sentAt: number;
-    operationId: string;
   }>>(new Map());
   const inFlightOpsRef = useRef<Set<string>>(new Set());
   const staggerHoldRef = useRef<Map<string, ChatMessage>>(new Map());
@@ -482,8 +478,7 @@ export default function App({ onInitialReady }: AppProps) {
 
   const clearAccount = useCallback(() => {
     sessionEpoch.current++;
-    const previousId = authUserRef.current?.id;
-    if (previousId) void writeLedgerCache(previousId, null);
+    setChatImageCacheAccount(null);
     for (const entry of pendingPatchRef.current.values()) window.clearTimeout(entry.timer);
     pendingPatchRef.current.clear();
     tempIdMapRef.current.clear();
@@ -509,6 +504,7 @@ export default function App({ onInitialReady }: AppProps) {
     setChatMessages([]);
     setOutgoingChatMessages([]);
     outgoingPayloadsRef.current.clear();
+    uploadTail.current = null;
     inFlightOpsRef.current.clear();
     setActivePage(prev => prev === 'pet' || prev === 'chat' ? 'calendar' : prev);
     setOwnerFilter('mine');
@@ -524,6 +520,7 @@ export default function App({ onInitialReady }: AppProps) {
       clearAccount();
     }
     setRequestAccount(user.id);
+    setChatImageCacheAccount(user.id);
     setAwaitingSnapshot(false);
     setLoadingLedger(false);
     setAuthUser(user);
@@ -554,6 +551,7 @@ export default function App({ onInitialReady }: AppProps) {
           void readLedgerCache(uid, pid).then(cache => {
             if (!current() || received || !cache || authUserRef.current) return;
             setRequestAccount(uid);
+            setChatImageCacheAccount(uid);
             setAwaitingSnapshot(true);
             setAuthUser(cache.user);
             setPartner(cache.partner);
@@ -726,20 +724,54 @@ export default function App({ onInitialReady }: AppProps) {
     [],
   );
 
-  const refreshChat = useCallback(async () => {
+  const fetchChat = useCallback(async (older: boolean) => {
     const epoch = sessionEpoch.current;
     const uid = authUserRef.current?.id, pid = partnerRef.current?.id;
-    if (!uid || !pid) return;
-    const res = await fetchChatMessagesApi(authTokenRef.current);
+    const cursor = chatHistory.current;
+    if (!uid || !pid || (older && cursor.before == null)) return;
+    const query = older ? { before: cursor.before } : cursor.after == null
+      ? { readAt: loadChatReadAt(uid, pid) } : { after: cursor.after };
+    const res = await fetchChatMessagesApi(uid, pid, authTokenRef.current, query);
     if (sessionEpoch.current !== epoch || authUserRef.current?.id !== uid ||
-        partnerRef.current?.id !== pid || res.partner?.id !== pid) return;
-    setLoadedRoom(uid + ':' + pid);
-    setCanPreviewDigest(res.canPreviewDigest === true);
-    setChatMessages(prev => mergeChatMessages(prev, res.messages.filter(m => !staggerHoldRef.current.has(m.id))));
+        partnerRef.current?.id !== pid || res.partner?.id !== pid || cursor !== chatHistory.current) return;
+
+    if (older || cursor.after == null) {
+      cursor.before = res.page?.before ?? undefined;
+      setHasOlderChat(cursor.before != null);
+    }
+    if (!older) {
+      // Only a contiguous HTTP response can advance this cursor. Realtime
+      // messages can arrive out of order or skip a disconnected interval.
+      cursor.after = res.page?.after;
+      setLoadedRoom(uid + ':' + pid);
+      setCanPreviewDigest(res.canPreviewDigest === true);
+    }
+    const incoming = res.messages.filter(m => !staggerHoldRef.current.has(m.id));
+    if (incoming.length) setChatMessages(prev => mergeChatMessages(prev, incoming));
     applyServerReadAt(res.lastReadAt);
   }, [applyServerReadAt]);
 
+  const refreshChat = useCallback(async () => {
+    const cursor = chatHistory.current;
+    if (cursor.syncing) {
+      cursor.again = true;
+      return;
+    }
+    cursor.syncing = true;
+    try {
+      do {
+        cursor.again = false;
+        await fetchChat(false);
+      } while (cursor.again && cursor === chatHistory.current);
+    } finally {
+      cursor.syncing = false;
+    }
+  }, [fetchChat]);
+
   useEffect(() => {
+    chatHistory.current = {};
+    setHasOlderChat(false);
+    setChatMessages([]);
     lastSyncedReadAtRef.current = 0;
     setCanPreviewDigest(false);
     clearStaggerQueue();
@@ -747,7 +779,6 @@ export default function App({ onInitialReady }: AppProps) {
     setFailedPetId(undefined);
     setFailedPetReason(undefined);
     if (!isCloudMode || !authUser?.id || !partner?.id) {
-      setChatMessages([]);
       setLoadedRoom(null);
       setLastReadChatAt(0);
 
@@ -823,10 +854,7 @@ export default function App({ onInitialReady }: AppProps) {
             return;
           }
           if (state === 'stale' || delays.length === 0) {
-            const result = await fetchChatMessagesApi(authToken);
-            if (result.partner.id === partnerRef.current?.id && authUserRef.current?.id === authUser.id) {
-              setChatMessages(prev => mergeChatMessages(prev, result.messages.filter(m => !staggerHoldRef.current.has(m.id))));
-            }
+            await refreshChat();
             return;
           }
         } catch {
@@ -838,7 +866,7 @@ export default function App({ onInitialReady }: AppProps) {
     };
     schedule();
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [pendingPet?.id, failedPetId, authUser?.id, partner?.id, authToken, deliverPetBatch]);
+  }, [pendingPet?.id, failedPetId, authUser?.id, partner?.id, authToken, deliverPetBatch, refreshChat]);
 
   const unreadChatCount = useMemo(() => {
     if (!isCloudMode || !partner?.id) return 0;
@@ -852,21 +880,16 @@ export default function App({ onInitialReady }: AppProps) {
     seen: lastReadChatAt,
   });
 
-  const acknowledgeChatPush = chatNotifications.acknowledge;
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     const receive = (e: MessageEvent) => {
-      if (e.data?.type === 'open-chat') {
-        window.location.hash = 'chat';
-        void acknowledgeChatPush();
-      }
-      if (e.data?.type === 'chat-push' || e.data?.type === 'open-chat') {
+      if (e.data?.type === 'chat-push') {
         void refreshChat().catch(() => {});
       }
     };
     navigator.serviceWorker.addEventListener('message', receive);
     return () => navigator.serviceWorker.removeEventListener('message', receive);
-  }, [acknowledgeChatPush, refreshChat]);
+  }, [refreshChat]);
 
   const syncing = useRef(false);
   const syncCloudQuietly = useCallback(
@@ -1114,6 +1137,7 @@ export default function App({ onInitialReady }: AppProps) {
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
       const epoch = ++sessionEpoch.current;
       setRequestAccount(auth.user.id);
+      setChatImageCacheAccount(auth.user.id);
       setLoadingLedger(true);
       setSyncStatus('syncing');
       setAuthToken(auth.token ?? null);
@@ -1240,8 +1264,27 @@ export default function App({ onInitialReady }: AppProps) {
       if (!payload || inFlightOpsRef.current.has(operationId)) return;
       const epoch = sessionEpoch.current;
       inFlightOpsRef.current.add(operationId);
+      const { attachment, quote, ...request } = payload;
+      const earlier = uploadTail.current;
+      let release: (() => void) | undefined;
+      const completion = attachment || earlier
+        ? new Promise<void>(resolve => { release = resolve; }) : null;
+      if (completion) uploadTail.current = completion;
       try {
-        const res = await sendChatMessageApi(payload, authTokenRef.current);
+        const sent = attachment ? await uploadAttachment(attachment, payload.partnerId, authTokenRef.current, progress => {
+          setOutgoingChatMessages(prev => prev.map(m => m.operationId === operationId
+            ? { ...m, uploadProgress: progress } : m));
+        }) : undefined;
+        if (attachment && sent) {
+          // A retry after a lost chat response reuses the original blob and operation ID.
+          payload.attachment = { media: sent, letPetSee: attachment.letPetSee };
+        }
+        if (earlier) await earlier;
+        if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
+        const media = sent && { id: sent.id, kind: sent.kind, letPetSee: attachment?.letPetSee };
+        const res = await sendChatMessageApi({
+          ...request, media, quoteId: quote?.id, quotePosition: quote?.position,
+        }, authTokenRef.current);
         commitChatSendResponse(payload.partnerId, epoch, res, operationId);
       } catch (err) {
         if (epoch !== sessionEpoch.current || partnerRef.current?.id !== payload.partnerId) return;
@@ -1254,6 +1297,9 @@ export default function App({ onInitialReady }: AppProps) {
           ),
         );
       } finally {
+        if (earlier) await earlier;
+        release?.();
+        if (uploadTail.current === completion) uploadTail.current = null;
         inFlightOpsRef.current.delete(operationId);
       }
     },
@@ -1261,11 +1307,13 @@ export default function App({ onInitialReady }: AppProps) {
   );
 
   const handleSendChatMessageOptimistic = useCallback(
-    (payload: { text: string; operationId: string }) => {
+    (payload: ChatDraft) => {
       if (!isCloudMode || !partner?.id || !authUser?.id) return;
       const sentAt = Date.now();
       const requestPayload = {
         text: payload.text,
+        attachment: payload.attachment,
+        quote: payload.quote,
         partnerId: partner.id,
         audMode,
         timezoneOffset: new Date().getTimezoneOffset(),
@@ -1280,6 +1328,9 @@ export default function App({ onInitialReady }: AppProps) {
         senderAvatar: authUser.avatar ?? null,
         isMine: true,
         text: payload.text,
+        media: payload.attachment?.media,
+        quote: payload.quote,
+        localFile: payload.attachment?.file,
         createdAt: new Date(sentAt).toISOString(),
         deliveryStatus: 'sending',
         operationId: payload.operationId,
@@ -1352,9 +1403,6 @@ export default function App({ onInitialReady }: AppProps) {
     });
     setSelectedDateKey(dateKey);
     setOwnerFilter('mine');
-    if (typeof window !== 'undefined' && window.location.hash === '#pet') {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    }
     setActivePage('calendar');
   }, []);
 
@@ -1776,39 +1824,10 @@ export default function App({ onInitialReady }: AppProps) {
     requestAnimationFrame(() => window.scrollTo(0, scrollY));
   }, []);
 
-  useEffect(() => {
-    const syncFromHash = () => {
-      const hashPage = getHashPage();
-      const cur = activePageRef.current;
-      if (hashPage) {
-        if (cur === 'calendar' || cur === 'list') {
-          ledgerReturn.current = { page: cur, scrollY: window.scrollY };
-        }
-        if (cur !== hashPage) {
-          window.scrollTo(0, 0);
-          setActivePage(hashPage);
-        }
-        return;
-      }
-      if (cur === 'chat' || cur === 'pet') {
-        restoreLedgerFromSubpage();
-      }
-    };
-    window.addEventListener('popstate', syncFromHash);
-    window.addEventListener('hashchange', syncFromHash);
-    return () => {
-      window.removeEventListener('popstate', syncFromHash);
-      window.removeEventListener('hashchange', syncFromHash);
-    };
-  }, [restoreLedgerFromSubpage]);
-
-  // If someone lands on #chat or #pet while unavailable, clear the hash and return to calendar.
+  // If active subpage becomes unavailable (logout/unpair), return to calendar.
   useEffect(() => {
     if (verifying || awaitingSnapshot || (activePage !== 'chat' && activePage !== 'pet')) return;
     if (authUser && partner && (activePage !== 'pet' || isCloudMode)) return;
-    if (getHashPage()) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    }
     setActivePage('calendar');
   }, [verifying, awaitingSnapshot, activePage, authUser, partner, isCloudMode]);
 
@@ -1817,31 +1836,27 @@ export default function App({ onInitialReady }: AppProps) {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
     window.scrollTo(0, 0);
-    if (getHashPage() !== page) {
-      window.history.pushState({ daxiPage: page }, '', `${window.location.pathname}${window.location.search}#${page}`);
-    }
     setActivePage(page);
   }, [activePage]);
 
-  const closeSubpage = useCallback((page: 'chat' | 'pet') => {
-    if (getHashPage() === page && window.history.state?.daxiPage === page) {
-      window.history.back();
-      return;
-    }
-    if (getHashPage() === page) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    }
+  const closeSubpage = useCallback(() => {
     restoreLedgerFromSubpage();
   }, [restoreLedgerFromSubpage]);
 
   const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
-  const closeChatPage = useCallback(() => closeSubpage('chat'), [closeSubpage]);
-  const closePetPage = useCallback(() => closeSubpage('pet'), [closeSubpage]);
+  const closeChatPage = closeSubpage;
+  const closePetPage = closeSubpage;
 
   return (
     <div
       className={`flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
-        isFullPage ? 'h-dvh overflow-hidden' : isCloudMode && partner ? 'min-h-screen pb-24' : 'min-h-screen pb-[var(--safe-bottom)]'
+        inChatPage
+          ? 'fixed inset-0 overflow-hidden'
+          : isFullPage
+            ? 'h-dvh overflow-hidden'
+            : isCloudMode && partner
+              ? 'min-h-screen pb-24'
+              : 'min-h-screen pb-[var(--safe-bottom)]'
       }`}
     >
       {!isFullPage && (
@@ -1861,9 +1876,6 @@ export default function App({ onInitialReady }: AppProps) {
             if (page === 'chat') {
               if (activePage !== 'chat') openSubpage('chat');
               return;
-            }
-            if (getHashPage()) {
-              window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
             }
             setActivePage(page);
           }}
@@ -1897,6 +1909,8 @@ export default function App({ onInitialReady }: AppProps) {
             isOpen
             onClose={closeChatPage}
             messages={displayChatMessages}
+            onLoadOlder={hasOlderChat ? () => fetchChat(true) : undefined}
+            token={authToken}
             petName={petState?.name}
             audMode={audMode}
             pendingPet={pendingPet}

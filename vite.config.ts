@@ -1,13 +1,30 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function getPetArtworkVersions(): Record<string, string> {
+  const dir = path.resolve(__dirname, 'public/assets/pet');
+  if (!fs.existsSync(dir)) return {};
+  const versions: Record<string, string> = {};
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.webp')) continue;
+    const id = name.slice(0, -5);
+    const bytes = fs.readFileSync(path.join(dir, name));
+    versions[id] = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+  }
+  return versions;
+}
+
 export default defineConfig(() => {
   return {
     base: './',
+    define: {
+      __PET_ARTWORK_VERSIONS__: JSON.stringify(getPetArtworkVersions()),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -53,8 +70,8 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['/chat-push.js'],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}', 'assets/pet/*.webp'],
-          globIgnores: ['splash/**'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['splash/**', 'assets/heic-to-*.js'],
           cleanupOutdatedCaches: true,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

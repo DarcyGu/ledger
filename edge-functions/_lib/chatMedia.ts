@@ -1,0 +1,82 @@
+import { getStore, type Store } from '@edgeone/pages-blob';
+import { MAX_MEDIA_BYTES, MAX_VOICE_SECONDS, mediaTypes, type ChatMedia, type MediaMime } from '../../src/types/chatMedia.ts';
+
+export interface MediaStore extends Pick<Store, 'createUploadUrl'> {
+  get(key: string, options: { type: 'stream'; consistency: 'strong' }): Promise<ReadableStream<Uint8Array> | null>;
+}
+export const chatStore = () => getStore('chat-media');
+export const assetKey = (uid: string) => 'ledger:media:owned:' + uid;
+export const stickersKey = (uid: string) => 'ledger:media:stickers:' + uid;
+export const blobPath = (uid: string, id: string, thumb = false) => uid + '/' + id + (thumb ? '-thumb' : '');
+export const validMediaId = (id: unknown): id is string =>
+  typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+
+export interface StoredAsset {
+  owner: string;
+  media: ChatMedia;
+  digest: string;
+  thumbDigest?: string;
+}
+
+export function parseMedia(input: unknown): ChatMedia | null {
+  const m = input as ChatMedia;
+  if (!validMediaId(m?.id) || !mediaTypes.includes(m.mime)) return null;
+  const { id, kind, mime } = m;
+  if (kind === 'voice' && mime.startsWith('audio/') && m.seconds && Number.isInteger(m.seconds)
+      && m.seconds >= 1 && m.seconds <= MAX_VOICE_SECONDS) return { id, kind, mime, seconds: m.seconds };
+  if ((kind !== 'photo' && kind !== 'sticker') || !mime.startsWith('image/')) return null;
+  if (![m.width, m.height].every(n => n && Number.isInteger(n) && n > 0 && n <= 4096)) return null;
+  return { id, kind, mime, width: m.width, height: m.height, thumbnail: kind === 'photo' };
+}
+
+function matches(bytes: Uint8Array, mime: MediaMime) {
+  const tag = (offset: number, s: string) => [...s].every((c, i) => bytes[i + offset] === c.charCodeAt(0));
+  switch (mime) {
+    case 'image/jpeg': return tag(0, '\xff\xd8\xff');
+    case 'image/webp': return tag(0, 'RIFF') && tag(8, 'WEBP');
+    case 'image/png': return tag(0, '\x89PNG\r\n\x1a\n');
+    case 'audio/mp4': return tag(4, 'ftyp');
+    case 'audio/webm': return tag(0, '\x1a\x45\xdf\xa3');
+    case 'audio/ogg': return tag(0, 'OggS');
+  }
+}
+
+// Upload URLs are short-lived but can be used more than once. Pin the bytes
+// checked at publication, including the thumbnail, before serving them or using AI.
+export async function readBlob(store: MediaStore, owner: string, media: ChatMedia, thumb = false, expected?: string) {
+  const key = blobPath(owner, media.id, thumb);
+  const stream = await store.get(key, { type: 'stream', consistency: 'strong' });
+  if (!stream) throw Error('media_missing');
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > (thumb ? 256 * 1024 : MAX_MEDIA_BYTES)) {
+      await reader.cancel();
+      throw Error('media_size');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const mime = thumb ? 'image/jpeg' : media.mime;
+  if (length < 16 || !matches(bytes, mime)) throw Error('media_format');
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+  if (expected && digest !== expected) throw Error('media_changed');
+  return { bytes, digest, mime };
+}
+
+export async function modelMedia(store: MediaStore, asset: StoredAsset) {
+  const { bytes } = await readBlob(store, asset.owner, asset.media, false, asset.digest);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x4000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x4000));
+  return { mimeType: asset.media.mime === 'audio/mp4' ? 'audio/m4a' : asset.media.mime, data: btoa(binary) };
+}

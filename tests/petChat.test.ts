@@ -10,10 +10,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
-  ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop,
+  ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop, computePreservedScrollTop,
   computeUnreadChatState, isTapToDismissKeyboard, petExitNotices,
   petReplyStaggerMs, resolveEntryUnreadSnapshot, resolveVisibleUnreadState,
-  shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
+  resolveChatViewport, shouldAutoLoadOlderHistory, shouldDismissKeyboardOnDrag, shouldForceScrollForKeyboard,
   shouldLockVerticalKeyboardDismiss,
 } from '../src/components/ChatModal.tsx';
 import { actionGuidance, checkedGuidance } from '../edge-functions/_lib/petChatPolicy.ts';
@@ -53,14 +53,21 @@ test('batch entry accepts compact or spaced prices, mixed separators, decimals a
 test('never drop incomplete, unsafe or malformed parts and book the rest', () => {
   for (const s of ['鸡排11 奶茶', '鸡排 奶茶8', '鸡排11 奶茶-8', '鸡排11 奶茶0', '鸡排11 奶茶8.123',
     '鸡排11 奶茶8刀r', '鸡排11 奶茶¥8刀', '鸡排11 奶茶100000001', '鸡排11 奶茶8 12', '鸡排11 8刀',
-    '鸡排11 删掉奶茶8', '鸡排11 昨天奶茶8', '鸡排11 奶茶8吗？', '鸡排11 奶茶8 换装', '帮小满记账 鸡排11 奶茶8']) {
+    '鸡排11 奶茶8吗？', '鸡排11 奶茶8 换装', '帮小满记账 鸡排11 奶茶8']) {
     assert.equal(parsePetBooking('记账 ' + s, false, false)?.items, undefined, s);
   }
+  assert.deepEqual(parsePetBooking('记账 转账88元', false, false)?.items, [{ title: '转账', amount: 88, currency: 'CNY' }]);
+  assert.deepEqual(parsePetBooking('记账 红包88', false, false)?.items, [{ title: '红包', amount: 88, currency: 'CNY' }]);
+  assert.deepEqual(parsePetBooking('记账 还款200 退款50', false, false)?.items, [
+    { title: '还款', amount: 200, currency: 'CNY' },
+    { title: '退款', amount: 50, currency: 'CNY' },
+  ]);
+  assert.deepEqual(parsePetBooking('记账 删掉午餐 11元', false, false)?.items, [{ title: '删掉午餐', amount: 11, currency: 'CNY' }]);
   assert.match(parsePetBooking('记账 鸡排11 奶茶 公交3元', false, false)?.error ?? '', /第 2 笔/);
 });
 
 test('unsupported commands never turn into a price preview, or override the real controls', () => {
-  for (const text of ['删掉鸡排 11', '把上一笔账单删了', '改鸡排 11', '帮我修改昨天那笔消费', '记账 删掉午餐 11元']) {
+  for (const text of ['删掉鸡排 11', '把上一笔账单删了', '改鸡排 11', '帮我修改昨天那笔消费']) {
     assert.match(actionGuidance(text)!, /左滑/, text);
     assert.equal(parsePetExpense(text, false, false), null, text);
   }
@@ -140,9 +147,13 @@ test('@pet mentions never book while direct commands, currency units, and batche
   assert.equal(parsePetBooking('Win11 真好用', false, false), undefined);
   assert.equal(parsePetBooking('鸡排11 真好吃', false, false), undefined);
   assert.match(parsePetBooking('鸡排11元 奶茶', false, false)?.error ?? '', /第 2 笔/);
-  for (const s of ['11r', '鸡排 -1', '鸡排 0', '鸡排 ¥11刀', '鸡排 1.111', '昨天鸡排 11', '晚饭 11点',
-    '我喜欢 11', '你猜 11', '明晚见 11', '预算 11', '鸡排11刀吗', '花了 11', '鸡排 11 咖啡 12', '别记账 鸡排 11']) {
+  for (const s of ['11r', '鸡排 -1', '鸡排 0', '鸡排 ¥11刀', '鸡排 1.111', '晚饭 11点',
+    '鸡排11刀吗', '鸡排 11 咖啡 12', '别记账 鸡排 11']) {
     assert.equal(parsePetExpense('记账 ' + s, false, true), null, s);
+  }
+  // Casual chat without 记账 still stays blocked by the word blacklists.
+  for (const s of ['预算 11', '转账88元', '红包88', 'delete coffee 12']) {
+    assert.equal(parsePetExpense(s, false, false), null, s);
   }
 });
 
@@ -1201,6 +1212,36 @@ test('sendRoomMessage keeps ordinary sends on edge and dispatches signed petPend
   assert.equal(await verifyPetReplyRequest(env, pendingCalls[0].headers, dispatchedJob), true);
 });
 
+test('chat ignores an old keyboard height and offset unless typing, closing the keyboard, or zooming', () => {
+  const frame = {
+    layoutHeight: 852, visibleHeight: 493, offsetTop: 112, scale: 1, focused: false, dismissing: false,
+  };
+  assert.deepEqual(resolveChatViewport(frame), {
+    constrained: false, keyboardOpen: false, trackingCollapse: false, top: 0, height: 852,
+  });
+  assert.deepEqual(resolveChatViewport({ ...frame, focused: true }), {
+    constrained: true, keyboardOpen: true, trackingCollapse: false, top: 112, height: 493,
+  });
+  assert.deepEqual(resolveChatViewport({ ...frame, dismissing: true, visibleHeight: 790 }), {
+    constrained: true, keyboardOpen: false, trackingCollapse: true, top: 112, height: 790,
+  });
+  assert.deepEqual(resolveChatViewport({ ...frame, dismissing: true, visibleHeight: 852 }), resolveChatViewport(frame));
+  assert.deepEqual(resolveChatViewport({ ...frame, scale: 2 }), {
+    constrained: true, keyboardOpen: false, trackingCollapse: false, top: 112, height: 493,
+  });
+});
+
+test('chat pins its header if the keyboard pans before reporting a smaller viewport', () => {
+  const frame = { layoutHeight: 852, scale: 1, focused: true, dismissing: false };
+  for (const [visibleHeight, offsetTop] of [[852, 0], [852, 21], [678, 36], [493, 49], [493, 0]]) {
+    const viewport = resolveChatViewport({ ...frame, visibleHeight, offsetTop });
+    assert.equal(viewport.top - offsetTop, 0);
+    assert.equal(viewport.height, visibleHeight);
+  }
+  const closed = resolveChatViewport({ ...frame, focused: false, visibleHeight: 852, offsetTop: 21 });
+  assert.equal(closed.top, 0);
+});
+
 test('chat keyboard force-scroll only triggers on open transition and tap-dismiss excludes drags, selections and buttons', () => {
   assert.equal(shouldForceScrollForKeyboard(false, true), true);
   assert.equal(shouldForceScrollForKeyboard(false, false), false);
@@ -1414,4 +1455,92 @@ test('a batch binds each fact to its source and subject and handles same-topic d
   const replies = await askPetTurns('test', ctx, turns);
   assert.deepEqual(replies.map(r => r!.facts.map(f => f.target)), [['me'], ['partner'], [], ['partner'], ['partner']]);
   assert.deepEqual(replies[2]!.forgetTopics, [{ topic: '事实:工作', target: 'me' }]);
+});
+
+test('bare quote @pet mentions instruct direct reply to quoted text, image/sticker, or voice messages', () => {
+  const pet = createInitialSharedPetState({ name: '麻薯', actorId: 'a', actorName: '阿青', partnerId: 'b', partnerDailyBudget: 10 });
+  const quote = {
+    id: 'msg-1', senderId: 'b', senderName: '小满', kind: 'user' as const,
+    createdAt: '2026-12-19T12:00:00.000Z', text: '[表情]',
+  };
+  const baseCtx: ChatContext = {
+    pet, day: '2026-12-19', question: '', quote, ids: ['a', 'b'], names: ['阿青', '小满'],
+    chat: [], bills: [[], []], memories: [[], []],
+  };
+
+  for (const question of ['', '  ', '？']) {
+    const req = petChatPrompt({ ...baseCtx, question }, Date.parse('2026-12-19T12:01:00.000Z'), undefined, true);
+    const data = JSON.parse(req.contents[0].parts[0].text);
+    assert.match(data.任务说明, /仅引用了这条消息并@你/);
+    assert.match(req.systemInstruction.parts[0].text, /没有额外文字/);
+    assert.match(req.systemInstruction.parts[0].text, /所引用的原消息/);
+  }
+
+  const withText = petChatPrompt({ ...baseCtx, question: '这是谁呀' });
+  assert.equal(JSON.parse(withText.contents[0].parts[0].text).任务说明, undefined);
+
+  const batchReq = petChatPrompt(baseCtx, Date.parse('2026-12-19T12:01:00.000Z'), [
+    { id: 'm1', senderId: 'a', question: '', at: 100, quote },
+    { id: 'm2', senderId: 'a', question: '看看这张', at: 101, quote },
+  ], true);
+  const batchData = JSON.parse(batchReq.contents[0].parts[0].text);
+  assert.match(batchData.待回复消息[0].任务说明, /仅引用了这条消息并@你/);
+  assert.equal(batchData.待回复消息[1].任务说明, undefined);
+});
+
+test('shouldAutoLoadOlderHistory triggers at most once per gesture and honors cooldown and loading state', () => {
+  const base = {
+    top: 80,
+    previousTop: 150,
+    historyStatus: 'idle' as const,
+    loading: false,
+    hasOlder: true,
+    gestureLocked: false,
+    now: 2000,
+    cooldownUntil: 1000,
+    initialized: true,
+  };
+  assert.equal(shouldAutoLoadOlderHistory(base), true);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, gestureLocked: true }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, now: 1200, cooldownUntil: 1650 }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, loading: true }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, historyStatus: 'loading' }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, historyStatus: 'failed' }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, initialized: false }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, hasOlder: false }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, top: 100, previousTop: 150 }), false);
+  assert.equal(shouldAutoLoadOlderHistory({ ...base, top: 80, previousTop: 60 }), false);
+});
+
+test('computePreservedScrollTop keeps original messages stationary when older messages prepend', () => {
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: 80,
+    bubbleOffsetTop: 2584,
+    savedOffsetTop: 84,
+    scrollHeight: 5500,
+    clientHeight: 700,
+  }), 2580);
+  // Negative rubber-band overscroll on iOS still preserves exact visual position without staying negative.
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: -24,
+    bubbleOffsetTop: 2584,
+    savedOffsetTop: 84,
+    scrollHeight: 5500,
+    clientHeight: 700,
+  }), 2476);
+  // Clamps cleanly within [0, maxScroll].
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: 0,
+    bubbleOffsetTop: 40,
+    savedOffsetTop: 84,
+    scrollHeight: 1200,
+    clientHeight: 700,
+  }), 0);
+  assert.equal(computePreservedScrollTop({
+    currentScrollTop: 0,
+    bubbleOffsetTop: 2584,
+    savedOffsetTop: 84,
+    scrollHeight: 2700,
+    clientHeight: 700,
+  }), 2000);
 });

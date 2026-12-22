@@ -1,11 +1,22 @@
+import { MediaActions, MediaBubble, useChatMedia } from './ChatMedia';
+import { MentionAvatar, MessagePress, QuotedMessage, QuoteSnippet } from './ChatQuote';
+import { makeChatQuote } from '../utils/chatQuote';
+import { observeChatViewport, type ChatViewport } from '../utils/chatViewport';
+import { MediaComposer } from './MediaComposer';
+import { CHAT_PAGE_SIZE } from '../types/chatHistory';
+import type { ChatDraft, OutgoingMedia } from '../types/chatMedia';
 import React, { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, Send } from 'lucide-react';
+import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack';
+import { ChevronDown, ChevronLeft, ChevronUp, Loader2, ReceiptText, RotateCw, X } from 'lucide-react';
 import { addressPet, isExplicitBookingCommand, isLedgerReceipt, parsePetBooking, petCurrencyTotals, PET_REPLY_MS } from '../../edge-functions/_lib/petChatIntent';
 import type { DailyPreview } from '../api/client';
-import type { ChatMessage, PartnerInfo } from '../types/expense';
+import type { ChatMessage, ChatQuote, PartnerInfo } from '../types/expense';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard, PetBatchCard } from './LedgerShareCard';
+
+export { resolveChatViewport } from '../utils/chatViewport';
 
 interface ChatModalProps {
   isOpen: boolean;
@@ -20,10 +31,12 @@ interface ChatModalProps {
   staggeringReply?: boolean;
   petFailed?: boolean;
   petFailReason?: string;
+  token?: string | null;
   lastReadAt?: number;
+  onLoadOlder?: () => Promise<void>;
   onReadThrough?: (timestamp: number) => void;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
-  onSendMessage: (payload: { text: string; operationId: string }) => void | Promise<void>;
+  onSendMessage: (payload: ChatDraft) => void | Promise<void>;
   onRetryMessage?: (operationId: string) => void | Promise<void>;
 }
 
@@ -46,6 +59,13 @@ export function computeUnreadChatState(
     unreadCount: unreadMessages.length,
   };
 }
+
+export function initialChatStart(messages: ChatMessage[], lastReadAt = 0) {
+  const recent = Math.max(0, messages.length - CHAT_PAGE_SIZE);
+  const first = messages.findIndex(m => !m.isMine && Date.parse(m.createdAt) > lastReadAt);
+  return first < 0 ? recent : Math.min(recent, first);
+}
+
 export interface EntryUnreadSnapshot {
   locked: boolean;
   unreadIds: string[];
@@ -148,6 +168,36 @@ export function computeManualDragScrollTop(
   const maxScroll = Math.max(0, scrollHeight - clientHeight);
   return Math.min(maxScroll, Math.max(0, currentScrollTop - deltaY));
 }
+
+export function shouldAutoLoadOlderHistory(params: {
+  top: number;
+  previousTop: number;
+  historyStatus: 'idle' | 'loading' | 'failed';
+  loading: boolean;
+  hasOlder: boolean;
+  gestureLocked: boolean;
+  now: number;
+  cooldownUntil: number;
+  initialized: boolean;
+}): boolean {
+  if (!params.initialized || !params.hasOlder) return false;
+  if (params.loading || params.historyStatus !== 'idle') return false;
+  if (params.gestureLocked || params.now < params.cooldownUntil) return false;
+  return params.top < 100 && params.top < params.previousTop;
+}
+
+export function computePreservedScrollTop(params: {
+  currentScrollTop: number;
+  bubbleOffsetTop: number;
+  savedOffsetTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}): number {
+  const delta = params.bubbleOffsetTop - params.savedOffsetTop;
+  const maxScroll = Math.max(0, params.scrollHeight - params.clientHeight);
+  return Math.min(maxScroll, Math.max(0, params.currentScrollTop + delta));
+}
+
 export function petReplyStaggerMs(text = ''): number {
   const len = text.trim().length;
   return Math.min(1300, Math.max(650, 450 + len * 28));
@@ -209,7 +259,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   partner,
   petName, audMode = false, pendingPet, staggeringReply = false, petFailed, petFailReason,
   lastReadAt,
-  onReadThrough,
+  onReadThrough, onLoadOlder, token,
   onPreviewDaily,
   onSendMessage,
   onRetryMessage,
@@ -217,6 +267,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const edgeHitRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -224,96 +275,37 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
   prefersReducedMotionRef.current = prefersReducedMotion;
   const isClosingRef = useRef(false);
-  const viewportTopRef = useRef(0);
-  const closeTimerRef = useRef<number | null>(null);
-  const [viewport, setViewport] = useState<{
-    top: number;
-    height: number;
-    keyboardOpen: boolean;
-    trackingCollapse?: boolean;
-  } | null>(null);
-  const viewportRef = useRef(viewport);
-  viewportRef.current = viewport;
-
-  const clearEnterInlineStyles = (el: HTMLElement) => {
-    const top = viewportTopRef.current;
-    el.style.transform = top > 0 ? `translate3d(0, ${top}px, 0)` : '';
-    el.style.opacity = '';
-    el.style.transition = '';
-    el.style.willChange = '';
-  };
+  const [viewport, setViewport] = useState<ChatViewport | null>(null);
+  const viewportRef = useRef<ChatViewport | null>(null);
 
   const requestAnimatedClose = React.useCallback(() => {
     if (isClosingRef.current) return;
-    const el = sectionRef.current;
-    if (!el || prefersReducedMotionRef.current) {
-      isClosingRef.current = true;
-      onCloseRef.current();
-      return;
-    }
     isClosingRef.current = true;
     const activeEl = document.activeElement;
-    if (activeEl instanceof HTMLElement && el.contains(activeEl)) {
+    const el = sectionRef.current;
+    if (el && activeEl instanceof HTMLElement && el.contains(activeEl)) {
       activeEl.blur();
     }
-    el.style.willChange = 'transform, opacity';
-    el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out';
-    el.style.transform = 'translate3d(100%, 0, 0) scale(0.975)';
-    el.style.opacity = '0';
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      onCloseRef.current();
-    }, 220);
+    onCloseRef.current();
   }, []);
 
+  const onSwipeStartRef = useRef(() => {});
+
+  useEdgeSwipeBack(sectionRef, {
+    enabled: isOpen,
+    onBack: onClose,
+    reducedMotion: Boolean(prefersReducedMotion),
+    isClosingRef,
+    onSwipeStart: () => onSwipeStartRef.current(),
+  });
+
   useEffect(() => {
-    if (!isOpen) {
-      isClosingRef.current = false;
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-      return;
-    }
-    const el = sectionRef.current;
-    if (!el) return;
-
     isClosingRef.current = false;
-    let enterRaf1 = 0;
-    let enterRaf2 = 0;
-    let enterTimer: number | null = null;
-    if (!prefersReducedMotionRef.current) {
-      el.style.willChange = 'transform, opacity';
-      el.style.transition = 'none';
-      el.style.transform = 'translate3d(28px, 0, 0)';
-      el.style.opacity = '0';
-      enterRaf1 = window.requestAnimationFrame(() => {
-        enterRaf2 = window.requestAnimationFrame(() => {
-          if (isClosingRef.current) return;
-          el.style.transition = 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease-out';
-          el.style.transform = 'translate3d(0, 0, 0)';
-          el.style.opacity = '1';
-          enterTimer = window.setTimeout(() => {
-            if (!isClosingRef.current) clearEnterInlineStyles(el);
-          }, 230);
-        });
-      });
-    }
-
-    return () => {
-      window.cancelAnimationFrame(enterRaf1);
-      window.cancelAnimationFrame(enterRaf2);
-      if (enterTimer !== null) window.clearTimeout(enterTimer);
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    };
   }, [isOpen]);
 
   const [entryUnread, setEntryUnread] = useState<EntryUnreadSnapshot>(() => {
     if (!isOpen) return EMPTY_ENTRY_UNREAD;
-    if (messages.length > 0 || !isLoading) {
+    if (!isLoading) {
       return resolveEntryUnreadSnapshot(messages, lastReadAt);
     }
     return EMPTY_ENTRY_UNREAD;
@@ -329,7 +321,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       setEntryUnread(next);
     } else if (isOpen && !prevIsOpenRef.current) {
       hasReachedUnreadRef.current = false;
-      const next = (messages.length > 0 || !isLoading)
+      const next = !isLoading
         ? resolveEntryUnreadSnapshot(messages, lastReadAt)
         : EMPTY_ENTRY_UNREAD;
       entryUnreadRef.current = next;
@@ -340,14 +332,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   React.useLayoutEffect(() => {
     if (!isOpen || entryUnreadRef.current.locked) return;
-    if (messages.length > 0 || !isLoading) {
+    if (!isLoading) {
       const next = resolveEntryUnreadSnapshot(messages, lastReadAt);
       entryUnreadRef.current = next;
       setEntryUnread(next);
     }
   }, [isOpen, isLoading, lastReadAt, messages]);
 
+  const media = useChatMedia(partner.id, token, messages.some(m => m.media?.kind === 'voice'));
   const [draftText, setDraftText] = useState('');
+  const [quote, setQuote] = useState<ChatQuote>();
+  const autoMention = useRef('');
   const [caret, setCaret] = useState(0);
   const [picking, setPicking] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -362,7 +357,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const candidates = partial ? [petName, partner.username].filter((name): name is string =>
     !!name && name.toLowerCase().startsWith(partial[1].toLowerCase())) : [];
   const address = addressPet(draftText, petName ?? '', partner.username);
-  const booking = !address.mentioned && !address.other
+  const booking = !quote && !address.mentioned && !address.other
     ? parsePetBooking(address.body, false, audMode)
     : undefined;
   React.useLayoutEffect(() => {
@@ -372,20 +367,64 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     input.style.height = input.scrollHeight + 'px';
   }, [draftText, isOpen]);
   const insertMention = (name: string, button = false) => {
+    flushSync(() => media.setPanel(null));
     const resetEmptyBooking = button && !partial && /^\s*记账\s*$/u.test(draftText);
     const pos = partial ? caret - partial[1].length - 1 : button ? 0 : caret;
     const after = resetEmptyBooking ? '' : draftText.slice(partial ? caret : pos).trimStart();
     const head = (resetEmptyBooking ? '' : draftText.slice(0, pos)) + '@' + name + ' ';
-    const value = button && address.mentioned && !partial ? draftText : head + after;
-    if (value.length > 500) return;
-    const cursor = value === draftText ? value.length : head.length;
+    const alreadyMentioned = name === petName ? address.mentioned : address.other;
+    let value = button && alreadyMentioned && !partial ? draftText : head + after;
+    let cursor = value === draftText ? value.length : head.length;
+    if (name === partner.username && autoMention.current && value.includes(autoMention.current)) {
+      const offset = value.indexOf(autoMention.current);
+      if (offset < cursor) cursor -= autoMention.current.length;
+      value = value.replace(autoMention.current, '');
+    }
+    if (value.length > 500) {
+      media.showError('消息过长，请先精简内容');
+      return;
+    }
+    if (!value.startsWith(autoMention.current)) autoMention.current = '';
     setPicking(false);
     setDraftText(value);
     setCaret(cursor);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursor, cursor));
   };
+  const withoutAutoMention = () => draftText.startsWith(autoMention.current)
+    ? draftText.slice(autoMention.current.length) : draftText;
+  const cancelQuote = () => {
+    setDraftText(withoutAutoMention());
+    autoMention.current = '';
+    setQuote(undefined);
+  };
+  const beginQuote = (message: ChatMessage) => {
+    const next = makeChatQuote(message);
+    const draft = withoutAutoMention();
+    const target = addressPet(draft, petName ?? '', partner.username);
+    const needsMention = next.kind === 'pet' && petName && (!until || until <= Date.now()) &&
+      !target.mentioned && !target.other;
+    const prefix = needsMention ? '@' + petName + ' ' : '';
+    if (draft.length + prefix.length > 500) {
+      media.showError('消息过长，请先精简内容');
+      return;
+    }
+    autoMention.current = prefix;
+    const value = prefix + draft;
+    flushSync(() => {
+      media.setPanel(null);
+      setQuote(next);
+      setPicking(false);
+      setDraftText(value);
+      setCaret(value.length);
+    });
+    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.setSelectionRange(value.length, value.length);
+  };
+
   const insertBookingPrefix = () => {
+    flushSync(() => media.setPanel(null));
+    cancelQuote();
     const cleanBody = address.mentioned ? address.body : draftText.trimStart();
     const value = !cleanBody
       ? '记账 '
@@ -397,7 +436,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     setPicking(false);
     setDraftText(value);
     setCaret(cursor);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(cursor, cursor));
   };
 
@@ -422,8 +461,103 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [preview, setPreview] = useState<DailyPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const previewRun = useRef(0);
-  // Keep the temporary bubble out of the app's chat history and read receipts.
-  const visibleMessages = preview ? [...messages, preview.message] : messages;
+  // The divider must already be mounted when the user taps the unread pill.
+  // Freeze the start on entry so new bubbles never push older ones out.
+  const [windowStart, setWindowStart] = useState<number | null>(null);
+  const startIndex = windowStart ?? initialChatStart(messages, lastReadAt);
+  const visibleMessages = messages.slice(startIndex);
+  if (preview) visibleMessages.push(preview.message);
+  const [historyStatus, setHistoryStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const loadingHistory = useRef(false);
+  const historyGestureLockedRef = useRef(false);
+  const historyCooldownUntilRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
+  const previousScroll = useRef(0);
+  const anchor = useRef<{ bubble: Element; offset: number; firstId: string; count: number } | null>(null);
+  const justAnchoredHistoryRef = useRef(false);
+  const isTouchingRef = useRef(false);
+  const handoffToManualScrollRef = useRef(false);
+  const hasOlder = startIndex > 0 || !!onLoadOlder;
+
+  React.useLayoutEffect(() => {
+    if (!isLoading && windowStart == null) setWindowStart(startIndex);
+  }, [isLoading, windowStart, startIndex]);
+
+  const loadOlder = async (manual = false) => {
+    if (loadingHistory.current || !hasOlder || isLoading) return;
+    if (!manual) historyGestureLockedRef.current = true;
+    historyCooldownUntilRef.current = Date.now() + 650;
+    const content = contentRef.current;
+    const first = visibleMessages[0];
+    const bubble = first && document.getElementById('chat-msg-' + first.id)?.lastElementChild;
+    if (bubble && content && first) {
+      // Content-relative offsets allow the user to keep scrolling during the request.
+      anchor.current = {
+        bubble,
+        offset: bubble.getBoundingClientRect().top - content.getBoundingClientRect().top,
+        firstId: first.id,
+        count: visibleMessages.length,
+      };
+    }
+    if (startIndex > 0) {
+      loadingHistory.current = true;
+      setWindowStart(Math.max(0, startIndex - CHAT_PAGE_SIZE));
+      return;
+    }
+    loadingHistory.current = true;
+    setHistoryStatus('loading');
+    try {
+      await onLoadOlder?.();
+      setHistoryStatus('idle');
+    } catch {
+      anchor.current = null;
+      setHistoryStatus('failed');
+    } finally {
+      loadingHistory.current = false;
+      historyCooldownUntilRef.current = Date.now() + 650;
+    }
+  };
+
+  React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    const saved = anchor.current;
+    const prepended = Boolean(
+      saved && (visibleMessages[0]?.id !== saved.firstId || visibleMessages.length > saved.count),
+    );
+    if (historyStatus === 'loading' && !prepended) return;
+    if (historyStatus !== 'loading') loadingHistory.current = false;
+    if (!el || !content || !saved) return;
+    anchor.current = null;
+    historyCooldownUntilRef.current = Date.now() + 650;
+    if (!saved.bubble.isConnected) return;
+    if (manualMomentumRafRef.current !== null) {
+      window.cancelAnimationFrame(manualMomentumRafRef.current);
+      manualMomentumRafRef.current = null;
+    }
+    const bubbleOffsetTop = saved.bubble.getBoundingClientRect().top - content.getBoundingClientRect().top;
+    const targetTop = computePreservedScrollTop({
+      currentScrollTop: el.scrollTop,
+      bubbleOffsetTop,
+      savedOffsetTop: saved.offset,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    });
+    // Always kill active UIScrollView pan/inertia so it cannot snap scrollTop back to 0.
+    // If a finger is still down, keep overflowY hidden through this touch and hand off to 1:1 manual scrolling.
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;
+    el.scrollTop = targetTop;
+    if (isTouchingRef.current) {
+      handoffToManualScrollRef.current = true;
+    } else {
+      handoffToManualScrollRef.current = false;
+      el.style.overflowY = '';
+    }
+    previousScroll.current = el.scrollTop;
+    justAnchoredHistoryRef.current = true;
+    handleScroll();
+  }, [startIndex, historyStatus, messages]);
 
   // Freeze the divider on entry or explicit jump. Scrolling into live messages
   // advances the read cursor without ever inserting a divider.
@@ -445,6 +579,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forcePinTimersRef = useRef<number[]>([]);
   const forcePinRafRef = useRef<number | null>(null);
   const manualMomentumRafRef = useRef<number | null>(null);
+  const smoothScrollUntilRef = useRef(0);
+  const prevPanelRef = useRef<typeof media.panel>(null);
+  const prevMsgMetaRef = useRef<{ count: number; lastId?: string; hasPreview: boolean }>({
+    count: 0,
+    lastId: undefined,
+    hasPreview: false,
+  });
   const unreadCountRef = useRef(unreadCount);
   unreadCountRef.current = unreadCount;
   const [showJumpToUnread, setShowJumpToUnread] = useState(false);
@@ -479,6 +620,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
   }, []);
 
+  onSwipeStartRef.current = () => {
+    cancelManualMomentum();
+    clearForcePinTimers();
+    collapseAnchorRef.current = null;
+    smoothScrollUntilRef.current = 0;
+  };
+
   const dismissUnread = () => {
     const cleared: EntryUnreadSnapshot = { locked: true, unreadIds: [], firstUnreadId: undefined, unreadCount: 0 };
     entryUnreadRef.current = cleared;
@@ -492,9 +640,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     if (smooth) {
+      smoothScrollUntilRef.current = Date.now() + 550;
       el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     } else {
+      smoothScrollUntilRef.current = 0;
       el.scrollTop = el.scrollHeight;
+      previousScroll.current = el.scrollTop;
     }
   };
 
@@ -519,7 +670,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isNearBottomRef.current = distanceFromBottom <= 4;
+    // Keep near-bottom intent true while a programmatic smooth scroll to bottom is in flight.
+    isNearBottomRef.current = Date.now() < smoothScrollUntilRef.current
+      ? true
+      : distanceFromBottom <= 4;
 
     const { pending, onReadThrough } = readRef.current;
     if (hasInitiallyScrolledRef.current && pending.length && onReadThrough && !document.hidden && !isClosingRef.current) {
@@ -558,15 +712,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const handleJumpToFirstUnread = () => {
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     hasReachedUnreadRef.current = true;
     setShowJumpToUnread(false);
-    scrollToFirstUnread(!prefersReducedMotion);
+    const index = visibleMessages.findIndex(m => m.id === firstUnreadId);
+    scrollToFirstUnread(!prefersReducedMotion && index > 2);
+    previousScroll.current = scrollRef.current?.scrollTop ?? 0;
   };
 
   const handleJumpBelow = () => {
     if (!below.length) return;
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     const firstUnreadId = below[0].id;
     jumpBelowRef.current = firstUnreadId;
     hasReachedUnreadRef.current = true;
@@ -599,18 +757,28 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     if (collapseAnchorRef.current?.active && Date.now() <= collapseAnchorRef.current.deadline) return;
-    const distanceFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+    const stayAtBottom = isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current;
+    const distanceFromBottom = stayAtBottom
+      ? 0
+      : Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
     collapseAnchorRef.current = {
       distanceFromBottom,
       active: true,
       deadline: Date.now() + 900,
     };
+    if (stayAtBottom) {
+      smoothScrollUntilRef.current = 0;
+      isNearBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      previousScroll.current = el.scrollTop;
+    }
   };
 
   const stopMomentumAndScrollBottom = () => {
     cancelManualMomentum();
     const el = scrollRef.current;
     if (!el) return;
+    if (Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) < 1) return;
     // Briefly toggling overflowY cancels in-flight iOS WebKit kinetic inertia immediately.
     const prevOverflowY = el.style.overflowY;
     el.style.overflowY = 'hidden';
@@ -622,10 +790,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const forceScrollToBottom = () => {
     clearForcePinTimers();
     cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
     collapseAnchorRef.current = null;
     hasInitiallyScrolledRef.current = true;
     isNearBottomRef.current = true;
     stopMomentumAndScrollBottom();
+    if (scrollRef.current) previousScroll.current = scrollRef.current.scrollTop;
     handleScroll();
     // Re-pin across iOS/Android keyboard slide-up frames until the user scrolls or blurs.
     forcePinRafRef.current = window.requestAnimationFrame(() => {
@@ -643,17 +813,29 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   };
 
   const handleInputFocus = () => {
+    media.setPanel(null);
     collapseAnchorRef.current = null;
     forceScrollToBottom();
   };
 
   const handleInputBlur = () => {
     clearForcePinTimers();
+    const wasSmoothToBottom = Date.now() < smoothScrollUntilRef.current;
+    if (wasSmoothToBottom) {
+      smoothScrollUntilRef.current = 0;
+      isNearBottomRef.current = true;
+    }
+    if (!collapseAnchorRef.current?.active && (wasSmoothToBottom || isNearBottomRef.current)) {
+      scrollToBottom(false);
+      handleScroll();
+    }
   };
 
   useEffect(() => () => clearForcePinTimers(), [clearForcePinTimers]);
 
+  const dismissMediaPanel = () => media.setPanel(panel => panel === 'voice' ? panel : null);
   const dismissComposerFocus = (anchorForKeyboardCollapse = false) => {
+    dismissMediaPanel();
     const input = inputRef.current;
     const isFocused = Boolean(input && document.activeElement === input);
     if (anchorForKeyboardCollapse && (viewportRef.current?.keyboardOpen || isFocused)) {
@@ -666,10 +848,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
   const handleFeedPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     clearForcePinTimers();
+    if (e.pointerType !== 'touch' && !loadingHistory.current) {
+      historyGestureLockedRef.current = false;
+    }
+    if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
+    smoothScrollUntilRef.current = 0;
     feedTapStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handleFeedClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    dismissMediaPanel();
     const start = feedTapStartRef.current;
     feedTapStartRef.current = null;
     const input = inputRef.current;
@@ -716,13 +904,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (media.action) { media.setAction(null); return; }
+        if (media.panel) { media.setPanel(null); return; }
         if (candidates.length) { setPicking(false); return; }
         requestAnimatedClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, requestAnimatedClose, candidates.length]);
+  }, [isOpen, requestAnimatedClose, candidates.length, media.panel, media.action]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -767,91 +957,34 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       bodyEl.style.overscrollBehavior = prevBodyOverscroll;
     };
 
-    const vv = window.visualViewport;
-    if (!vv) return restoreRootScroll;
+    const section = sectionRef.current;
+    const input = inputRef.current;
+    if (!section || !input) return restoreRootScroll;
 
-    let maxHeight = Math.max(window.innerHeight, vv.height);
-    let lastKeyboardOpen = false;
-    let lastTrackingCollapse = false;
-    let appliedViewportTransform = false;
+    const stop = observeChatViewport(section, input, {
+      onFocus: handleInputFocus,
+      onBlur: handleInputBlur,
+      onInterrupt() {
+        clearForcePinTimers();
+        collapseAnchorRef.current = null;
+        smoothScrollUntilRef.current = 0;
+      },
+      onChange(next, flagsChanged) {
+        viewportRef.current = next;
 
-    const applyViewportFrame = () => {
-      if (vv.height > maxHeight) maxHeight = vv.height;
-      // Avoid stale maxHeight after orientation change.
-      if (window.innerHeight > maxHeight || Math.abs(window.innerWidth - vv.width) > 120) {
-        maxHeight = Math.max(window.innerHeight, vv.height);
-      }
-      const keyboardGap = Math.max(0, maxHeight - vv.height);
-      const keyboardOpen = keyboardGap > 120;
-      const isZoomed = typeof vv.scale === 'number' && vv.scale > 1.01;
-      const anchor = collapseAnchorRef.current;
-      const trackingCollapse = Boolean(anchor?.active && Date.now() <= anchor.deadline && keyboardGap > 4);
-      const active = keyboardOpen || trackingCollapse || isZoomed || keyboardGap > 4;
-      const top = active ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-      const height = Math.max(0, Math.round(vv.height));
-
-      viewportTopRef.current = top;
-      const el = sectionRef.current;
-      if (el) {
-        if (active) {
-          el.style.flex = 'none';
-          el.style.height = `${height}px`;
-          el.style.maxHeight = `${height}px`;
-        } else {
-          el.style.flex = '';
-          el.style.height = '';
-          el.style.maxHeight = '';
+        if (collapseAnchorRef.current?.active) {
+          applyCollapseAnchor();
+          if (!next.keyboardOpen && !next.trackingCollapse) collapseAnchorRef.current = null;
+        } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
+          scrollToBottom(false);
+          handleScroll();
         }
-        if (!isClosingRef.current) {
-          if (top > 0) {
-            el.style.transform = `translate3d(0, ${top}px, 0)`;
-            appliedViewportTransform = true;
-          } else if (appliedViewportTransform) {
-            el.style.transform = '';
-            appliedViewportTransform = false;
-          }
-        }
-      }
-
-      if (collapseAnchorRef.current?.active) {
-        applyCollapseAnchor();
-        if (!keyboardOpen && !trackingCollapse) {
-          collapseAnchorRef.current = null;
-        }
-      } else if (hasInitiallyScrolledRef.current && isNearBottomRef.current) {
-        scrollToBottom(false);
-        handleScroll();
-      }
-
-      const nextViewport = { top, height, keyboardOpen, trackingCollapse };
-      viewportRef.current = nextViewport;
-
-      // Only trigger a React render when boolean UI flags actually change (no per-frame re-render storm).
-      if (keyboardOpen !== lastKeyboardOpen || trackingCollapse !== lastTrackingCollapse) {
-        lastKeyboardOpen = keyboardOpen;
-        lastTrackingCollapse = trackingCollapse;
-        setViewport(nextViewport);
-      }
-    };
-
-    applyViewportFrame();
-    vv.addEventListener('resize', applyViewportFrame);
-    vv.addEventListener('scroll', applyViewportFrame);
-    window.addEventListener('resize', applyViewportFrame);
-    window.addEventListener('orientationchange', applyViewportFrame);
+        if (flagsChanged) setViewport(next);
+      },
+    });
     return () => {
-      viewportTopRef.current = 0;
-      const el = sectionRef.current;
-      if (el) {
-        el.style.flex = '';
-        el.style.height = '';
-        el.style.maxHeight = '';
-        if (!isClosingRef.current && appliedViewportTransform) el.style.transform = '';
-      }
-      vv.removeEventListener('resize', applyViewportFrame);
-      vv.removeEventListener('scroll', applyViewportFrame);
-      window.removeEventListener('resize', applyViewportFrame);
-      window.removeEventListener('orientationchange', applyViewportFrame);
+      stop();
+      viewportRef.current = null;
       restoreRootScroll();
     };
   }, [isOpen]);
@@ -866,7 +999,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const keepPinned = () => {
       if (applyCollapseAnchor()) return;
       if (hasInitiallyScrolledRef.current) {
-        if (isNearBottomRef.current) scrollToBottom(false);
+        if (isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) scrollToBottom(false);
         handleScroll();
       }
     };
@@ -881,7 +1014,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const el = scrollRef.current;
-    if (!el) return;
+    const edgeHit = edgeHitRef.current;
+    if (!el || !edgeHit) return;
+    let edgeQuietTimer: number | null = null;
+    const exposeEdgeWhileScrolling = () => {
+      // Keep edge gestures outside the moving native scroller so iOS momentum cannot swallow swipe-back.
+      edgeHit.style.pointerEvents = 'auto';
+      if (edgeQuietTimer !== null) window.clearTimeout(edgeQuietTimer);
+      edgeQuietTimer = window.setTimeout(() => {
+        edgeHit.style.pointerEvents = 'none';
+        edgeQuietTimer = null;
+      }, 160);
+    };
 
     type DragState = {
       startX: number;
@@ -928,8 +1072,24 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     };
 
     const onTouchStart = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       clearForcePinTimers();
       cancelManualMomentum();
+      if (e.currentTarget === edgeHit) {
+        const top = el.scrollTop;
+        const overflow = el.style.overflowY;
+        el.style.overflowY = 'hidden';
+        void el.offsetHeight;
+        el.style.overflowY = overflow;
+        el.scrollTop = top;
+      }
+      if (!loadingHistory.current) {
+        historyGestureLockedRef.current = false;
+      }
+      if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
+      smoothScrollUntilRef.current = 0;
       if (!viewportRef.current?.keyboardOpen && !viewportRef.current?.trackingCollapse) {
         collapseAnchorRef.current = null;
       }
@@ -960,10 +1120,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (drag.mode === 'undecided') {
         if (dx > 8 && dx > Math.abs(dy) * 1.35) {
           drag.mode = 'horizontal';
+          cancelManualMomentum();
           return;
         }
         const hasSelection = Boolean(window.getSelection?.()?.toString().length);
         if (!shouldLockVerticalKeyboardDismiss(dx, dy, hasSelection)) return;
+        const panel = prevPanelRef.current;
         if (isCollapseActive()) {
           drag.mode = 'dismiss-keyboard';
           drag.lastY = t.clientY;
@@ -971,10 +1133,47 @@ export const ChatModal: React.FC<ChatModalProps> = ({
           drag.velocityY = 0;
           if (e.cancelable) e.preventDefault();
           dismissComposerFocus(true);
+        } else if (panel === 'plus' || panel === 'stickers') {
+          if (e.cancelable) e.preventDefault();
+          const distanceFromBottom = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+          collapseAnchorRef.current = {
+            distanceFromBottom,
+            active: true,
+            deadline: Date.now() + 250,
+          };
+          flushSync(() => {
+            dismissMediaPanel();
+          });
+          prevPanelRef.current = null;
+          collapseAnchorRef.current = null;
+          const anchoredTop = computeAnchoredScrollTop(el.scrollHeight, el.clientHeight, distanceFromBottom);
+          el.scrollTop = computeManualDragScrollTop(anchoredTop, deltaY, el.scrollHeight, el.clientHeight);
+          previousScroll.current = el.scrollTop;
+          handleScroll();
+          drag.mode = 'manual-scroll';
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
         } else {
           drag.mode = 'scroll';
+          drag.lastY = t.clientY;
+          drag.lastTime = now;
           dismissComposerFocus(false);
         }
+        return;
+      }
+
+      if (drag.mode === 'scroll') {
+        if (handoffToManualScrollRef.current) {
+          handoffToManualScrollRef.current = false;
+          drag.mode = 'manual-scroll';
+          if (e.cancelable) e.preventDefault();
+          el.scrollTop = computeManualDragScrollTop(el.scrollTop, deltaY, el.scrollHeight, el.clientHeight);
+          handleScroll();
+          drag.velocityY = Math.max(-2.5, Math.min(2.5, deltaY / dt));
+        }
+        drag.lastY = t.clientY;
+        drag.lastTime = now;
         return;
       }
 
@@ -1009,20 +1208,39 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const finishDrag = (cancelled: boolean) => {
       const finished = drag;
       drag = null;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       if (!cancelled && finished?.mode === 'manual-scroll' && Math.abs(finished.velocityY) > 0.15) {
         startManualMomentum(finished.velocityY);
       }
     };
 
-    const onTouchEnd = () => finishDrag(false);
-    const onTouchCancel = () => finishDrag(true);
+    const onTouchEnd = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      finishDrag(false);
+    };
+    const onTouchCancel = (e: TouchEvent) => {
+      isTouchingRef.current = e.touches.length > 0;
+      finishDrag(true);
+    };
 
     const onWheel = (e: WheelEvent) => {
       clearForcePinTimers();
       cancelManualMomentum();
+      const wheelNow = Date.now();
+      if (wheelNow - lastWheelAtRef.current > 240 && !loadingHistory.current) {
+        historyGestureLockedRef.current = false;
+      }
+      lastWheelAtRef.current = wheelNow;
+      if (Date.now() < smoothScrollUntilRef.current) isNearBottomRef.current = true;
+      smoothScrollUntilRef.current = 0;
+      const panel = prevPanelRef.current;
       if (isCollapseActive()) {
         if (e.cancelable) e.preventDefault();
         dismissComposerFocus(true);
+      } else if (panel === 'plus' || panel === 'stickers') {
+        if (e.cancelable) e.preventDefault();
+        dismissComposerFocus(false);
       } else {
         dismissComposerFocus(false);
       }
@@ -1033,14 +1251,29 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('scroll', exposeEdgeWhileScrolling, { passive: true });
+    edgeHit.addEventListener('touchstart', onTouchStart, { passive: true });
+    edgeHit.addEventListener('touchmove', onTouchMove, { passive: false });
+    edgeHit.addEventListener('touchend', onTouchEnd, { passive: true });
+    edgeHit.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
       cancelManualMomentum();
+      isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchCancel);
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('scroll', exposeEdgeWhileScrolling);
+      edgeHit.removeEventListener('touchstart', onTouchStart);
+      edgeHit.removeEventListener('touchmove', onTouchMove);
+      edgeHit.removeEventListener('touchend', onTouchEnd);
+      edgeHit.removeEventListener('touchcancel', onTouchCancel);
+      if (edgeQuietTimer !== null) window.clearTimeout(edgeQuietTimer);
+      edgeHit.style.pointerEvents = 'none';
     };
   }, [isOpen, clearForcePinTimers, cancelManualMomentum]);
 
@@ -1049,14 +1282,33 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       hasInitiallyScrolledRef.current = false;
       jumpBelowRef.current = null;
       hasReachedUnreadRef.current = false;
+      smoothScrollUntilRef.current = 0;
+      loadingHistory.current = false;
+      historyGestureLockedRef.current = false;
+      historyCooldownUntilRef.current = 0;
+      anchor.current = null;
+      justAnchoredHistoryRef.current = false;
+      isTouchingRef.current = false;
+      handoffToManualScrollRef.current = false;
+      if (scrollRef.current?.style.overflowY === 'hidden') scrollRef.current.style.overflowY = '';
+      setHistoryStatus('idle');
+      prevPanelRef.current = null;
+      prevMsgMetaRef.current = { count: 0, lastId: undefined, hasPreview: false };
       setShowJumpToUnread(false);
       return;
     }
     const el = scrollRef.current;
     if (!el) return;
 
+    const lastMsgId = messages[messages.length - 1]?.id;
+    const hasPreview = Boolean(preview);
+    const prevPanel = prevPanelRef.current;
+    prevPanelRef.current = media.panel;
+    const prevMeta = prevMsgMetaRef.current;
+    prevMsgMetaRef.current = { count: messages.length, lastId: lastMsgId, hasPreview };
+
     if (!hasInitiallyScrolledRef.current) {
-      if (visibleMessages.length === 0 && isLoading) return;
+      if (isLoading) return;
       // Scroll immediately before paint so reopening never flashes the top of history.
       scrollToBottom(false);
       hasInitiallyScrolledRef.current = true;
@@ -1077,28 +1329,52 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       };
     }
 
+    const panelJustOpened = prevPanel !== media.panel && (media.panel === 'plus' || media.panel === 'stickers');
+    if (panelJustOpened) {
+      // Match keyboard open behavior: snap straight to the bottom even if scrolled far up.
+      forceScrollToBottom();
+      return;
+    }
+
     if (jumpBelowRef.current && jumpBelowRef.current === firstUnreadId) {
       jumpBelowRef.current = null;
+      smoothScrollUntilRef.current = 0;
       scrollToFirstUnread(!prefersReducedMotion);
       handleScroll();
       return;
     }
-    if (isNearBottomRef.current) {
+
+    if (justAnchoredHistoryRef.current) {
+      justAnchoredHistoryRef.current = false;
+      handleScroll();
+      return;
+    }
+
+    const messageAdded =
+      (lastMsgId !== prevMeta.lastId && messages.length >= prevMeta.count) ||
+      (hasPreview && !prevMeta.hasPreview);
+    const inSmoothWindow = Date.now() < smoothScrollUntilRef.current;
+
+    if (messageAdded && (isNearBottomRef.current || inSmoothWindow)) {
+      scrollToBottom(!prefersReducedMotion);
+      return;
+    }
+    if (isNearBottomRef.current && !inSmoothWindow && !isTouchingRef.current && !collapseAnchorRef.current?.active) {
       scrollToBottom(false);
       handleScroll();
       const timer = window.setTimeout(() => {
-        if (isNearBottomRef.current) {
+        if (isNearBottomRef.current && Date.now() >= smoothScrollUntilRef.current) {
           scrollToBottom(false);
           handleScroll();
         }
       }, 40);
       return () => window.clearTimeout(timer);
-    } else {
+    } else if (!inSmoothWindow) {
       handleScroll();
     }
-  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size]);
+  }, [isOpen, firstUnreadId, messages, isLoading, preview, typing, notices.size, media.panel, startIndex]);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!isOpen) {
       prevKeyboardOpenRef.current = false;
       feedTapStartRef.current = null;
@@ -1122,12 +1398,9 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       }
       return;
     }
-    if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current) return;
-    const raf = window.requestAnimationFrame(() => {
-      scrollToBottom(false);
-      handleScroll();
-    });
-    return () => window.cancelAnimationFrame(raf);
+    if (!viewport || !hasInitiallyScrolledRef.current || !isNearBottomRef.current || Date.now() < smoothScrollUntilRef.current) return;
+    scrollToBottom(false);
+    handleScroll();
   }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
   const handleSubmit = (e?: React.FormEvent) => {
@@ -1141,24 +1414,69 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     dismissUnread();
     isNearBottomRef.current = true;
     hasInitiallyScrolledRef.current = true;
-    void onSendMessage({ text: cleanText, operationId });
+    void onSendMessage({ text: cleanText, operationId, quote });
+    setQuote(undefined);
+    autoMention.current = '';
     // Keep focus within the user gesture. Delayed focus cannot reopen the iOS keyboard.
     inputRef.current?.focus({ preventScroll: true });
   };
 
-  const canSend = draftText.trim().length > 0;
+  const shareWithPet = !!petName && !address.other && (address.mentioned || active || quote?.kind === 'pet');
+  function sendAttachments(items: OutgoingMedia[]) {
+    const caption = quote || address.mentioned || address.other || items[0].media.kind === 'photo' ? draftText.trim() : '';
+    if (caption) setDraftText('');
+    setQuote(undefined);
+    autoMention.current = '';
+    setPicking(false);
+    dismissUnread();
+    isNearBottomRef.current = true;
+    hasInitiallyScrolledRef.current = true;
+    items.forEach((item, i) => {
+      void onSendMessage({
+        text: i ? '' : caption, operationId: crypto.randomUUID(), quote: i ? undefined : quote,
+        attachment: { ...item, letPetSee: shareWithPet },
+      });
+    });
+  }
+
+  const jumpToQuote = (id: string) => {
+    const index = messages.findIndex(m => m.id === id);
+    if (index < 0) return false;
+    clearForcePinTimers();
+    cancelManualMomentum();
+    smoothScrollUntilRef.current = 0;
+    historyCooldownUntilRef.current = Date.now() + 850;
+    dismissComposerFocus();
+    isNearBottomRef.current = false;
+    if (index < startIndex) flushSync(() => setWindowStart(Math.max(0, index - 4)));
+    const el = scrollRef.current;
+    const row = document.getElementById('chat-msg-' + id);
+    if (!el || !row) return false;
+    const rect = row.getBoundingClientRect();
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const targetTop = Math.min(
+      maxScroll,
+      Math.max(0, el.scrollTop + rect.top - el.getBoundingClientRect().top - Math.max(10, (el.clientHeight - rect.height) / 2)),
+    );
+    el.scrollTo({ top: targetTop, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+    previousScroll.current = targetTop;
+    if (!prefersReducedMotion) row.animate?.([
+      { backgroundColor: 'rgb(52 211 153 / 0.22)' }, { backgroundColor: 'transparent' },
+    ], { duration: 1100 });
+    return true;
+  };
 
   if (!isOpen) return null;
 
   return (
     <section
       ref={sectionRef}
-      className="fs-exclude w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-hidden"
+      className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-clip select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
       data-private="chat"
       aria-label={`与 ${partner.username} 聊天`}
     >
           {/* Full-screen Page Header */}
-          <header className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
+          <header onClick={dismissMediaPanel} className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
             <div className="w-full max-w-2xl mx-auto flex items-center gap-2 px-2 sm:px-4 h-14">
               <button
                 type="button"
@@ -1196,15 +1514,46 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
           {/* Messages Feed */}
           <div className="relative flex-1 min-h-0">
+            <div ref={edgeHitRef} aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 touch-none" />
             <div
               ref={scrollRef}
-              onScroll={handleScroll}
+              data-chat-feed
+              onScroll={event => {
+                const feed = event.currentTarget;
+                const top = feed.scrollTop;
+                // Opening a panel also scrolls the pinned feed to its new bottom.
+                if (media.panel && top !== previousScroll.current && feed.scrollHeight - feed.clientHeight - top > 4) {
+                  dismissMediaPanel();
+                }
+                if (shouldAutoLoadOlderHistory({
+                  top,
+                  previousTop: previousScroll.current,
+                  historyStatus,
+                  loading: loadingHistory.current,
+                  hasOlder,
+                  gestureLocked: historyGestureLockedRef.current,
+                  now: Date.now(),
+                  cooldownUntil: historyCooldownUntilRef.current,
+                  initialized: hasInitiallyScrolledRef.current,
+                })) {
+                  void loadOlder(false);
+                }
+                previousScroll.current = top;
+                handleScroll();
+              }}
               onPointerDown={handleFeedPointerDown}
               onPointerCancel={() => { feedTapStartRef.current = null; }}
               onClick={handleFeedClick}
-              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"
+              className="no-scrollbar absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-y-contain [overflow-anchor:none]"
             >
               <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
+                {hasOlder && (
+                  <button type="button" disabled={historyStatus === 'loading'} onClick={() => void loadOlder(true)}
+                    className="mx-auto flex h-8 items-center justify-center gap-1 px-4 text-xs text-slate-400">
+                    {historyStatus === 'loading' ? <Loader2 className="size-4 animate-spin" aria-label="加载中" />
+                      : historyStatus === 'failed' ? '加载失败，点此重试' : '查看更早的消息'}
+                  </button>
+                )}
                 {isLoading && visibleMessages.length === 0 ? (
                   <div className="py-16 text-center text-xs text-slate-400">
                     正在加载消息...
@@ -1220,6 +1569,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     const receipt = isLedgerReceipt(msg);
                     const isPet = !receipt && msg.senderId.startsWith('pet:');
                     const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
+                    const mentionName = isPet ? petName : !receipt && !msg.isMine ? partner.username : undefined;
+                    const avatar = isPet ? <PetFace /> : avatarSrc ? (
+                      <img src={avatarSrc} alt={msg.senderName} draggable={false} referrerPolicy="no-referrer"
+                        className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5" />
+                    ) : <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />;
+                    const press = { message: msg, ui: media,
+                      onQuote: msg.deliveryStatus || preview?.message === msg ? undefined : beginQuote };
 
                     return (
                       <React.Fragment key={msg.id}>
@@ -1258,18 +1614,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-emerald-400/15 text-emerald-300">
                                 <ReceiptText size={17} />
                               </span>
-                            ) : isPet ? (
-                              <PetFace />
-                            ) : avatarSrc ? (
-                              <img
-                                src={avatarSrc}
-                                alt={msg.senderName}
-                                referrerPolicy="no-referrer"
-                                className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5"
-                              />
-                            ) : (
-                              <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />
-                            )}
+                            ) : mentionName ? (
+                              <MentionAvatar name={mentionName} onMention={() => insertMention(mentionName, true)}>
+                                {avatar}
+                              </MentionAvatar>
+                            ) : avatar}
 
                             <div
                               className={`flex flex-col gap-1.5 max-w-[78%] ${
@@ -1277,12 +1626,17 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               }`}
                             >
                               {(isPet || receipt) && <span className="text-xs text-slate-400 break-all">{receipt ? '快捷记账' : msg.senderName}</span>}
-                              {msg.share && <LedgerShareCard share={msg.share} />}
-                              {receipt && msg.petBatch && <PetBatchCard batch={msg.petBatch} />}
+                              {msg.share && <MessagePress {...press} className="max-w-full">
+                                <LedgerShareCard share={msg.share} />
+                              </MessagePress>}
+                              {receipt && msg.petBatch && <MessagePress {...press} className="max-w-full">
+                                <PetBatchCard batch={msg.petBatch} />
+                              </MessagePress>}
 
+                              {msg.media && <MediaBubble ui={media} msg={msg} retry={onRetryMessage} />}
                               {msg.text && !(receipt && msg.petBatch) && (
                                 <div className="flex items-center gap-2 max-w-full">
-                                  {msg.isMine && msg.deliveryStatus === 'failed' && msg.operationId && (
+                                  {!msg.media && msg.isMine && msg.deliveryStatus === 'failed' && msg.operationId && (
                                     <button
                                       type="button"
                                       onClick={() => void onRetryMessage?.(msg.operationId!)}
@@ -1293,13 +1647,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                       <RotateCw className="w-4 h-4" />
                                     </button>
                                   )}
-                                  {msg.isMine && msg.deliveryStatus === 'sending' && (
+                                  {!msg.media && msg.isMine && msg.deliveryStatus === 'sending' && (
                                     <Loader2
                                       aria-label="正在发送"
                                       className="w-4 h-4 text-slate-400/80 animate-spin shrink-0"
                                     />
                                   )}
-                                  <div
+                                  <MessagePress {...press}
                                     className={`min-w-0 px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
                                       msg.isMine
                                         ? msg.deliveryStatus === 'failed'
@@ -1309,9 +1663,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                     }`}
                                   >
                                     {msg.text}
-                                  </div>
+                                  </MessagePress>
                                 </div>
                               )}
+                              {msg.quote && <QuotedMessage quote={msg.quote} jump={jumpToQuote} />}
                             </div>
                           </div>
                           {notices.has(msg.id) && <div role="status" className="py-1 text-center text-xs text-slate-400">
@@ -1385,7 +1740,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
             <div
               className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
                 viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
-              } sm:pb-4 shrink-0 touch-none`}
+              } sm:pb-4 shrink-0 touch-pan-y`}
             >
               <div className="w-full max-w-2xl mx-auto px-3 sm:px-5 space-y-2">
 
@@ -1420,12 +1775,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   </button>
                   {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
                     : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
-                    : !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
+                    : !quote && !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
                     : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
                     : null}
                 </div>
               )}
-              <form onSubmit={handleSubmit} className="flex items-end gap-2">
+              {quote && <div
+                onPointerDown={e => e.preventDefault()}
+                onMouseDown={e => e.preventDefault()}
+                className="flex items-center gap-2 bg-white/[.06] rounded-xl pl-3 pr-1 py-1.5 text-[13px] text-slate-400">
+                <div className="flex items-center gap-2 min-w-0 flex-1 border-l-2 border-emerald-400/80 pl-2">
+                  <QuoteSnippet quote={quote} />
+                </div>
+                <button type="button" aria-label="取消引用" onPointerDown={e => e.preventDefault()} onClick={cancelQuote}
+                  className="size-9 shrink-0 grid place-items-center text-slate-300"><X size={17} /></button>
+              </div>}
+              <MediaComposer ui={media} send={sendAttachments} focus={() => inputRef.current?.focus({ preventScroll: true })}>
                 <textarea
                   ref={inputRef}
                   rows={1}
@@ -1433,12 +1798,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   enterKeyHint="send"
                   value={draftText}
                   onChange={e => {
+                    if (!e.target.value.startsWith(autoMention.current)) autoMention.current = '';
                     setDraftText(e.target.value);
                     setCaret(e.target.selectionStart ?? e.target.value.length);
                     setPicking(true);
                   }}
-                  onFocus={handleInputFocus}
-                  onBlur={handleInputBlur}
                   onSelect={e => setCaret(e.currentTarget.selectionStart ?? 0)}
                   onKeyDown={e => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -1448,25 +1812,12 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   }}
                   placeholder="发消息..."
                   aria-label="聊天消息输入框"
-                  className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                  className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 select-text [-webkit-user-select:text] focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                 />
 
-                <button
-                  type="submit"
-                  disabled={!canSend}
-                  aria-label="发送消息"
-                  onPointerDown={e => e.preventDefault()}
-                  onMouseDown={e => e.preventDefault()}
-                  className={`min-h-[44px] px-4 rounded-2xl text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:opacity-85 transition-colors ${
-                    canSend
-                      ? 'bg-emerald-500 text-white shadow-sm'
-                      : 'bg-white/15 text-slate-400'
-                  }`}
-                >
-                  <Send className="w-4 h-4" />
-                  <span>发送</span>
-                </button>
-              </form>
+              </MediaComposer>
+              <MediaActions ui={media} onQuote={beginQuote} />
+              {media.toast}
               </div>
             </div>
     </section>

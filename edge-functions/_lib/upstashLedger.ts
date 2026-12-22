@@ -24,6 +24,7 @@ export interface UpstashEnv {
 }
 
 export interface EdgeRequestContext {
+  mediaStore?: import('./chatMedia.ts').MediaStore;
   request: Request;
   env?: UpstashEnv;
   params?: Record<string, string>;
@@ -80,6 +81,10 @@ export interface ChatSharePayload {
 }
 
 export interface PetChatMetadata {
+  quote?: import('../../src/types/expense.ts').ChatQuote;
+  position?: number;
+  directedToPartner?: boolean;
+  media?: import('../../src/types/chatMedia.ts').ChatMedia;
   petBatch?: import('./petChatIntent.ts').PetBatch;
   petUntil?: number;
   petPending?: boolean;
@@ -1004,7 +1009,7 @@ export async function deleteUpstashExpense(
 // IDs supplied by a tab only name Redis keys. Check the current session and
 // both sides of the relationship before reading a room AND before committing.
 // Never send password hashes or base64 avatars across the pet hot path.
-export const authorizeRoom = `
+export const authorizePair = `
   local session = redis.call('GET', KEYS[1])
   if not session or cjson.decode(session).userId ~= ARGV[1] then return {'unauthorized'} end
   local me = redis.call('GET', KEYS[2])
@@ -1015,6 +1020,9 @@ export const authorizeRoom = `
   if not partner then return {'unpaired'} end
   partner = cjson.decode(partner)
   if partner.id ~= ARGV[2] or partner.partnerId ~= me.id then return {'unpaired'} end
+`;
+
+export const authorizeRoom = authorizePair + `
   local room = redis.call('GET', KEYS[4]) or ''
 `;
 
@@ -1054,6 +1062,7 @@ interface StoredChatMessage extends PetChatMetadata {
 export function validateChatMessagePayload(
   body: unknown,
   allowedOwnerIds?: Set<string>,
+  hasMedia = false,
 ):
   | { ok: true; text?: string; share?: ChatSharePayload | null }
   | { ok: false; error: string } {
@@ -1159,7 +1168,7 @@ export function validateChatMessagePayload(
     share = parsedShare;
   }
 
-  if (!text && !share) {
+  if (!text && !share && !hasMedia) {
     return { ok: false, error: '请输入消息或选择要分享的内容' };
   }
 
@@ -1181,8 +1190,9 @@ export async function markUpstashChatRead(
     local seen = tonumber(redis.call('GET', KEYS[1])) or 0
     if seen >= tonumber(ARGV[1]) then return seen end
     redis.call('SET', KEYS[1], ARGV[1])
+    redis.call('SET', KEYS[1] .. ':iso', ARGV[2])
     return tonumber(ARGV[1])
-  `, 1, chatReadKey(userId, partnerId), through);
+  `, 1, chatReadKey(userId, partnerId), through, new Date(through).toISOString());
 }
 
 export async function listUpstashChatMessages(
@@ -1199,7 +1209,7 @@ export async function listUpstashChatMessages(
   }
 
   const results = await redisPipeline(cfg, [
-    ['LRANGE', chatRoomKey(user.id, partner.id), 0, -1],
+    ['LRANGE', chatRoomKey(user.id, partner.id), -200, -1],
     ['GET', chatReadKey(user.id, partner.id)],
   ]);
 
@@ -1209,10 +1219,19 @@ export async function listUpstashChatMessages(
     return { messages: [], partner, lastReadAt };
   }
 
+  return { messages: decodeChatMessages(rawList, user, partner), partner, lastReadAt };
+}
+
+export function decodeChatMessages(
+  rawList: unknown[],
+  user: Pick<StoredUserRecord, 'id' | 'username' | 'avatar'>,
+  partner: PublicPartnerInfo,
+  start?: number,
+) {
   const messages: ChatMessageRecord[] = [];
   const petId = petSenderId(user.id, partner.id);
   const ledgerId = ledgerSenderId(user.id, partner.id);
-  for (const item of rawList) {
+  for (const [index, item] of rawList.entries()) {
     if (typeof item !== 'string') continue;
     try {
       const parsed = JSON.parse(item) as StoredChatMessage;
@@ -1229,10 +1248,13 @@ export async function listUpstashChatMessages(
         senderName: isLedger ? '快捷记账' : isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
         senderAvatar: isPet || isLedger ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
+        media: parsed.media,
         petUntil: parsed.petUntil,
         petPending: parsed.petPending,
         petBatch: isPet || isLedger ? parsed.petBatch : undefined,
         replyTo: parsed.replyTo,
+        position: start == null ? parsed.position : start + index,
+        quote: parsed.quote,
         text: parsed.text,
         share: parsed.share ?? null,
         createdAt: parsed.createdAt,
@@ -1242,7 +1264,7 @@ export async function listUpstashChatMessages(
     }
   }
 
-  return { messages, partner, lastReadAt };
+  return messages;
 }
 
 export function petRoomKey(userIdA: string, userIdB: string): string {

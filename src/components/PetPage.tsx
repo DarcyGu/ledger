@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useReducedMotion } from 'motion/react';
+import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack';
 import {
   ChevronDown, ChevronLeft, ChevronRight, Fish, Gift, Pencil, ShoppingBag,
 } from 'lucide-react';
@@ -370,8 +372,16 @@ export const PetPage: React.FC<PetPageProps> = ({
   const setupLabel = pet ? '设置每日预算' : '领养暹罗猫';
   const sheetParent = sheet === 'rename' ? 'profile' : sheet === 'budget' ? 'wallet' : null;
 
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+  useEdgeSwipeBack(sectionRef, {
+    enabled: !sheet,
+    onBack: leaveScene,
+    reducedMotion: Boolean(prefersReducedMotion),
+  });
+
   return (
-    <section aria-label="双人暹罗猫小窝" className="pet-home">
+    <section ref={sectionRef} aria-label="双人暹罗猫小窝" className="pet-home">
       <div className={shopOpen ? 'pet-content is-shopping' : 'pet-content'} inert={!!sheet}>
         <div className="pet-scene" data-background={background}>
           <div className="pet-nav">

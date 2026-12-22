@@ -1,3 +1,5 @@
+import type { ChatMedia } from '../types/chatMedia';
+import type { ChatCursor, ChatQuery } from '../types/chatHistory';
 import type {
   ChatMessage,
   ChatSharePayload,
@@ -103,7 +105,7 @@ async function requestJson<T>(
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
   const bounded = pet || url.startsWith('/api/chat/') || !options.method || url.startsWith('/api/auth/');
-  const timeoutMs = url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
+  const timeoutMs = url === '/api/chat/media' ? 40000 : url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
@@ -288,6 +290,7 @@ export function unpairPartnerApi(
 
 export interface ChatMessagesResponse {
   messages: ChatMessage[];
+  page?: ChatCursor;
   partner: PartnerInfo;
   lastReadAt?: number;
   canPreviewDigest?: boolean;
@@ -331,10 +334,46 @@ export async function previewDailyApi(token?: string | null): Promise<DailyPrevi
   }
 }
 
-export function fetchChatMessagesApi(
-  token?: string | null,
+export async function fetchChatMessagesApi(
+  userId: string, partnerId: string, token: string | null, query: ChatQuery,
 ): Promise<ChatMessagesResponse> {
-  return requestJson<ChatMessagesResponse>('/api/chat', {}, token);
+  const fetchPage = (params: ChatQuery) => {
+    const search = new URLSearchParams({ partnerId });
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) search.set(key, String(value));
+    }
+    return requestJson<ChatMessagesResponse>('/api/chat?' + search, {
+      headers: { 'X-Ledger-User': userId },
+    }, token);
+  };
+  const result = await fetchPage(query);
+  // Large gaps span multiple bounded responses. Publish a contiguous range
+  // before freezing the unread divider or advancing either cursor.
+  const page = result.page;
+  while (page && (page.moreUnread || page.moreAfter)) {
+    const older = page.moreUnread;
+    const before = page.before ?? 0;
+    if (older && !before) throw new Error('聊天记录位置无效');
+    const next = await fetchPage(older
+      ? { before, readAt: Math.max(query.readAt ?? 0, result.lastReadAt ?? 0) }
+      : { after: page.after });
+    if (next.partner.id !== partnerId || !next.page ||
+        (older ? next.page.after !== before || (next.page.before ?? 0) >= before
+          : next.page.after <= page.after)) {
+      throw new Error('聊天记录已更新，请重试');
+    }
+    result.lastReadAt = Math.max(result.lastReadAt ?? 0, next.lastReadAt ?? 0);
+    if (older) {
+      result.messages.unshift(...next.messages);
+      page.before = next.page.before;
+      page.moreUnread = next.page.moreUnread;
+    } else {
+      result.messages.push(...next.messages);
+      page.after = next.page.after;
+      page.moreAfter = next.page.moreAfter;
+    }
+  }
+  return result;
 }
 
 export function fetchPetReplyApi(replyTo: string, partnerId: string, token?: string | null) {
@@ -343,8 +382,12 @@ export function fetchPetReplyApi(replyTo: string, partnerId: string, token?: str
     '/api/chat?' + query, {}, token);
 }
 
+export function chatMediaApi<T>(data: Record<string, unknown>, token?: string | null) {
+  return requestJson<T>('/api/chat/media', { method: 'POST', body: JSON.stringify(data) }, token);
+}
+
 export function sendChatMessageApi(
-  payload: { text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
+  payload: { quoteId?: string; quotePosition?: number; media?: Pick<ChatMedia, 'id' | 'kind'> & { letPetSee?: boolean }; text?: string; share?: ChatSharePayload | null; partnerId: string; audMode: boolean;
     timezoneOffset: number; sentAt: number; operationId?: string },
   token?: string | null,
 ) {
