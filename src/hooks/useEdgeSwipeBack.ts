@@ -88,9 +88,6 @@ export function useEdgeSwipeBack(
           if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
             frozenScrollers.push({ el: node, overflowY: node.style.overflowY });
             node.style.overflowY = 'hidden';
-            // Flush layout so WebKit terminates any in-flight native momentum immediately.
-            void node.offsetHeight;
-            node.scrollTop = node.scrollTop;
           }
         }
         node = node.parentElement;

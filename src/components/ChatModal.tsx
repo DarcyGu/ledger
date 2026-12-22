@@ -267,6 +267,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const edgeHitRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -1013,7 +1014,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const el = scrollRef.current;
-    if (!el) return;
+    const edgeHit = edgeHitRef.current;
+    if (!el || !edgeHit) return;
+    let edgeQuietTimer: number | null = null;
+    const exposeEdgeWhileScrolling = () => {
+      // Keep edge gestures outside the moving native scroller so iOS momentum cannot swallow swipe-back.
+      edgeHit.style.pointerEvents = 'auto';
+      if (edgeQuietTimer !== null) window.clearTimeout(edgeQuietTimer);
+      edgeQuietTimer = window.setTimeout(() => {
+        edgeHit.style.pointerEvents = 'none';
+        edgeQuietTimer = null;
+      }, 160);
+    };
 
     type DragState = {
       startX: number;
@@ -1065,6 +1077,14 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       if (el.style.overflowY === 'hidden') el.style.overflowY = '';
       clearForcePinTimers();
       cancelManualMomentum();
+      if (e.currentTarget === edgeHit) {
+        const top = el.scrollTop;
+        const overflow = el.style.overflowY;
+        el.style.overflowY = 'hidden';
+        void el.offsetHeight;
+        el.style.overflowY = overflow;
+        el.scrollTop = top;
+      }
       if (!loadingHistory.current) {
         historyGestureLockedRef.current = false;
       }
@@ -1219,6 +1239,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
     el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('scroll', exposeEdgeWhileScrolling, { passive: true });
+    edgeHit.addEventListener('touchstart', onTouchStart, { passive: true });
+    edgeHit.addEventListener('touchmove', onTouchMove, { passive: false });
+    edgeHit.addEventListener('touchend', onTouchEnd, { passive: true });
+    edgeHit.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
       cancelManualMomentum();
@@ -1230,6 +1255,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchCancel);
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('scroll', exposeEdgeWhileScrolling);
+      edgeHit.removeEventListener('touchstart', onTouchStart);
+      edgeHit.removeEventListener('touchmove', onTouchMove);
+      edgeHit.removeEventListener('touchend', onTouchEnd);
+      edgeHit.removeEventListener('touchcancel', onTouchCancel);
+      if (edgeQuietTimer !== null) window.clearTimeout(edgeQuietTimer);
+      edgeHit.style.pointerEvents = 'none';
     };
   }, [isOpen, clearForcePinTimers, cancelManualMomentum]);
 
@@ -1470,6 +1502,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
           {/* Messages Feed */}
           <div className="relative flex-1 min-h-0">
+            <div ref={edgeHitRef} aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 touch-none" />
             <div
               ref={scrollRef}
               data-chat-feed
