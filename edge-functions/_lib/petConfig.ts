@@ -15,6 +15,27 @@ export interface PetCatalogItem {
   category: PetCatalogCategory;
   slot: PetCatalogSlot;
   price: number;
+  enabled?: boolean;
+  imageUrl?: string;
+}
+
+const CUSTOM_ITEM_ID_RE = /^[a-z0-9_]{2,48}$/;
+const INTERNAL_ASSET_URL_RE = /^\/api\/pet\/asset\?id=[a-zA-Z0-9_-]{8,80}$/;
+
+export function sanitizePetImageUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return undefined;
+  if (INTERNAL_ASSET_URL_RE.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return undefined;
 }
 
 export interface PetLastAction {
@@ -115,14 +136,47 @@ export function ownsPetItem(pet: SharedPetState, item: PetCatalogItem): boolean 
   return item.price === 0 || pet.unlockedItems.includes(item.id);
 }
 
+export function buildPetCatalogLookup(
+  catalog?: readonly PetCatalogItem[],
+  includeBuiltInFallback = true,
+): Map<string, PetCatalogItem> {
+  const map = new Map<string, PetCatalogItem>();
+  if (includeBuiltInFallback) {
+    for (const item of PET_CATALOG) {
+      map.set(item.id, item);
+    }
+  }
+  if (catalog && catalog.length > 0) {
+    for (const item of catalog) {
+      map.set(item.id, item);
+    }
+  }
+  return map;
+}
+
 // Default items are implicit so older rooms and new rooms render identically.
-export function equippedPetItems(pet: SharedPetState): PetCatalogItem[] {
+export function equippedPetItems(
+  pet: SharedPetState,
+  catalog: readonly PetCatalogItem[] = PET_CATALOG,
+): PetCatalogItem[] {
+  const lookup = buildPetCatalogLookup(catalog, true);
   const slots = new Map<PetCatalogSlot, PetCatalogItem>();
-  for (const item of PET_CATALOG) {
-    if (item.price === 0) slots.set(item.slot, item);
+  const sourceList = catalog.length > 0 ? catalog : PET_CATALOG;
+  for (const item of sourceList) {
+    if (item.price === 0 && item.enabled !== false) {
+      slots.set(item.slot, item);
+    }
+  }
+  if (!slots.has('background')) {
+    const fallbackBg = lookup.get('bg_mint');
+    if (fallbackBg) slots.set('background', fallbackBg);
+  }
+  if (!slots.has('bed')) {
+    const fallbackBed = lookup.get('bed_wicker');
+    if (fallbackBed) slots.set('bed', fallbackBed);
   }
   for (const id of [...pet.equippedDecorations, ...pet.equippedAccessories]) {
-    const item = PET_CATALOG_MAP.get(id);
+    const item = lookup.get(id);
     if (item && ownsPetItem(pet, item)) slots.set(item.slot, item);
   }
   return [...slots.values()];
@@ -279,6 +333,7 @@ export function sanitizeSharedPetState(
   raw: unknown,
   _userIdA?: string,
   _userIdB?: string,
+  catalog?: readonly PetCatalogItem[],
 ): SharedPetState | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -337,10 +392,19 @@ export function sanitizeSharedPetState(
     }
   }
 
+  const catalogLookup = catalog ? buildPetCatalogLookup(catalog, true) : null;
+  const isKnownOrCustomItem = (id: unknown): id is string => {
+    if (typeof id !== 'string') return false;
+    if (catalogLookup) return catalogLookup.has(id);
+    return PET_CATALOG_MAP.has(id) || CUSTOM_ITEM_ID_RE.test(id);
+  };
+  const lookupItem = (id: string): PetCatalogItem | undefined =>
+    (catalogLookup ? catalogLookup.get(id) : PET_CATALOG_MAP.get(id));
+
   const unlockedSet = new Set<string>();
   if (Array.isArray(obj.unlockedItems)) {
     for (const id of obj.unlockedItems) {
-      if (typeof id === 'string' && PET_CATALOG_MAP.has(id)) {
+      if (isKnownOrCustomItem(id)) {
         unlockedSet.add(id);
       }
     }
@@ -349,41 +413,40 @@ export function sanitizeSharedPetState(
   const equippedAccessorySet = new Set<string>();
   if (Array.isArray(obj.equippedAccessories)) {
     for (const itemId of obj.equippedAccessories) {
-      if (
-        typeof itemId === 'string' &&
-        unlockedSet.has(itemId) &&
-        PET_CATALOG_MAP.get(itemId)?.category === 'accessory'
-      ) {
-        equippedAccessorySet.add(itemId);
+      if (typeof itemId === 'string' && unlockedSet.has(itemId)) {
+        const meta = lookupItem(itemId);
+        if (!meta || meta.category === 'accessory') {
+          equippedAccessorySet.add(itemId);
+        }
       }
     }
   } else if (
     typeof obj.equippedAccessory === 'string' &&
-    unlockedSet.has(obj.equippedAccessory) &&
-    PET_CATALOG_MAP.get(obj.equippedAccessory)?.category === 'accessory'
+    unlockedSet.has(obj.equippedAccessory)
   ) {
-    equippedAccessorySet.add(obj.equippedAccessory);
+    const meta = lookupItem(obj.equippedAccessory);
+    if (!meta || meta.category === 'accessory') {
+      equippedAccessorySet.add(obj.equippedAccessory);
+    }
   }
 
   const equippedDecorSet = new Set<string>();
   if (Array.isArray(obj.equippedDecorations)) {
     for (const itemId of obj.equippedDecorations) {
-      if (
-        typeof itemId === 'string' &&
-        unlockedSet.has(itemId) &&
-        PET_CATALOG_MAP.get(itemId)?.category !== 'accessory'
-      ) {
-        equippedDecorSet.add(itemId);
+      if (typeof itemId === 'string' && unlockedSet.has(itemId)) {
+        const meta = lookupItem(itemId);
+        if (!meta || meta.category !== 'accessory') {
+          equippedDecorSet.add(itemId);
+        }
       }
     }
   } else if (obj.equippedDecorations && typeof obj.equippedDecorations === 'object') {
     for (const itemId of Object.values(obj.equippedDecorations as Record<string, unknown>)) {
-      if (
-        typeof itemId === 'string' &&
-        unlockedSet.has(itemId) &&
-        PET_CATALOG_MAP.get(itemId)?.category !== 'accessory'
-      ) {
-        equippedDecorSet.add(itemId);
+      if (typeof itemId === 'string' && unlockedSet.has(itemId)) {
+        const meta = lookupItem(itemId);
+        if (!meta || meta.category !== 'accessory') {
+          equippedDecorSet.add(itemId);
+        }
       }
     }
   }

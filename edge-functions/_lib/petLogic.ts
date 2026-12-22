@@ -4,8 +4,10 @@ import {
   MAX_ACTION_HISTORY,
   MAX_DAILY_BUDGET_CNY,
   MIN_DAILY_BUDGET_CNY,
+  PET_CATALOG,
   PET_CATALOG_MAP,
   PET_CATEGORIES,
+  buildPetCatalogLookup,
   equippedPetItems,
   ownsPetItem,
   placePetItem,
@@ -14,6 +16,7 @@ import {
   isAllowedYesterdayKey,
   normalizePetName,
   parsePetBudget,
+  type PetCatalogItem,
   type PetCoinLedgerEntry,
   type PetLastAction,
   type SharedPetState,
@@ -380,6 +383,7 @@ export function applyUpdatePet(
   existingPet: SharedPetState | null,
   actor: PetActorInfo,
   params: { name?: unknown; itemId?: unknown; equip?: unknown },
+  catalog?: readonly PetCatalogItem[],
 ): PetMutationResult<{ coinEntry?: PetCoinLedgerEntry }> {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
@@ -406,14 +410,24 @@ export function applyUpdatePet(
   }
 
   if (typeof params.itemId === 'string') {
-    const item = PET_CATALOG_MAP.get(params.itemId.trim());
+    const itemId = params.itemId.trim();
+    const activeCatalog = catalog && catalog.length > 0 ? catalog : PET_CATALOG;
+    const activeMap = buildPetCatalogLookup(activeCatalog, false);
+    const catalogItem = activeMap.get(itemId);
+    const legacyFallback = !catalogItem && existingPet.unlockedItems.includes(itemId)
+      ? PET_CATALOG_MAP.get(itemId)
+      : undefined;
+    const item = catalogItem ?? legacyFallback;
     if (!item) {
       return { ok: false, status: 400, error: '未找到对应的装扮或家具' };
     }
 
-    const current = equippedPetItems(existingPet);
+    const current = equippedPetItems(existingPet, activeCatalog);
     const active = current.some(entry => entry.id === item.id);
     const buying = !ownsPetItem(existingPet, item);
+    if (buying && item.enabled === false) {
+      return { ok: false, status: 400, error: '该商品已下架' };
+    }
     const equip = typeof params.equip === 'boolean' ? params.equip : !active;
     if (!equip && buying) return { ok: false, status: 400, error: '尚未拥有这件商品' };
     if (active === equip || (!equip && item.price === 0)) {

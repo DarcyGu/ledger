@@ -382,7 +382,7 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
                 }`}
               >
                 <span className="w-8 h-8 rounded-md bg-[#222230] overflow-hidden flex items-center justify-center shrink-0">
-                  <PetArtwork id={item.id} className={item.category === 'background' ? 'w-full h-full object-cover' : 'w-7 h-7 object-contain'} />
+                  <PetArtwork id={item.id} imageUrl={item.imageUrl} className={item.category === 'background' ? 'w-full h-full object-cover' : 'w-7 h-7 object-contain'} />
                 </span>
                 <span className="text-xs whitespace-nowrap">{item.name}</span>
                 {modified && (
@@ -546,7 +546,7 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
                   opacity="0.96"
                 />
 
-                <PetAccessory id={activeItem.id} placement={currentPlacement} />
+                <PetAccessory id={activeItem.id} imageUrl={activeItem.imageUrl} placement={currentPlacement} />
 
                 {showGuides && (
                   <g pointerEvents="none">

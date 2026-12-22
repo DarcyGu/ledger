@@ -1,9 +1,11 @@
 import { useId, useRef, type CSSProperties } from 'react';
 import {
   DEFAULT_ACCESSORY_PLACEMENTS,
+  getDefaultPetPlacement,
   type PetAccessoryPlacement,
   type PetItemPlacement,
 } from '../../edge-functions/_lib/petPlacements';
+import { getCachedPetImageUrl } from '../hooks/usePetPlacements';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 
 declare const __PET_ARTWORK_VERSIONS__: Record<string, string> | undefined;
@@ -13,7 +15,9 @@ export const PET_ARTWORK_VERSIONS: Record<string, string> =
     ? __PET_ARTWORK_VERSIONS__
     : {};
 
-export function petArtworkUrl(id: string) {
+export function petArtworkUrl(id: string, customImageUrl?: string) {
+  const custom = customImageUrl ?? getCachedPetImageUrl(id);
+  if (custom) return custom;
   const version = PET_ARTWORK_VERSIONS[id];
   return version ? `/assets/pet/${id}.webp?v=${version}` : `/assets/pet/${id}.webp`;
 }
@@ -21,15 +25,17 @@ export function petArtworkUrl(id: string) {
 // The shop, room and cat share a single set of transparent cutouts.
 export function PetArtwork({
   id,
+  imageUrl,
   className,
   style,
 }: {
   id: string;
+  imageUrl?: string;
   className?: string;
   style?: CSSProperties;
 }) {
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const { src } = useCachedImageUrl(petArtworkUrl(id), { cache: 'pet', lazyRef: imgRef });
+  const { src } = useCachedImageUrl(petArtworkUrl(id, imageUrl), { cache: 'pet', lazyRef: imgRef });
   const mergedStyle = !src
     ? { ...style, visibility: 'hidden' as const }
     : style;
@@ -51,18 +57,21 @@ export function resolveAccessoryPlacement(
   placement?: PetItemPlacement | PetAccessoryPlacement,
 ): PetAccessoryPlacement | null {
   if (placement && placement.kind === 'accessory') return placement;
-  return DEFAULT_ACCESSORY_PLACEMENTS[id] ?? null;
+  if (DEFAULT_ACCESSORY_PLACEMENTS[id]) return DEFAULT_ACCESSORY_PLACEMENTS[id];
+  return getDefaultPetPlacement(id, 'accessory') as PetAccessoryPlacement;
 }
 
 export function PetAccessory({
   id,
+  imageUrl,
   placement,
 }: {
   id: string;
+  imageUrl?: string;
   placement?: PetItemPlacement | PetAccessoryPlacement;
 }) {
   const key = useId();
-  const { src } = useCachedImageUrl(petArtworkUrl(id), { cache: 'pet' });
+  const { src } = useCachedImageUrl(petArtworkUrl(id, imageUrl), { cache: 'pet' });
   const anchor = resolveAccessoryPlacement(id, placement);
   if (!anchor || !src) return null;
   const image = (

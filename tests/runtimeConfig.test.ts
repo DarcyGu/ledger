@@ -499,3 +499,101 @@ test('admin user management enforces auth, redacts hashes, manages disable/pair/
     globalThis.fetch = origFetch;
   }
 });
+
+test('pet asset upload validates magic bytes, serves immutable images, and preserves imageUrl/unlistedCatalog', async () => {
+  resetAdminMemoryStoreForTests();
+  const { clearPetAssetCacheForTests } = await import('../edge-functions/_lib/petAssets.ts');
+  clearPetAssetCacheForTests();
+  const { onRequestPost: uploadAssetPost } = await import('../edge-functions/api/admin/pet-assets.ts');
+  const { onRequestGet: assetGet } = await import('../edge-functions/api/pet/asset.ts');
+
+  const store = createConfigStore({});
+  const token = await createAdminSession(store, 'darcy');
+  const authHeader = { Authorization: `Bearer ${token}` };
+
+  // Reject unauthenticated upload
+  const unauthRes = await uploadAssetPost({
+    request: req('http://localhost/api/admin/pet-assets', {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }),
+    }),
+    env: {},
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // Reject fake PNG / SVG disguised payload
+  const badRes = await uploadAssetPost({
+    request: req('http://localhost/api/admin/pet-assets', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ dataUrl: 'data:image/png;base64,' + Buffer.from('<svg></svg>').toString('base64') }),
+    }),
+    env: {},
+  });
+  assert.equal(badRes.status, 400);
+
+  // Upload valid 1x1 PNG
+  const validPngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  ]);
+  const validDataUrl = `data:image/png;base64,${validPngBytes.toString('base64')}`;
+  const okRes = await uploadAssetPost({
+    request: req('http://localhost/api/admin/pet-assets', {
+      method: 'POST',
+      headers: authHeader,
+      body: JSON.stringify({ dataUrl: validDataUrl }),
+    }),
+    env: {},
+  });
+  assert.equal(okRes.status, 201);
+  const okBody = await okRes.json() as { id: string; url: string; mime: string; bytes: number };
+  assert.match(okBody.id, /^pa_[a-f0-9]{20}$/);
+  assert.equal(okBody.url, `/api/pet/asset?id=${okBody.id}`);
+  assert.equal(okBody.mime, 'image/png');
+  assert.equal(okBody.bytes, validPngBytes.length);
+
+  // Public serving endpoint returns exact binary with nosniff + immutable headers
+  const serveRes = await assetGet({
+    request: req(`http://localhost${okBody.url}`),
+    env: {},
+  });
+  assert.equal(serveRes.status, 200);
+  assert.equal(serveRes.headers.get('Content-Type'), 'image/png');
+  assert.equal(serveRes.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.match(serveRes.headers.get('Cache-Control') ?? '', /immutable/);
+  const servedBuf = Buffer.from(await serveRes.arrayBuffer());
+  assert.deepEqual(servedBuf, validPngBytes);
+
+  // Save catalog item referencing uploaded imageUrl and another unlisted item
+  const cfg = sanitizeRuntimeConfig({
+    pet: {
+      catalog: [
+        {
+          id: 'acc_custom_cap',
+          name: '定制鸭舌帽',
+          category: 'accessory',
+          slot: 'head',
+          price: 680,
+          enabled: true,
+          imageUrl: okBody.url,
+        },
+        {
+          id: 'acc_bad_url',
+          name: '保留条目但清除危险链接',
+          category: 'accessory',
+          slot: 'neck',
+          price: 100,
+          enabled: false,
+          imageUrl: 'javascript:alert(1)',
+        },
+      ],
+    },
+  });
+  const pub = getPublicRuntimeConfig(cfg);
+  assert.equal(pub.pet.catalog.length, 1);
+  assert.equal(pub.pet.catalog[0].imageUrl, okBody.url);
+  assert.equal(pub.pet.unlistedCatalog.length, 1);
+  assert.equal(pub.pet.unlistedCatalog[0].imageUrl, undefined);
+});

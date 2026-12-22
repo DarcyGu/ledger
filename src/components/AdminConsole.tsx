@@ -4,6 +4,8 @@ import {
   Check,
   Copy,
   Download,
+  ImagePlus,
+  Link2,
   LogOut,
   Plus,
   RotateCcw,
@@ -18,8 +20,10 @@ import type {
   RuntimeConfigSection,
   ThinkingLevel,
 } from '../../edge-functions/_lib/runtimeConfig';
+import { sanitizePetImageUrl } from '../../edge-functions/_lib/petConfig';
 import type { PetItemPlacement } from '../../edge-functions/_lib/petPlacements';
-import { setCachedPetPlacements } from '../hooks/usePetPlacements';
+import { setCachedPetCatalog, setCachedPetPlacements } from '../hooks/usePetPlacements';
+import { PetArtwork } from './PetArtwork';
 import { AdminPlacementEditor } from './AdminPlacementEditor';
 import { AdminUsersPanel } from './AdminUsersPanel';
 
@@ -110,6 +114,48 @@ function makeAuthHeaders(token: string | null): HeadersInit {
   };
 }
 
+const DEFAULT_SLOT_FOR_CATEGORY: Record<AdminPetCatalogItem['category'], AdminPetCatalogItem['slot']> = {
+  background: 'background',
+  bed: 'bed',
+  accessory: 'head',
+  toy: 'toy',
+  decor: 'right',
+};
+
+async function compressPetImageToDataUrl(file: File): Promise<string> {
+  if (!['image/png', 'image/webp', 'image/jpeg'].includes(file.type)) {
+    throw new Error('请选择 PNG、WebP 或 JPG 格式图片');
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('无法读取该图片'));
+      el.src = objectUrl;
+    });
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('浏览器不支持画布压缩');
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const webp = canvas.toDataURL('image/webp', 0.88);
+    if (webp.startsWith('data:image/webp;base64,')) {
+      return webp;
+    }
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export const AdminConsole: React.FC = () => {
   // Keep admin token strictly in React memory (never persisted to browser storage).
   const [token, setToken] = useState<string | null>(null);
@@ -149,6 +195,13 @@ export const AdminConsole: React.FC = () => {
   const [newItemCategory, setNewItemCategory] = useState<AdminPetCatalogItem['category']>('accessory');
   const [newItemSlot, setNewItemSlot] = useState<AdminPetCatalogItem['slot']>('head');
   const [newItemPrice, setNewItemPrice] = useState('500');
+  const [newItemImageUrl, setNewItemImageUrl] = useState('');
+  const [uploadingImageFor, setUploadingImageFor] = useState<string | null>(null);
+  const [editingUrlItemId, setEditingUrlItemId] = useState<string | null>(null);
+  const [editingUrlValue, setEditingUrlValue] = useState('');
+  const rowImageInputRef = useRef<HTMLInputElement | null>(null);
+  const rowImageTargetIdRef = useRef<string | null>(null);
+  const newItemImageInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedPlacementId, setSelectedPlacementId] = useState<string | null>(null);
 
   const showNotice = useCallback((kind: 'success' | 'error', text: string) => {
@@ -182,6 +235,7 @@ export const AdminConsole: React.FC = () => {
     setDraft(data.config);
     setBundleJson(JSON.stringify(data.bundle, null, 2));
     setCachedPetPlacements(data.config.pet.placements);
+    setCachedPetCatalog(data.config.pet.catalog);
     setDirty(false);
     return data;
   }, []);
@@ -324,6 +378,7 @@ export const AdminConsole: React.FC = () => {
       setDraft(data.config);
       if (data.bundle) setBundleJson(JSON.stringify(data.bundle, null, 2));
       setCachedPetPlacements(data.config.pet.placements);
+      setCachedPetCatalog(data.config.pet.catalog);
       setDirty(false);
       showNotice('success', `已保存（版本 ${data.config.version}），最多 30 秒内全端生效`);
     } catch {
@@ -355,6 +410,7 @@ export const AdminConsole: React.FC = () => {
       setDraft(data.config);
       if (data.bundle) setBundleJson(JSON.stringify(data.bundle, null, 2));
       setCachedPetPlacements(data.config.pet.placements);
+      setCachedPetCatalog(data.config.pet.catalog);
       setDirty(false);
       setConfirmResetAll(false);
       showNotice('success', section === 'all' ? '已恢复全部默认配置' : '已恢复该模块默认配置');
@@ -423,6 +479,7 @@ export const AdminConsole: React.FC = () => {
       setDraft(data.config);
       if (data.bundle) setBundleJson(JSON.stringify(data.bundle, null, 2));
       setCachedPetPlacements(data.config.pet.placements);
+      setCachedPetCatalog(data.config.pet.catalog);
       setImportText('');
       setDirty(false);
       showNotice('success', `配置导入成功（版本 ${data.config.version}）`);
@@ -468,6 +525,67 @@ export const AdminConsole: React.FC = () => {
     }
   };
 
+  const uploadPetAssetFile = async (file: File, targetKey: string): Promise<string | null> => {
+    if (!token) return null;
+    setUploadingImageFor(targetKey);
+    setNotice(null);
+    try {
+      const dataUrl = await compressPetImageToDataUrl(file);
+      const res = await fetch('/api/admin/pet-assets', {
+        method: 'POST',
+        headers: makeAuthHeaders(token),
+        body: JSON.stringify({ dataUrl }),
+      });
+      if (res.status === 401) {
+        setToken(null);
+        setDraft(null);
+        setAuthError('登录已过期，请重新登录');
+        return null;
+      }
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        showNotice('error', data.error || '图片上传失败');
+        return null;
+      }
+      return data.url;
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : '图片上传失败');
+      return null;
+    } finally {
+      setUploadingImageFor(null);
+    }
+  };
+
+  const handleRowImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = rowImageTargetIdRef.current;
+    e.target.value = '';
+    if (!file || !targetId) return;
+    const uploadedUrl = await uploadPetAssetFile(file, targetId);
+    if (!uploadedUrl) return;
+    updateDraft((prev) => ({
+      ...prev,
+      pet: {
+        ...prev.pet,
+        catalog: prev.pet.catalog.map((it) =>
+          it.id === targetId ? { ...it, imageUrl: uploadedUrl } : it,
+        ),
+      },
+    }));
+    showNotice('success', '图片已上传，记得点右上角「保存更改」生效');
+  };
+
+  const handleNewItemImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const uploadedUrl = await uploadPetAssetFile(file, '__new__');
+    if (uploadedUrl) {
+      setNewItemImageUrl(uploadedUrl);
+      showNotice('success', '新物品图片已上传，填写名称后点击「添加物品」即可');
+    }
+  };
+
   const handleAddCatalogItem = () => {
     const id = newItemId.trim().toLowerCase();
     const name = newItemName.trim();
@@ -483,6 +601,15 @@ export const AdminConsole: React.FC = () => {
       showNotice('error', '该物品 ID 已存在');
       return;
     }
+    const trimmedUrl = newItemImageUrl.trim();
+    let cleanImageUrl: string | undefined;
+    if (trimmedUrl) {
+      cleanImageUrl = sanitizePetImageUrl(trimmedUrl);
+      if (!cleanImageUrl) {
+        showNotice('error', '图片链接需为上传生成的地址或 https:// 开头链接');
+        return;
+      }
+    }
     const price = Math.max(0, Math.round(Number(newItemPrice) || 0));
     updateDraft((prev) => ({
       ...prev,
@@ -490,13 +617,24 @@ export const AdminConsole: React.FC = () => {
         ...prev.pet,
         catalog: [
           ...prev.pet.catalog,
-          { id, name, category: newItemCategory, slot: newItemSlot, price, enabled: true },
+          {
+            id,
+            name,
+            category: newItemCategory,
+            slot: newItemSlot,
+            price,
+            enabled: true,
+            ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
+          },
         ],
       },
     }));
     setNewItemId('');
     setNewItemName('');
     setNewItemPrice('500');
+    setNewItemImageUrl('');
+    setSelectedPlacementId(id);
+    showNotice('success', `已添加「${name}」，可点「调位置」调整大小坐标后保存`);
   };
 
   if (loading) {
@@ -973,28 +1111,57 @@ export const AdminConsole: React.FC = () => {
               </section>
 
               <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl overflow-hidden">
+                <input
+                  ref={rowImageInputRef}
+                  type="file"
+                  accept="image/png,image/webp,image/jpeg"
+                  className="hidden"
+                  onChange={handleRowImageSelected}
+                />
+                <input
+                  ref={newItemImageInputRef}
+                  type="file"
+                  accept="image/png,image/webp,image/jpeg"
+                  className="hidden"
+                  onChange={handleNewItemImageSelected}
+                />
+
                 <div className="p-6 pb-4">
                   <h2 className="text-base font-semibold">商店物品目录</h2>
-                  <p className="text-xs text-slate-400 mt-1">可直接修改名称、价格和上下架状态（当前共 {draft.pet.catalog.length} 件）。</p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    可随时上传图片新增物品、点击「上架/下架」开关控制商店是否售卖（已购买玩家仍可在「已拥有」中使用），当前共 {draft.pet.catalog.length} 件。
+                  </p>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-y border-[#2b2b3a] text-xs text-slate-400 text-left">
-                        <th className="py-2.5 px-4 font-medium">ID</th>
+                        <th className="py-2.5 px-4 font-medium">素材 / ID</th>
                         <th className="py-2.5 px-4 font-medium">名称</th>
                         <th className="py-2.5 px-4 font-medium">分类</th>
                         <th className="py-2.5 px-4 font-medium">槽位</th>
                         <th className="py-2.5 px-4 font-medium text-right">价格(金币)</th>
-                        <th className="py-2.5 px-4 font-medium text-center">上架</th>
+                        <th className="py-2.5 px-4 font-medium text-center">图片</th>
+                        <th className="py-2.5 px-4 font-medium text-center">上架状态</th>
                         <th className="py-2.5 px-4 font-medium text-right">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#2b2b3a]">
                       {draft.pet.catalog.map((item, idx) => (
-                        <tr key={item.id} className="hover:bg-[#222230]/50">
-                          <td className="py-2 px-4 font-mono text-xs text-slate-400 whitespace-nowrap">{item.id}</td>
+                        <tr key={item.id} className={`hover:bg-[#222230]/50 ${!item.enabled ? 'opacity-70' : ''}`}>
+                          <td className="py-2 px-4 whitespace-nowrap">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-9 h-9 rounded-lg bg-[#14141b] border border-[#2b2b3a] overflow-hidden flex items-center justify-center shrink-0">
+                                <PetArtwork
+                                  id={item.id}
+                                  imageUrl={item.imageUrl}
+                                  className={item.category === 'background' ? 'w-full h-full object-cover' : 'w-8 h-8 object-contain'}
+                                />
+                              </span>
+                              <span className="font-mono text-xs text-slate-400">{item.id}</span>
+                            </div>
+                          </td>
                           <td className="py-2 px-4">
                             <input
                               type="text"
@@ -1026,9 +1193,103 @@ export const AdminConsole: React.FC = () => {
                               className="w-20 px-2 py-1 rounded bg-[#14141b] border border-[#2b2b3a] text-xs font-mono tabular-nums text-right text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
                             />
                           </td>
-                          <td className="py-2 px-4 text-center">
+                          <td className="py-2 px-4 text-center whitespace-nowrap">
+                            {editingUrlItemId === item.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={editingUrlValue}
+                                  onChange={(e) => setEditingUrlValue(e.target.value)}
+                                  placeholder="https://... 或留空恢复默认"
+                                  className="w-40 px-2 py-1 rounded bg-[#14141b] border border-emerald-500 text-xs text-[#fbfbfa] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const raw = editingUrlValue.trim();
+                                    const sanitized = raw ? sanitizePetImageUrl(raw) : undefined;
+                                    if (raw && !sanitized) {
+                                      showNotice('error', '外链需为 https:// 开头的图片地址');
+                                      return;
+                                    }
+                                    updateDraft((p) => ({
+                                      ...p,
+                                      pet: {
+                                        ...p.pet,
+                                        catalog: p.pet.catalog.map((it, i) => {
+                                          if (i !== idx) return it;
+                                          const { imageUrl: _removed, ...rest } = it;
+                                          return sanitized ? { ...rest, imageUrl: sanitized } : rest;
+                                        }),
+                                      },
+                                    }));
+                                    setEditingUrlItemId(null);
+                                  }}
+                                  className="px-2 py-1 rounded bg-emerald-500/20 text-emerald-300 text-xs"
+                                >
+                                  确定
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingUrlItemId(null)}
+                                  className="px-1.5 py-1 text-xs text-slate-400 hover:text-slate-200"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={uploadingImageFor === item.id}
+                                  onClick={() => {
+                                    rowImageTargetIdRef.current = item.id;
+                                    rowImageInputRef.current?.click();
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#2b2b3a] bg-[#14141b] hover:border-emerald-500/50 text-xs text-slate-200 disabled:opacity-50"
+                                >
+                                  <ImagePlus className="w-3 h-3 text-emerald-400" />
+                                  <span>{uploadingImageFor === item.id ? '上传中…' : item.imageUrl ? '换图' : '上传图'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title="填写外部 https 图片链接"
+                                  onClick={() => {
+                                    setEditingUrlItemId(item.id);
+                                    setEditingUrlValue(item.imageUrl ?? '');
+                                  }}
+                                  className="p-1 rounded border border-[#2b2b3a] bg-[#14141b] text-slate-400 hover:text-slate-200"
+                                >
+                                  <Link2 className="w-3 h-3" />
+                                </button>
+                                {item.imageUrl && (
+                                  <button
+                                    type="button"
+                                    title="清除自定义图片（恢复默认图）"
+                                    onClick={() => updateDraft((p) => ({
+                                      ...p,
+                                      pet: {
+                                        ...p.pet,
+                                        catalog: p.pet.catalog.map((it, i) => {
+                                          if (i !== idx) return it;
+                                          const { imageUrl: _removed, ...rest } = it;
+                                          return rest;
+                                        }),
+                                      },
+                                    }))}
+                                    className="p-1 rounded border border-[#2b2b3a] bg-[#14141b] text-slate-400 hover:text-amber-300"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 px-4 text-center whitespace-nowrap">
                             <button
                               type="button"
+                              role="switch"
+                              aria-checked={item.enabled}
                               onClick={() => updateDraft((p) => ({
                                 ...p,
                                 pet: {
@@ -1036,11 +1297,18 @@ export const AdminConsole: React.FC = () => {
                                   catalog: p.pet.catalog.map((it, i) => (i === idx ? { ...it, enabled: !it.enabled } : it)),
                                 },
                               }))}
-                              className={`text-xs font-medium whitespace-nowrap ${
-                                item.enabled ? 'text-emerald-400' : 'text-slate-500'
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors ${
+                                item.enabled
+                                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                  : 'border-[#333344] bg-[#14141b] text-slate-400 hover:text-slate-200 hover:border-slate-500'
                               }`}
                             >
-                              {item.enabled ? '已上架' : '已下架'}
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  item.enabled ? 'bg-emerald-400' : 'bg-slate-500'
+                                }`}
+                              />
+                              <span>{item.enabled ? '已上架' : '已下架'}</span>
                             </button>
                           </td>
                           <td className="py-2 px-4 text-right whitespace-nowrap">
@@ -1057,6 +1325,7 @@ export const AdminConsole: React.FC = () => {
                             </button>
                             <button
                               type="button"
+                              title="永久删除条目（只想暂时不卖请点左侧「已上架」切换为下架）"
                               aria-label={`删除 ${item.name}`}
                               onClick={() => updateDraft((p) => {
                                 const nextPlacements = { ...p.pet.placements };
@@ -1081,69 +1350,102 @@ export const AdminConsole: React.FC = () => {
                   </table>
                 </div>
 
-                <div className="p-4 border-t border-[#2b2b3a] flex flex-wrap items-end gap-3 bg-[#181822]">
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-slate-400">新物品 ID</label>
-                    <input
-                      type="text"
-                      value={newItemId}
-                      onChange={(e) => setNewItemId(e.target.value)}
-                      placeholder="acc_hat_new"
-                      className="w-32 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs font-mono text-[#fbfbfa]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-slate-400">名称</label>
-                    <input
-                      type="text"
-                      value={newItemName}
-                      onChange={(e) => setNewItemName(e.target.value)}
-                      placeholder="毛线帽"
-                      className="w-28 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-slate-400">分类</label>
-                    <select
-                      value={newItemCategory}
-                      onChange={(e) => setNewItemCategory(e.target.value as AdminPetCatalogItem['category'])}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
+                <div className="p-4 border-t border-[#2b2b3a] space-y-3 bg-[#181822]">
+                  <div className="text-xs font-medium text-slate-300">添加新物品（免重新打包，上传透明底 PNG/WebP 即可上架）</div>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-slate-400">新物品 ID</label>
+                      <input
+                        type="text"
+                        value={newItemId}
+                        onChange={(e) => setNewItemId(e.target.value)}
+                        placeholder="acc_hat_new"
+                        className="w-32 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs font-mono text-[#fbfbfa]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-slate-400">名称</label>
+                      <input
+                        type="text"
+                        value={newItemName}
+                        onChange={(e) => setNewItemName(e.target.value)}
+                        placeholder="毛线帽"
+                        className="w-28 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-slate-400">分类</label>
+                      <select
+                        value={newItemCategory}
+                        onChange={(e) => {
+                          const cat = e.target.value as AdminPetCatalogItem['category'];
+                          setNewItemCategory(cat);
+                          setNewItemSlot(DEFAULT_SLOT_FOR_CATEGORY[cat]);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
+                      >
+                        {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>{v}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-slate-400">槽位</label>
+                      <select
+                        value={newItemSlot}
+                        onChange={(e) => setNewItemSlot(e.target.value as AdminPetCatalogItem['slot'])}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
+                      >
+                        {SLOT_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-slate-400">价格</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={newItemPrice}
+                        onChange={(e) => setNewItemPrice(e.target.value)}
+                        className="w-20 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs font-mono tabular-nums text-[#fbfbfa]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-slate-400">素材图片（上传或填 https 链接）</label>
+                      <div className="flex items-center gap-2">
+                        {newItemImageUrl && (
+                          <span className="w-8 h-8 rounded-md bg-[#14141b] border border-[#2b2b3a] overflow-hidden flex items-center justify-center shrink-0">
+                            <img src={newItemImageUrl} alt="" className="w-full h-full object-contain" />
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={uploadingImageFor === '__new__'}
+                          onClick={() => newItemImageInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#2b2b3a] bg-[#14141b] hover:border-emerald-500/50 text-xs text-slate-200 whitespace-nowrap disabled:opacity-50"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>{uploadingImageFor === '__new__' ? '上传中…' : '选择图片'}</span>
+                        </button>
+                        <input
+                          type="text"
+                          value={newItemImageUrl}
+                          onChange={(e) => setNewItemImageUrl(e.target.value)}
+                          placeholder="/api/pet/asset?... 或 https://..."
+                          className="w-44 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddCatalogItem}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-xs font-medium text-white whitespace-nowrap shrink-0"
                     >
-                      {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                        <option key={k} value={k}>{v}</option>
-                      ))}
-                    </select>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>添加物品</span>
+                    </button>
                   </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-slate-400">槽位</label>
-                    <select
-                      value={newItemSlot}
-                      onChange={(e) => setNewItemSlot(e.target.value as AdminPetCatalogItem['slot'])}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs text-[#fbfbfa]"
-                    >
-                      {SLOT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] text-slate-400">价格</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={newItemPrice}
-                      onChange={(e) => setNewItemPrice(e.target.value)}
-                      className="w-20 px-2.5 py-1.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs font-mono tabular-nums text-[#fbfbfa]"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleAddCatalogItem}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2b2b3a] hover:border-emerald-500/50 text-xs text-[#fbfbfa] whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>添加物品</span>
-                  </button>
                 </div>
               </section>
             </div>

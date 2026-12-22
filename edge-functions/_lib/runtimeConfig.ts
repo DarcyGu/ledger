@@ -8,6 +8,7 @@ import {
   MAX_PET_NAME_LENGTH,
   MIN_DAILY_BUDGET_CNY,
   PET_CATALOG,
+  sanitizePetImageUrl,
   type PetCatalogCategory,
   type PetCatalogItem,
   type PetCatalogSlot,
@@ -171,6 +172,7 @@ function sanitizeCatalog(raw: unknown, fallback: AdminPetCatalogItem[]): AdminPe
     const slot = obj.slot as PetCatalogSlot;
     if (!ITEM_ID_RE.test(id) || seen.has(id) || !name) continue;
     if (!VALID_CATEGORIES.has(category) || !VALID_SLOTS.has(slot)) continue;
+    const imageUrl = sanitizePetImageUrl(obj.imageUrl);
     seen.add(id);
     out.push({
       id,
@@ -179,6 +181,7 @@ function sanitizeCatalog(raw: unknown, fallback: AdminPetCatalogItem[]): AdminPe
       slot,
       price: clampInt(obj.price, 0, 0, 999999),
       enabled: obj.enabled !== false,
+      ...(imageUrl ? { imageUrl } : {}),
     });
     if (out.length >= 100) break;
   }
@@ -313,6 +316,7 @@ export function getPublicRuntimeConfig(config: RuntimeConfig) {
       expIncrementPerLevel: config.pet.expIncrementPerLevel,
       maxPetNameLength: config.pet.maxPetNameLength,
       catalog: config.pet.catalog.filter((item) => item.enabled),
+      unlistedCatalog: config.pet.catalog.filter((item) => !item.enabled),
       placements: clonePetPlacementsMap(config.pet.placements),
     },
   };

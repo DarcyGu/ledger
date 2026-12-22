@@ -25,6 +25,7 @@ import {
 import { getExpenseCnyAmount } from '../utils/currency';
 import { addDaysToKey, formatChineseShortDate, formatCurrency } from '../utils/date';
 import { isNoSpendExpense } from '../utils/streak';
+import { usePetCatalog } from '../hooks/usePetPlacements';
 import { useToast } from './BottomToast';
 import { PetShop, Coin } from './PetShop';
 import { SiameseCatScene } from './SiameseCatScene';
@@ -165,7 +166,8 @@ export const PetPage: React.FC<PetPageProps> = ({
     [pet?.exp],
   );
 
-  const equipped = useMemo(() => pet ? equippedPetItems(pet) : [], [pet]);
+  const catalog = usePetCatalog();
+  const equipped = useMemo(() => (pet ? equippedPetItems(pet, catalog) : []), [pet, catalog]);
   const ready = !!pet && partnerBudget !== null;
   const shopOpen = shopping && ready;
   const sceneItems = shopOpen && preview ? placePetItem(equipped, preview, true) : equipped;
@@ -460,7 +462,7 @@ export const PetPage: React.FC<PetPageProps> = ({
           ))}
         </div>
         {shopOpen && pet && (
-          <PetShop pet={pet} equipped={equipped} preview={preview} busy={busy}
+          <PetShop pet={pet} catalog={catalog} equipped={equipped} preview={preview} busy={busy}
             onPreview={item => { clearToast(); setPreview(item); }}
             onPurchase={() => openSheet('purchase')} onEquip={applyItem} />
         )}

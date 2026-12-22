@@ -7,6 +7,7 @@ import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
   MAX_COIN_LEDGER_PAGE_SIZE,
   sanitizeSharedPetState,
+  type PetCatalogItem,
   type PetCoinLedgerEntry,
   type SharedPetState,
 } from '../edge-functions/_lib/petConfig.ts';
@@ -207,6 +208,7 @@ export interface LedgerDatabase {
   updatePet(
     user: { id: string; username: string },
     params: { name?: unknown; itemId?: unknown; equip?: unknown },
+    catalog?: readonly PetCatalogItem[],
   ): Promise<
     { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
   >;
@@ -860,6 +862,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
   async updatePet(
     user: { id: string; username: string },
     params: { name?: unknown; itemId?: unknown; equip?: unknown },
+    catalog?: readonly PetCatalogItem[],
   ): Promise<
     { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
   > {
@@ -869,7 +872,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     }
     const key = this.petPairKey(user.id, partner.id);
     const existing = this.petRooms.get(key) ?? null;
-    const result = applyUpdatePet(existing, user, params);
+    const result = applyUpdatePet(existing, user, params, catalog);
     if (!result.ok) return result;
     this.savePet(key, result.pet, result.coinEntry);
     return { ok: true, pet: result.pet, partner };

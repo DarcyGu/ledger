@@ -63,20 +63,23 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
     return () => window.clearTimeout(timer);
   }, [reaction]);
 
-  const itemAt = (slot: PetCatalogItem['slot']) => items.find(item => item.slot === slot)?.id;
-  const background = itemAt('background') ?? 'bg_mint';
-  const bed = itemAt('bed') ?? 'bed_wicker';
+  const itemAt = (slot: PetCatalogItem['slot']) => items.find(item => item.slot === slot);
+  const bgItem = itemAt('background');
+  const bedItem = itemAt('bed');
+  const background = bgItem?.id ?? 'bg_mint';
+  const bed = bedItem?.id ?? 'bed_wicker';
   const accessories = items.filter(item => item.category === 'accessory');
   // Only the viewer's right ear is tucked under the Santa hat.
-  const portraitTop = itemAt('head') === 'acc_santa_hat'
+  const portraitTop = itemAt('head')?.id === 'acc_santa_hat'
     ? 'M0 0H252V68Q330 62 391 108L427 165H512'
     : 'M0 0H512';
-  const toy = itemAt('toy');
+  const toyItem = itemAt('toy');
+  const toy = toyItem?.id;
   const furniture = (['window', 'left', 'right'] as const).map(slot => {
-    const id = itemAt(slot);
-    return id && (
-      <div key={slot} className={`room-object room-${slot}`} data-art={id} style={getPropStyle(id, placements)}>
-        <PetArtwork id={id} />
+    const item = itemAt(slot);
+    return item && (
+      <div key={slot} className={`room-object room-${slot}`} data-art={item.id} style={getPropStyle(item.id, placements)}>
+        <PetArtwork id={item.id} imageUrl={item.imageUrl} />
       </div>
     );
   });
@@ -92,12 +95,14 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
     <div className="pet-room">
       <PetArtwork
         id={background}
+        imageUrl={bgItem?.imageUrl}
         className="room-panorama"
         style={getBackgroundStyle(background, placements)}
       />
       {furniture}
       <PetArtwork
         id={bed}
+        imageUrl={bedItem?.imageUrl}
         className="room-bed"
         style={getBedStyle(bed, placements)}
       />
@@ -170,7 +175,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
                 />
               )}
               {accessories.map(item => (
-                <PetAccessory key={item.slot} id={item.id} placement={placements[item.id]} />
+                <PetAccessory key={item.slot} id={item.id} imageUrl={item.imageUrl} placement={placements[item.id]} />
               ))}
             </svg>
           </motion.g>
@@ -195,7 +200,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
           )}
         </svg>
       </button>
-      {toy && <PetArtwork id={toy} className="room-toy" style={getPropStyle(toy, placements)} />}
+      {toy && <PetArtwork id={toy} imageUrl={toyItem?.imageUrl} className="room-toy" style={getPropStyle(toy, placements)} />}
     </div>
   );
 };

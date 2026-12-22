@@ -8,6 +8,7 @@ import { PetArtwork } from './PetArtwork';
 
 interface PetShopProps {
   pet: SharedPetState;
+  catalog?: PetCatalogItem[];
   equipped: PetCatalogItem[];
   preview: PetCatalogItem | null;
   busy: boolean;
@@ -22,12 +23,13 @@ export function Coin() {
 
 const categories = Object.keys(PET_CATEGORIES) as PetCatalogCategory[];
 
-export function PetShop({ pet, equipped, preview, busy, onPreview, onEquip, onPurchase }: PetShopProps) {
+export function PetShop({ pet, catalog = PET_CATALOG, equipped, preview, busy, onPreview, onEquip, onPurchase }: PetShopProps) {
   const [ownedOnly, setOwnedOnly] = useState(false);
   const [category, setCategory] = useState<PetCatalogCategory>('background');
   const [lastItemId, setLastItemId] = useState<string>();
-  const visible = PET_CATALOG.filter(item =>
-    item.category === category && (!ownedOnly || ownsPetItem(pet, item)));
+  const visible = catalog.filter(item =>
+    item.category === category
+    && (ownedOnly ? ownsPetItem(pet, item) : item.enabled !== false));
   const isActive = (item: PetCatalogItem) => equipped.some(active => active.id === item.id);
   // Keep the action on the same item after a purchase or removal. Several
   // pieces of furniture or accessories can be in use at the same time.
@@ -66,7 +68,7 @@ export function PetShop({ pet, equipped, preview, busy, onPreview, onEquip, onPu
               <button type="button" className="shop-tile" key={item.id} disabled={busy}
                 aria-pressed={item.id === selected?.id} onClick={() => onPreview(item)}>
                 <span className="shop-picture" data-category={category}>
-                  <PetArtwork id={item.id} className={category === 'background' ? 'room-panorama' : undefined} />
+                  <PetArtwork id={item.id} imageUrl={item.imageUrl} className={category === 'background' ? 'room-panorama' : undefined} />
                   {item.id === selected?.id && <span className="shop-check"><Check size={13} strokeWidth={3} /></span>}
                 </span>
                 <span className="shop-name">{item.name}</span>

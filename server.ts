@@ -89,6 +89,9 @@ import {
   onRequestPatch as adminUserPatch,
 } from './edge-functions/api/admin/users/[id].ts';
 import { onRequestGet as publicConfigGet } from './edge-functions/api/config/public.ts';
+import { onRequestPost as adminPetAssetsPost } from './edge-functions/api/admin/pet-assets.ts';
+import { onRequestGet as petAssetGet } from './edge-functions/api/pet/asset.ts';
+import { getRuntimeConfig } from './edge-functions/_lib/runtimeConfigStore.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -363,7 +366,7 @@ async function startServer() {
 
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '1536kb' }));
 
   // Health endpoint (non-sensitive mode indicator only)
   app.get('/api/health', (_req, res) => {
@@ -374,9 +377,12 @@ async function startServer() {
     });
   });
 
-  // Public runtime config (non-sensitive parameters only)
+  // Public runtime config and uploaded pet assets
   app.get('/api/config/public', (req, res) => {
     void runEdgeHandler(req, res, publicConfigGet);
+  });
+  app.get('/api/pet/asset', (req, res) => {
+    void runEdgeHandler(req, res, petAssetGet);
   });
 
   // Admin Console APIs (always available in both Redis and local dev mode)
@@ -418,6 +424,9 @@ async function startServer() {
   });
   app.delete('/api/admin/users/:id', (req, res) => {
     void runEdgeHandler(req, res, adminUserDelete, { id: req.params.id });
+  });
+  app.post('/api/admin/pet-assets', (req, res) => {
+    void runEdgeHandler(req, res, adminPetAssetsPost);
   });
 
   // Real-time AUD -> CNY exchange rate proxy
@@ -1257,9 +1266,11 @@ async function startServer() {
     }
     try {
       const body = req.body as Record<string, unknown> | undefined;
+      const runtime = await getRuntimeConfig();
       const result = await db.updatePet(
         { id: req.authUser!.id, username: req.authUser!.username },
         { name: body?.name, itemId: body?.itemId, equip: body?.equip },
+        runtime.pet.catalog,
       );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });

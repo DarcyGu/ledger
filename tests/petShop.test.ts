@@ -164,3 +164,65 @@ test('cloud purchases submit the original room and receipt together and surface 
   assert.equal(JSON.parse(String(write[12])).coins, 0);
   assert.equal(JSON.parse(String(write[13])).delta, -250);
 });
+
+test('dynamic catalog items and enabled/disabled listing work without rebuilds', () => {
+  const dynamicCatalog = [
+    ...PET_CATALOG.map(item => ({ ...item, enabled: true })),
+    {
+      id: 'acc_wizard_hat',
+      name: '巫师帽',
+      category: 'accessory' as const,
+      slot: 'head' as const,
+      price: 420,
+      enabled: true,
+      imageUrl: '/api/pet/asset?id=pa_0123456789abcdef0123',
+    },
+    {
+      id: 'toy_retired',
+      name: '绝版小铃铛',
+      category: 'toy' as const,
+      slot: 'toy' as const,
+      price: 300,
+      enabled: false,
+    },
+  ];
+
+  const initial = room(1000);
+  // Buying a newly added custom item succeeds
+  const bought = applyUpdatePet(initial, owner, { itemId: 'acc_wizard_hat', equip: true }, dynamicCatalog);
+  assert.equal(bought.ok, true);
+  if (!bought.ok) return;
+  assert.equal(bought.pet.coins, 580);
+  assert.ok(bought.pet.unlockedItems.includes('acc_wizard_hat'));
+  assert.equal(bought.coinEntry?.delta, -420);
+
+  // Fast-path sanitizeSharedPetState without explicit catalog (e.g., bootstrap) preserves custom IDs
+  const reloadedFast = sanitizeSharedPetState(JSON.parse(JSON.stringify(bought.pet)));
+  assert.ok(reloadedFast);
+  assert.ok(reloadedFast.unlockedItems.includes('acc_wizard_hat'));
+  assert.ok(reloadedFast.equippedAccessories.includes('acc_wizard_hat'));
+
+  // Active equippedPetItems resolves custom imageUrl
+  const worn = equippedPetItems(reloadedFast, dynamicCatalog);
+  const wizardWorn = worn.find(i => i.id === 'acc_wizard_hat');
+  assert.equal(wizardWorn?.imageUrl, '/api/pet/asset?id=pa_0123456789abcdef0123');
+
+  // Cannot buy unlisted (enabled: false) item when not owned
+  const blockedBuy = applyUpdatePet(bought.pet, partner, { itemId: 'toy_retired', equip: true }, dynamicCatalog);
+  assert.equal(blockedBuy.ok, false);
+  if (!blockedBuy.ok) {
+    assert.equal(blockedBuy.status, 400);
+  }
+
+  // Unlisting an already-owned item still lets owners unequip/re-equip it
+  const catalogAfterUnlist = dynamicCatalog.map(it =>
+    it.id === 'acc_wizard_hat' ? { ...it, enabled: false } : it,
+  );
+  const unequipOwned = applyUpdatePet(bought.pet, partner, { itemId: 'acc_wizard_hat', equip: false }, catalogAfterUnlist);
+  assert.equal(unequipOwned.ok, true);
+  if (unequipOwned.ok) {
+    assert.equal(unequipOwned.pet.equippedAccessories.includes('acc_wizard_hat'), false);
+    const reequipOwned = applyUpdatePet(unequipOwned.pet, owner, { itemId: 'acc_wizard_hat', equip: true }, catalogAfterUnlist);
+    assert.equal(reequipOwned.ok, true);
+  }
+});
