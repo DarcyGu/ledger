@@ -47,7 +47,6 @@ export function parseMedia(input: unknown): ChatMedia | null {
   if (kind === 'voice' && mime.startsWith('audio/') && m.seconds && Number.isInteger(m.seconds)
       && m.seconds >= 1 && m.seconds <= MAX_VOICE_SECONDS) return { id, kind, mime, seconds: m.seconds };
   if ((kind !== 'photo' && kind !== 'sticker') || !mime.startsWith('image/')) return null;
-  if (mime === 'image/gif' && kind !== 'sticker') return null;
   if (![m.width, m.height].every(n => n && Number.isInteger(n) && n > 0 && n <= 4096)) return null;
   return { id, kind, mime, width: m.width, height: m.height, thumbnail: kind === 'photo' || mime === 'image/gif' };
 }
@@ -98,6 +97,7 @@ export async function readBlob(store: MediaStore, owner: string, media: ChatMedi
   if (mime === 'image/gif' && !expected) {
     let gif;
     try { gif = openGif(bytes); } catch { throw Error('media_format'); }
+    if (gif.byteLength !== bytes.length) throw Error('media_format');
     if (gif.width !== media.width || gif.height !== media.height) throw Error('media_dimensions');
   }
   const hash = await crypto.subtle.digest('SHA-256', bytes);

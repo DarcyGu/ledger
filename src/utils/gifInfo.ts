@@ -4,7 +4,7 @@ import { GifReader } from 'omggif';
 // Both the sticker editor and the upload endpoint enforce the same animation budget.
 export function openGif(bytes: Uint8Array) {
   const invalid = () => Error('GIF 文件损坏或格式不支持，请换一张');
-  if (bytes.length < 20 || bytes.at(-1) !== 0x3b) throw invalid();
+  if (bytes.length < 20) throw invalid();
   let gif: GifReader;
   try { gif = new GifReader(bytes); } catch { throw invalid(); }
   const { width, height } = gif;
@@ -19,5 +19,15 @@ export function openGif(bytes: Uint8Array) {
     if (!f.width || !f.height || f.x + f.width > width || f.y + f.height > height ||
         !f.palette_size || f.disposal > 3 || f.data_length < 4 || codeSize < 2 || codeSize > 8) throw invalid();
   }
-  return gif;
+  // Some messengers append metadata after the GIF trailer. Locate it at a
+  // block boundary, since compressed pixels and comments can also contain 0x3b.
+  const last = gif.frameInfo(count - 1);
+  let end = last.data_offset + last.data_length;
+  while (bytes[end] === 0x21) {
+    end += 2; // extension introducer and label
+    while (bytes[end]) end += 1 + bytes[end];
+    end++; // zero-length block
+  }
+  if (bytes[end] !== 0x3b) throw invalid();
+  return Object.assign(gif, { byteLength: end + 1 });
 }

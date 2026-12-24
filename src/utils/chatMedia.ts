@@ -26,7 +26,7 @@ export async function decodePhoto(file: File) {
 export type CropRect = { left: number; top: number; right: number; bottom: number };
 
 // Some photo pickers omit the MIME type. Identify GIFs before canvas can flatten them.
-export async function previewGifSticker(file: File): Promise<OutgoingMedia | null> {
+export async function previewGif(file: File, kind: 'photo' | 'sticker'): Promise<OutgoingMedia | null> {
   const header = await file.slice(0, 6).text();
   if (!/^GIF8[79]a$/.test(header)) {
     if (file.type === 'image/gif' || /\.gif$/i.test(file.name)) throw Error('无法读取 GIF，请选择原始动图');
@@ -34,14 +34,14 @@ export async function previewGifSticker(file: File): Promise<OutgoingMedia | nul
   }
   if (file.size > 32 * 1024 * 1024) throw Error('请选择 32 MB 以内的 GIF');
   const { openGif } = await import('./gifInfo');
-  const { width, height } = openGif(new Uint8Array(await file.arrayBuffer()));
+  const { width, height, byteLength } = openGif(new Uint8Array(await file.arrayBuffer()));
   return {
-    media: { id: attachmentId(), kind: 'sticker', mime: 'image/gif', width, height, thumbnail: true },
-    file: file.slice(0, file.size, 'image/gif'),
+    media: { id: attachmentId(), kind, mime: 'image/gif', width, height, thumbnail: true },
+    file: file.slice(0, byteLength, 'image/gif'),
   };
 }
 
-export async function prepareGifSticker(item: OutgoingMedia, crop?: CropRect): Promise<OutgoingMedia> {
+export async function prepareGif(item: OutgoingMedia, crop?: CropRect): Promise<OutgoingMedia> {
   type Result = ReturnType<typeof import('./gifSticker').makeGifSticker>;
   const worker = new Worker(new URL('./gifSticker.worker.ts', import.meta.url), { type: 'module' });
   const result = await new Promise<Result>((resolve, reject) => {
@@ -136,4 +136,7 @@ export async function uploadAttachment(input: OutgoingMedia, partnerId: string, 
 }
 
 export const attachmentUrl = (id: string, thumb = false) => '/api/chat/media?id=' + encodeURIComponent(id) + (thumb ? '&thumb=1' : '');
+
+// A GIF's JPEG thumbnail contains sampled frames for the pet, not a playback source.
+export const previewUrl = (media: ChatMedia) => attachmentUrl(media.id, media.kind === 'photo' && media.mime !== 'image/gif');
 

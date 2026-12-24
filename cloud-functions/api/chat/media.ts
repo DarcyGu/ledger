@@ -125,7 +125,8 @@ async function handle(ctx: EdgeRequestContext) {
   if (!raw) return fail('附件不存在', 404);
   const asset: StoredAsset = JSON.parse(raw);
   if (get) {
-    const thumb = !!asset.thumbDigest && query.get('thumb') === '1';
+    // Older clients request thumbnails for all album photos. Keep GIFs animated there too.
+    const thumb = asset.media.mime !== 'image/gif' && !!asset.thumbDigest && query.get('thumb') === '1';
     const { bytes, mime } = await readBlob(store(), asset.owner, asset.media, thumb, thumb ? asset.thumbDigest : asset.digest);
     const headers = new Headers({
       'Content-Type': mime, 'X-Content-Type-Options': 'nosniff',

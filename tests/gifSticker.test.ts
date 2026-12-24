@@ -4,7 +4,7 @@ import { GifWriter } from 'omggif';
 import { MAX_MEDIA_BYTES } from '../src/types/chatMedia.ts';
 import { openGif } from '../src/utils/gifInfo.ts';
 import { makeGifSticker } from '../src/utils/gifSticker.ts';
-import { previewGifSticker } from '../src/utils/chatMedia.ts';
+import { previewGif, previewUrl } from '../src/utils/chatMedia.ts';
 
 function fixture() {
   const bytes = new Uint8Array(1024);
@@ -19,12 +19,12 @@ function fixture() {
 
 test('detect GIFs from bytes, preserve an unedited animation and reject malformed or unsafe frames', async () => {
   const bytes = fixture();
-  const original = await previewGifSticker(new File([bytes], 'image'));
+  const original = await previewGif(new File([bytes], 'image'), 'sticker');
   assert.equal(original?.file?.type, 'image/gif');
   assert.equal(original?.media.width, 4);
   assert.deepEqual(makeGifSticker(bytes).bytes, bytes);
-  assert.equal(await previewGifSticker(new File(['normal'], 'test.png')), null);
-  await assert.rejects(previewGifSticker(new File(['normal'], 'test.gif')), /GIF/);
+  assert.equal(await previewGif(new File(['normal'], 'test.png'), 'photo'), null);
+  await assert.rejects(previewGif(new File(['normal'], 'test.gif'), 'sticker'), /GIF/);
   assert.throws(() => openGif(bytes.slice(0, -2)), /GIF/);
   const oversized = bytes.slice();
   oversized[7] = 255;
@@ -32,6 +32,27 @@ test('detect GIFs from bytes, preserve an unedited animation and reject malforme
   const invalid = bytes.slice();
   invalid[6] = 1;
   assert.throws(() => openGif(invalid), /损坏/);
+});
+
+test('album and sticker imports strip messenger metadata at the real GIF trailer', async () => {
+  const bytes = fixture();
+  const suffix = new Uint8Array(380).fill(48);
+  suffix[77] = 0x3b;
+  const withSuffix = new Uint8Array([...bytes, ...suffix]);
+  for (const kind of ['photo', 'sticker'] as const) {
+    const input = await previewGif(new File([withSuffix], 'animated.gif', { type: 'image/gif' }), kind);
+    assert.ok(input?.file);
+    assert.equal(input.media.kind, kind);
+    assert.deepEqual(new Uint8Array(await input.file.arrayBuffer()), bytes);
+    assert.ok(!previewUrl(input.media).includes('thumb=1'));
+    assert.equal(previewUrl({ ...input.media, mime: 'image/jpeg' }).includes('thumb=1'), kind === 'photo');
+  }
+  assert.deepEqual(makeGifSticker(withSuffix).bytes, bytes);
+  // Comment data may contain a semicolon, but it cannot replace a missing trailer.
+  const withComment = new Uint8Array([...bytes.slice(0, -1), 0x21, 0xfe, 2, 0x3b, 49, 0, 0x3b]);
+  assert.equal(openGif(withComment).byteLength, withComment.length);
+  assert.throws(() => openGif(withComment.slice(0, -1)), /损坏/);
+  assert.throws(() => openGif(new Uint8Array([...bytes.slice(0, -1), ...suffix])), /损坏/);
 });
 
 test('free crop preserves timing, partial frames, transparency, disposal and ordered pet previews', () => {

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Loader2, Pause, RotateCw, Volume2, X } from 'lucide-react';
 import { chatMediaApi } from '../api/client';
-import { attachmentUrl, uploadAttachment } from '../utils/chatMedia';
+import { attachmentUrl, previewUrl, uploadAttachment } from '../utils/chatMedia';
 import { loadCachedImageBlob } from '../utils/chatImageCache';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { mediaLabel, type ChatMedia, type MediaLibrary, type OutgoingMedia } from '../types/chatMedia';
@@ -184,7 +184,7 @@ export function MediaBubble({ msg, ui, retry }: {
   const hold = useHold(() => { if (!msg.deliveryStatus) ui.setAction({ type: 'menu', media, message: msg }); });
   const caption = ui.transcripts[media.id];
   const ratio = (media.width || 1) / (media.height || 1);
-  const remoteUrl = !voice && !msg.localFile ? attachmentUrl(media.id, !sticker) : null;
+  const remoteUrl = !voice && !msg.localFile ? previewUrl(media) : null;
   const cached = useCachedImageUrl(remoteUrl, { attempt, lazyRef: buttonRef });
   const src = msg.localFile ? local : cached.src;
   const bad = imgError || cached.failed;

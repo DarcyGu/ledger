@@ -98,16 +98,24 @@ function sampleFrames(gif: GifReader) {
 
 export function makeGifSticker(bytes: Uint8Array<ArrayBuffer>, crop?: CropRect) {
   const gif = openGif(bytes);
-  let result = bytes;
-  if (crop || bytes.length > MAX_MEDIA_BYTES) {
+  let result = gif.byteLength === bytes.length ? bytes : bytes.slice(0, gif.byteLength);
+  let output: GifReader = gif;
+  if (crop || result.length > MAX_MEDIA_BYTES) {
     let resized: Uint8Array<ArrayBuffer> | null = null;
-    for (const edge of [512, 360, 256, 180, 128]) {
-      resized = encode(gif, crop ?? full, edge);
-      if (resized) break;
+    // Start near the upload budget rather than repeatedly encoding a small
+    // but long animation at the same resolution. Keep every frame and delay.
+    const box = crop ?? full;
+    const w = gif.width * (box.right - box.left), h = gif.height * (box.bottom - box.top);
+    const estimate = result.length * (w * h) / (gif.width * gif.height);
+    const scale = estimate > MAX_MEDIA_BYTES ? 0.85 * Math.sqrt(MAX_MEDIA_BYTES / estimate) : 1;
+    const initial = Math.min(512, Math.max(128, Math.round(Math.max(w, h) * scale)));
+    for (let edge = initial; ; edge = Math.max(128, Math.floor(edge * 0.8))) {
+      resized = encode(gif, box, edge);
+      if (resized || edge === 128) break;
     }
     if (!resized) throw Error('GIF 压缩后仍超过 2 MB，请裁小一点或换一张');
     result = resized;
+    output = openGif(result);
   }
-  const output = result === bytes ? gif : openGif(result);
   return { bytes: result, width: output.width, height: output.height, preview: sampleFrames(output) };
 }
