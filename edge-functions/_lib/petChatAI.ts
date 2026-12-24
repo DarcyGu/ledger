@@ -25,7 +25,7 @@ export interface LedgerQueryInput {
 }
 export interface PetTurn {
   quote?: ChatMessageRecord['quote'];
-  attachment?: { quoted?: boolean; kind: import('../../src/types/chatMedia.ts').MediaKind; inlineData?: { mimeType: string; data: string } };
+  attachment?: { quoted?: boolean; gif?: boolean; kind: import('../../src/types/chatMedia.ts').MediaKind; inlineData?: { mimeType: string; data: string } };
   id: string;
   senderId: string;
   question: string;
@@ -841,7 +841,8 @@ export async function askPetTurns(key: string | undefined, c: ChatContext, turns
         if (!turn.attachment?.inlineData || answers.has(turn.id)) continue;
         const target = batch ? turn.id : '当前消息';
         const source = turn.attachment.quoted ? target + ' 所引用的原消息' : target;
-        parts.push({ text: '附件所属消息 ' + source + ' · ' + turn.attachment.kind },
+        const format = turn.attachment.gif ? 'GIF 表情，画面从左到右按时间顺序排列' : turn.attachment.kind;
+        parts.push({ text: '附件所属消息 ' + source + ' · ' + format },
           { inlineData: turn.attachment.inlineData });
       }
       const contents: GeminiContent[] = [{ role: 'user', parts }];

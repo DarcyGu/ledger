@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Camera, Check, CirclePlus, Crop, Image as PhotoIcon, Keyboard, Loader2, Mic, Plus, Smile, X } from 'lucide-react';
 import { MAX_PHOTOS, type ChatMedia, type OutgoingMedia } from '../types/chatMedia';
 import { ImageCropper } from './ImageCropper';
-import { attachmentUrl, compressPhoto, decodePhoto, type CropRect } from '../utils/chatMedia';
+import { attachmentUrl, compressPhoto, decodePhoto, prepareGifSticker, previewGifSticker, type CropRect } from '../utils/chatMedia';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { VoiceRecorder } from './VoiceRecorder';
 import { useHold, type ChatMediaController } from './ChatMedia';
@@ -61,7 +61,7 @@ function SelectionPreview({ selection, close, submit, busy }: {
   const [chosen, setChosen] = useState(() => picks.map(() => true));
   const [crops, setCrops] = useState<(CropRect | undefined)[]>([]);
   const count = chosen.filter(Boolean).length;
-  const item = picks[index];
+  const current = picks[index];
   const disabled = busy || !count;
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label={sticker ? '制作表情' : '照片预览'}
@@ -71,7 +71,7 @@ function SelectionPreview({ selection, close, submit, busy }: {
         <span className="font-semibold">{sticker ? '制作表情' : (index + 1) + ' / ' + picks.length}</span>
         <div className="w-12" />
       </div>
-      <ImageCropper key={item.src} src={item.src} ratio={item.ratio} crop={crops[index]} busy={busy}
+      <ImageCropper key={current.src} src={current.src} ratio={current.ratio} crop={crops[index]} busy={busy}
         change={crop => setCrops(prev => {
           const next = [...prev];
           next[index] = crop;
@@ -88,7 +88,7 @@ function SelectionPreview({ selection, close, submit, busy }: {
       <div className="w-full max-w-lg px-5 pt-4 flex items-center gap-3 justify-between">
         {picks.length > 1 && <button type="button" disabled={busy} aria-pressed={chosen[index]} onClick={() => setChosen(chosen.map((v,i) => i === index ? !v : v))}
           className="text-sm py-2">{chosen[index] ? '取消选中' : '选中此照片'}</button>}
-        {sticker && <span className="text-xs text-slate-400">仅添加到你的表情收藏</span>}
+        {sticker && <span className="text-xs text-slate-400">{current.item.media.mime === 'image/gif' ? 'GIF · 将保留动画' : '仅添加到你的表情收藏'}</span>}
         <button type="button" disabled={disabled} onClick={() => submit(picks.flatMap((p, i) => chosen[i] ? [{ ...p, crop: crops[i] }] : []))}
           className="ml-auto flex items-center justify-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 min-w-24 font-semibold text-[15px] disabled:opacity-50">
           {busy && <Loader2 className="animate-spin" size={18} />}
@@ -133,6 +133,11 @@ export function MediaComposer({ ui, children, focus, send }: {
     const picks: Pick[] = [];
     try {
       for (const file of files) {
+        const gif = forSticker && await previewGifSticker(file);
+        if (gif) {
+          picks.push({ item: gif, file, ratio: gif.media.width! / gif.media.height!, src: URL.createObjectURL(gif.file!) });
+          continue;
+        }
         const image = await decodePhoto(file);
         try {
           const item = await compressPhoto(image, forSticker);
@@ -155,6 +160,11 @@ export function MediaComposer({ ui, children, focus, send }: {
     try {
       const items: OutgoingMedia[] = [];
       for (const { file, item, crop } of picks) {
+        if (item.media.mime === 'image/gif') {
+          items.push(await prepareGifSticker(item, crop));
+          if (!active.current) return;
+          continue;
+        }
         if (!crop) {
           items.push(item);
           continue;
@@ -175,7 +185,7 @@ export function MediaComposer({ ui, children, focus, send }: {
         setPanel(null);
       }
       setSelection(undefined);
-    } catch { ui.showError('操作失败，请重试'); }
+    } catch (e) { ui.showError(e instanceof Error ? e.message : '操作失败，请重试'); }
     finally { setLoading(false); }
   }
 
