@@ -1,10 +1,31 @@
 import { getStore, type Store } from '@edgeone/pages-blob';
+import { mediaBridge } from './mediaBridge.ts';
+import type { EdgeRequestContext } from './upstashLedger.ts';
 import { MAX_MEDIA_BYTES, MAX_VOICE_SECONDS, mediaTypes, type ChatMedia, type MediaMime } from '../../src/types/chatMedia.ts';
 
 export interface MediaStore extends Pick<Store, 'createUploadUrl'> {
   get(key: string, options: { type: 'stream'; consistency: 'strong' }): Promise<ReadableStream<Uint8Array> | null>;
+  getLegacy?(key: string): Promise<ReadableStream<Uint8Array> | null>;
 }
-export const chatStore = () => getStore('chat-media');
+export function chatStore({ env, mediaStore }: Pick<EdgeRequestContext, 'env' | 'mediaStore'>): MediaStore {
+  const bridge = mediaBridge(env);
+  const local = (): MediaStore => mediaStore ?? getStore('chat-media');
+  if (!bridge) return local();
+  return {
+    async createUploadUrl(key, options) {
+      const res = await bridge({ op: 'chat-sign', key, mime: options?.contentType ?? '' });
+      if (!res.ok) throw Error('Media signing failed');
+      return res.json();
+    },
+    async get(key) {
+      const res = await bridge({ op: 'chat-read', key });
+      if (res.status === 404) return null;
+      if (res.status !== 200 || !res.body) throw Error('Invalid media response');
+      return res.body;
+    },
+    getLegacy: key => local().get(key, { type: 'stream', consistency: 'strong' }),
+  };
+}
 export const assetKey = (uid: string) => 'ledger:media:owned:' + uid;
 export const stickersKey = (uid: string) => 'ledger:media:stickers:' + uid;
 export const blobPath = (uid: string, id: string, thumb = false) => uid + '/' + id + (thumb ? '-thumb' : '');
@@ -45,7 +66,10 @@ function matches(bytes: Uint8Array, mime: MediaMime) {
 // checked at publication, including the thumbnail, before serving them or using AI.
 export async function readBlob(store: MediaStore, owner: string, media: ChatMedia, thumb = false, expected?: string) {
   const key = blobPath(owner, media.id, thumb);
-  const stream = await store.get(key, { type: 'stream', consistency: 'strong' });
+  let stream = await store.get(key, { type: 'stream', consistency: 'strong' });
+  // Only previously published, digest-pinned files can come from the old test store.
+  // Upload finalization must always verify the bytes on the primary.
+  if (!stream && expected && store.getLegacy) stream = await store.getLegacy(key);
   if (!stream) throw Error('media_missing');
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];

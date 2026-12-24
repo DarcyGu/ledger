@@ -32,7 +32,7 @@
   background: var(--paper);
 }
 .pet-scene {
-  --nav-top: calc(env(safe-area-inset-top, 0px) + 12px);
+  --nav-top: calc(var(--pet-inset-top, env(safe-area-inset-top, 0px)) + 12px);
   --title-top: max(calc(var(--nav-top) + 60px), 13cqh);
   flex: 1;
   position: relative;
@@ -52,7 +52,7 @@
   position: absolute;
   z-index: 2;
   top: var(--nav-top);
-  inset-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  inset-inline: max(16px, var(--pet-inset-left, env(safe-area-inset-left))) max(16px, var(--pet-inset-right, env(safe-area-inset-right)));
   display: flex;
   align-items: center;
   gap: 9px;
@@ -234,17 +234,17 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   .pet-content { min-height: 284px; }
   .pet-title, .pet-controls {
     left: auto;
-    right: max(env(safe-area-inset-right), 1%, calc(25% - 220px));
+    right: max(var(--pet-inset-right, env(safe-area-inset-right)), 1%, calc(25% - 220px));
     width: clamp(280px, 48%, 440px);
     translate: 0;
   }
   .pet-title { top: 26cqh; }
-  .pet-controls { bottom: max(env(safe-area-inset-bottom), 14px); }
+  .pet-controls { bottom: max(var(--pet-inset-bottom, env(safe-area-inset-bottom)), 14px); }
   .pet-actions { height: 48px; }
   .pet-recent { margin-bottom: 3px; }
 }
 @container (width < 355px) {
-  .pet-nav { inset-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); gap: 6px; }
+  .pet-nav { inset-inline: max(10px, var(--pet-inset-left, env(safe-area-inset-left))) max(10px, var(--pet-inset-right, env(safe-area-inset-right))); gap: 6px; }
   .pet-balance { padding-inline: 8px; font-size: 14px; }
   .pet-shop-entry { padding-inline: 10px; }
   .pet-nav h1 { font-size: 16px; }
@@ -266,7 +266,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   display: flex;
   flex-direction: column;
   width: min(100%, 480px);
-  max-height: calc(100% - max(16px, env(safe-area-inset-top)));
+  max-height: calc(100% - max(16px, var(--pet-inset-top, env(safe-area-inset-top))));
   background: var(--paper);
   color: var(--color-slate-900);
   box-shadow: 0 20px 50px #0003;

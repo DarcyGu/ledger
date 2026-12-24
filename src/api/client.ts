@@ -510,7 +510,7 @@ export function claimYesterdayCoinsApi(
   return petWrite<PetClaimResponse>('claim', ctx, payload);
 }
 
-export function feedPetApi(payload: { mode: 'once' | 'all'; expectedCoins?: number }, ctx: PetContext) {
+export function feedPetApi(payload: { mode: 'once' | 'all'; expectedCoins?: number; expectedCost?: number }, ctx: PetContext) {
   return petWrite<PetFeedResponse>('feed', ctx, payload);
 }
 
@@ -518,7 +518,7 @@ export function setPartnerBudgetApi(payload: { targetUserId: string; dailyBudget
   return petWrite<PetStateResponse>('budget', ctx, payload);
 }
 
-export function updatePetApi(payload: { name?: string; itemId?: string; equip?: boolean }, ctx: PetContext) {
+export function updatePetApi(payload: { name?: string; itemId?: string; equip?: boolean; expectedPrice?: number }, ctx: PetContext) {
   return petWrite<PetStateResponse>('update', ctx, payload);
 }
 

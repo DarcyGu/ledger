@@ -5,12 +5,12 @@ import { CHAT_BATCH_SIZE, CHAT_PAGE_SIZE, type ChatCursor, type ChatQuery } from
 import { Pool } from 'pg';
 import {
   DEFAULT_COIN_LEDGER_PAGE_SIZE,
-  MAX_COIN_LEDGER_PAGE_SIZE,
   sanitizeSharedPetState,
   type PetCatalogItem,
   type PetCoinLedgerEntry,
   type SharedPetState,
 } from '../edge-functions/_lib/petConfig.ts';
+import { getRuntimeConfig, markLocalPetItemUsed } from '../edge-functions/_lib/runtimeConfigStore.ts';
 import {
   applyAdoptPet,
   applyClaimYesterdayCoins,
@@ -186,7 +186,7 @@ export interface LedgerDatabase {
   >;
   feedPet(
     user: { id: string; username: string },
-    params?: { mode?: unknown },
+    params?: { mode?: unknown; expectedCost?: unknown },
   ): Promise<
     | {
         ok: true;
@@ -207,7 +207,7 @@ export interface LedgerDatabase {
   >;
   updatePet(
     user: { id: string; username: string },
-    params: { name?: unknown; itemId?: unknown; equip?: unknown },
+    params: { name?: unknown; itemId?: unknown; equip?: unknown; expectedPrice?: unknown },
     catalog?: readonly PetCatalogItem[],
   ): Promise<
     { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
@@ -726,7 +726,8 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       typeof options.offset === 'number' && Number.isFinite(options.offset)
         ? options.offset
         : 0;
-    const safeLimit = Math.max(1, Math.min(MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
+    const { limits } = await getRuntimeConfig();
+    const safeLimit = Math.max(1, Math.min(limits.maxCoinLedgerPageSize, Math.floor(rawLimit)));
     const safeOffset = Math.max(0, Math.floor(rawOffset));
     const list = this.petCoinLedgers.get(this.petPairKey(user.id, partner.id)) ?? [];
     const entries = list.slice(safeOffset, safeOffset + safeLimit);
@@ -763,8 +764,9 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       return { ok: false, status: 400, error: '请先绑定双人共享账号' };
     }
     const key = this.petPairKey(user.id, partner.id);
+    const rules = (await getRuntimeConfig()).pet;
     const existing = this.petRooms.get(key) ?? null;
-    const result = applyAdoptPet(existing, user, partner, rawName, rawPartnerDailyBudget);
+    const result = applyAdoptPet(existing, user, partner, rawName, rawPartnerDailyBudget, rules);
     if (!result.ok) return result;
     this.savePet(key, result.pet);
     return { ok: true, pet: result.pet, partner };
@@ -808,7 +810,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
 
   async feedPet(
     user: { id: string; username: string },
-    params?: { mode?: unknown },
+    params?: { mode?: unknown; expectedCost?: unknown },
   ): Promise<
     | {
         ok: true;
@@ -826,8 +828,9 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       return { ok: false, status: 400, error: '请先绑定双人共享账号' };
     }
     const key = this.petPairKey(user.id, partner.id);
+    const rules = (await getRuntimeConfig()).pet;
     const existing = this.petRooms.get(key) ?? null;
-    const result = applyFeedPet(existing, user, params);
+    const result = applyFeedPet(existing, user, params, rules);
     if (!result.ok) return result;
     this.savePet(key, result.pet, result.coinEntry);
     return {
@@ -852,8 +855,9 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       return { ok: false, status: 400, error: '请先绑定双人共享账号' };
     }
     const key = this.petPairKey(user.id, partner.id);
+    const rules = (await getRuntimeConfig()).pet;
     const existing = this.petRooms.get(key) ?? null;
-    const result = applySetPartnerBudget(existing, user, partner, params);
+    const result = applySetPartnerBudget(existing, user, partner, params, rules);
     if (!result.ok) return result;
     this.savePet(key, result.pet);
     return { ok: true, pet: result.pet, partner };
@@ -861,7 +865,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
 
   async updatePet(
     user: { id: string; username: string },
-    params: { name?: unknown; itemId?: unknown; equip?: unknown },
+    params: { name?: unknown; itemId?: unknown; equip?: unknown; expectedPrice?: unknown },
     catalog?: readonly PetCatalogItem[],
   ): Promise<
     { ok: true; pet: SharedPetState; partner: PartnerInfo } | { ok: false; status: number; error: string }
@@ -871,8 +875,10 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       return { ok: false, status: 400, error: '请先绑定双人共享账号' };
     }
     const key = this.petPairKey(user.id, partner.id);
+    const rules = (await getRuntimeConfig()).pet;
     const existing = this.petRooms.get(key) ?? null;
-    const result = applyUpdatePet(existing, user, params, catalog);
+    const result = applyUpdatePet(existing, user, params, catalog ?? rules.catalog, rules);
+    if (result.ok) result.pet.unlockedItems.forEach(markLocalPetItemUsed);
     if (!result.ok) return result;
     this.savePet(key, result.pet, result.coinEntry);
     return { ok: true, pet: result.pet, partner };

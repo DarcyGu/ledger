@@ -60,7 +60,7 @@ async function handle(ctx: EdgeRequestContext) {
   if (!body || typeof body !== 'object') return fail('请求无效');
   const { action, id } = body;
   if (body.partnerId && body.partnerId !== partnerId) return fail('配对已变化', 409);
-  const store = () => ctx.mediaStore ?? chatStore();
+  const store = () => chatStore(ctx);
   if (action === 'prepare') {
     if (!mediaTypes.includes(body.mime)) return fail('不支持此文件格式');
     const newId = crypto.randomUUID();

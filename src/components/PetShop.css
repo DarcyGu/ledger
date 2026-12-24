@@ -152,7 +152,7 @@
   .shop-categories button { height: 40px; }
   .shop-grid { gap: 12px 8px; }
   .shop-picture { aspect-ratio: 1.28; max-height: 13dvh; }
-  .shop-footer { padding-top: 7px; padding-bottom: max(10px, env(safe-area-inset-bottom)); min-height: 62px; }
+  .shop-footer { padding-top: 7px; padding-bottom: max(10px, var(--pet-inset-bottom, env(safe-area-inset-bottom))); min-height: 62px; }
   .shop-footer .pet-primary { min-height: 44px; font-size: 14px; padding-inline: 10px; }
 }
 @media (orientation: landscape) and (min-width: 720px), (orientation: landscape) and (max-height: 540px) {
@@ -164,7 +164,7 @@
   .pet-shop {
     height: 100%;
     width: var(--shop-width);
-    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 12px;
+    padding: max(12px, var(--pet-inset-top, env(safe-area-inset-top))) max(12px, var(--pet-inset-right, env(safe-area-inset-right))) 0 12px;
     margin: 0;
     box-shadow: -4px 0 24px #102c321a;
     border-radius: 0;

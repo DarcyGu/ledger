@@ -9,7 +9,7 @@ import {
   parseImportConfigBundle,
 } from '../../../_lib/runtimeConfig.ts';
 import {
-  createConfigStore,
+  createConfigStore, configFailure,
   requireAdminResponse,
   saveRuntimeConfig,
   verifyAdminSession,
@@ -29,14 +29,17 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
   } catch {
     return jsonResponse({ error: 'JSON 解析失败，请检查文件格式' }, 400);
   }
+  const source = body as { config?: unknown; expectedVersion?: number };
   const parsed = parseImportConfigBundle(body);
   if (!parsed.ok) {
     return jsonResponse({ error: parsed.error }, 400);
   }
-  const saved = await saveRuntimeConfig(store, parsed.config, { replaceAll: true });
-  return jsonResponse({
-    ok: true,
-    config: saved,
-    bundle: exportRuntimeConfigBundle(saved),
-  });
+  try {
+    const saved = await saveRuntimeConfig(store, source.config ?? body, { replaceAll: true, expectedVersion: source.expectedVersion });
+    return jsonResponse({
+      ok: true,
+      config: saved,
+      bundle: exportRuntimeConfigBundle(saved),
+    });
+  } catch (error) { return configFailure(error); }
 }

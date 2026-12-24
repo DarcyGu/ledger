@@ -1,5 +1,5 @@
 import { convertToCny } from '../../src/utils/currency.ts';
-import { parsePetBudget } from './petConfig.ts';
+import { parsePetBudget, STORED_PET_RULES } from './petConfig.ts';
 
 type Bill = { date: string; title: string; amount: number; currency?: 'AUD' | 'CNY' };
 export type Day = ReturnType<typeof summarize>;
@@ -43,7 +43,7 @@ export function summarize(date: string, bills: Bill[], budget: unknown, rate: nu
   });
   const hasRecord = records.length > 0;
   const total = items.reduce((sum, item) => sum + item.cents, 0);
-  const budgetCny = parsePetBudget(budget);
+  const budgetCny = parsePetBudget(budget, STORED_PET_RULES);
   return {
     hasRecord, noSpend: hasRecord && !items.length, totalSpentCny: total / 100, budgetCny,
     diff: !hasRecord || budgetCny === null ? null : (budgetCny * 100 - total) / 100,

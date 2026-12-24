@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatModal } from '../src/components/ChatModal.tsx';
 import { onRequestGet, onRequestPost } from '../edge-functions/api/chat.ts';
 import { onRequestPost as mediaApi } from '../cloud-functions/api/chat/media.ts';
+import { onRequestPost as primaryMedia } from '../cloud-functions/api/internal/media.ts';
 import { blobPath, parseMedia, readBlob, type MediaStore } from '../edge-functions/_lib/chatMedia.ts';
 import { chatRoomKey, expensesHashKey, petRoomKey, sessionKey, sha256Hex, userKeyById } from '../edge-functions/_lib/upstashLedger.ts';
 import { MAX_MEDIA_BYTES, type ChatMedia } from '../src/types/chatMedia.ts';
@@ -46,11 +47,18 @@ test('composer sends text via keyboard and exposes recording, sticker and photo 
 });
 
 const socket = process.env.TEST_REDIS_SOCKET;
-test('private media, room sharing, personal stickers, playback, pet context and transcription', { skip: !socket }, async t => {
+for (const mode of ['standalone', 'shared']) test(mode + ': private media, room sharing, personal stickers, playback, pet context and transcription', { skip: !socket }, async t => {
   const db = (...cmd: (string | number)[]) => JSON.parse(execFileSync('redis-cli',
     ['-2', '--json', '-s', socket!, ...cmd.map(String)], { encoding: 'utf8' }));
   const env = { UPSTASH_REDIS_REST_URL: 'https://test.invalid', UPSTASH_REDIS_REST_TOKEN: 'local', PET_GEMINI_API_KEY: 'local' };
   const a = crypto.randomUUID(), b = crypto.randomUUID(), c = crypto.randomUUID();
+  const primary = { env: { ...env, MEDIA_BRIDGE_SECRET: 'ab'.repeat(32) }, mediaStore };
+  const preview = {
+    env: { ...primary.env, MEDIA_PRIMARY_ORIGIN: 'https://primary.invalid' },
+    mediaStore: { async get() { return null; }, async createUploadUrl() { throw Error('wrong store'); } },
+  };
+  const site = (user: string) => mode === 'standalone' ? { env, mediaStore } : user === b ? primary : preview;
+  let remoteCalls = 0;
   const cookies = new Map<string, string>();
   for (const [id, username, partnerId] of [[a, '阿青', b], [b, '小满', a], [c, '另一组', crypto.randomUUID()]]) {
     const token = crypto.randomUUID().replaceAll('-', '') + 'x'.repeat(11);
@@ -61,6 +69,10 @@ test('private media, room sharing, personal stickers, playback, pet context and 
   db('SET', petRoomKey(a, b), JSON.stringify({ name: '麻薯' }));
   const calls: { text?: string; inlineData?: { mimeType: string; data: string } }[][] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === 'https://primary.invalid/api/internal/media') {
+      remoteCalls++;
+      return primaryMedia({ ...primary, request: new Request(url, init) });
+    }
     const body = JSON.parse(String(init.body));
     if (url === env.UPSTASH_REDIS_REST_URL) return Response.json({ result: db(...body) });
     if (url === env.UPSTASH_REDIS_REST_URL + '/pipeline') return Response.json(body.map((cmd: string[]) => ({ result: db(...cmd) })));
@@ -79,13 +91,13 @@ test('private media, room sharing, personal stickers, playback, pet context and 
       headers: { 'x-requested-with': 'fetch', cookie: cookies.get(user) || '', ...(range && { range }) },
     });
   async function action(user: string, action: string, data: object = {}, status = 200) {
-    const response = await mediaApi({ env, mediaStore, request: request(user, '/media', { action, ...data }) });
+    const response = await mediaApi({ ...site(user), request: request(user, '/media', { action, ...data }) });
     const result = await response.json();
     assert.equal(response.status, status, JSON.stringify(result));
     return result;
   }
   const download = (user: string, id: string, range?: string) => mediaApi({
-    env, mediaStore, request: request(user, '/media?id=' + id, undefined, range),
+    ...site(user), request: request(user, '/media?id=' + id, undefined, range),
   });
   async function upload(voice = false): Promise<ChatMedia> {
     const mime = voice ? 'audio/mp4' : 'image/jpeg';
@@ -98,7 +110,7 @@ test('private media, room sharing, personal stickers, playback, pet context and 
   }
   async function send(user: string, media: ChatMedia | null, text = '', letPetSee = false, status = 201, operationId = crypto.randomUUID(), quoteId?: string) {
     const jobs: Promise<unknown>[] = [];
-    const response = await onRequestPost({ env, mediaStore, waitUntil: p => jobs.push(p),
+    const response = await onRequestPost({ ...site(user), waitUntil: p => jobs.push(p),
       request: request(user, '', { media: media ? { ...media, letPetSee } : undefined, text, operationId, quoteId, timezoneOffset: -480 }) });
     await Promise.all(jobs);
     const result = await response.json();
@@ -114,7 +126,12 @@ test('private media, room sharing, personal stickers, playback, pet context and 
   assert.equal((await send(a, photo, '记账 鸡排11', false, 201, op)).id, first.id);
   assert.equal(db('HLEN', expensesHashKey(a)), 0);
   assert.equal((await download(b, id)).status, 200);
+  const thumb = await mediaApi({ ...site(a), request: request(a, '/media?id=' + id + '&thumb=1') });
+  assert.equal(thumb.status, 200);
+  assert.equal(thumb.headers.get('content-type'), 'image/jpeg');
+  const beforeDenied = remoteCalls;
   assert.equal((await download(c, id)).status, 404);
+  assert.equal(remoteCalls, beforeDenied);
   await action(c, 'favorite', { id }, 404);
   const history = await (await onRequestGet({ env, request: request(b, '') })).json();
   assert.deepEqual(history.messages.map((m: { media: ChatMedia }) => m.media), [photo]);
@@ -177,4 +194,5 @@ test('private media, room sharing, personal stickers, playback, pet context and 
   assert.match(JSON.parse(calls[8][0].text!).引用.原文, /红色小球/);
   db('SET', userKeyById(a), JSON.stringify({ id: a, username: '阿青' }));
   assert.equal((await download(b, voice.id)).status, 404);
+  assert.equal(remoteCalls > 0, mode === 'shared');
 });

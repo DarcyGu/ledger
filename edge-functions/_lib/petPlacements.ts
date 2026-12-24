@@ -15,6 +15,7 @@ export interface PetBackgroundPlacement {
   kind: 'background';
   posX: number;
   posY: number;
+  zoom?: number;
 }
 
 export interface PetBedPlacement {
@@ -23,6 +24,7 @@ export interface PetBedPlacement {
   offsetX: number;
   offsetY: number;
   scale: number;
+  rotate?: number;
 }
 
 export interface PetRoomPropPlacement {
@@ -30,6 +32,7 @@ export interface PetRoomPropPlacement {
   offsetX: number;
   offsetY: number;
   scale: number;
+  rotate?: number;
 }
 
 export type PetItemPlacement =
@@ -107,16 +110,16 @@ export function isSamePetPlacement(a: PetItemPlacement, b: PetItemPlacement): bo
       && a.pivotY === b.pivotY;
   }
   if (a.kind === 'background' && b.kind === 'background') {
-    return a.posX === b.posX && a.posY === b.posY;
+    return a.posX === b.posX && a.posY === b.posY && (a.zoom ?? 1) === (b.zoom ?? 1);
   }
   if (a.kind === 'bed' && b.kind === 'bed') {
     return a.depth === b.depth
       && a.offsetX === b.offsetX
       && a.offsetY === b.offsetY
-      && a.scale === b.scale;
+      && a.scale === b.scale && (a.rotate ?? 0) === (b.rotate ?? 0);
   }
   if (a.kind === 'prop' && b.kind === 'prop') {
-    return a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.scale === b.scale;
+    return a.offsetX === b.offsetX && a.offsetY === b.offsetY && a.scale === b.scale && (a.rotate ?? 0) === (b.rotate ?? 0);
   }
   return false;
 }
@@ -149,6 +152,7 @@ export function sanitizePetPlacement(raw: unknown): PetItemPlacement | null {
   if (obj.kind === 'background') {
     return {
       kind: 'background',
+      ...(obj.zoom ? { zoom: clampNum(obj.zoom, 1, 1, 3) } : {}),
       posX: clampNum(obj.posX, 52, 0, 100, 1),
       posY: clampNum(obj.posY, 55, 0, 100, 1),
     };
@@ -159,6 +163,7 @@ export function sanitizePetPlacement(raw: unknown): PetItemPlacement | null {
       depth: clampNum(obj.depth, DEFAULT_BED_DEPTH, 0, 0.5, 3),
       offsetX: clampNum(obj.offsetX, 0, -40, 40, 2),
       offsetY: clampNum(obj.offsetY, 0, -40, 40, 2),
+      ...(obj.rotate ? { rotate: clampNum(obj.rotate, 0, -180, 180, 1) } : {}),
       scale: clampNum(obj.scale, 1, 0.3, 2.5, 2),
     };
   }
@@ -167,6 +172,7 @@ export function sanitizePetPlacement(raw: unknown): PetItemPlacement | null {
       kind: 'prop',
       offsetX: clampNum(obj.offsetX, 0, -50, 50, 2),
       offsetY: clampNum(obj.offsetY, 0, -50, 50, 2),
+      ...(obj.rotate ? { rotate: clampNum(obj.rotate, 0, -180, 180, 1) } : {}),
       scale: clampNum(obj.scale, 1, 0.3, 2.5, 2),
     };
   }
@@ -176,15 +182,12 @@ export function sanitizePetPlacement(raw: unknown): PetItemPlacement | null {
 export function sanitizePetPlacementsMap(raw: unknown): PetPlacementsMap {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const out: PetPlacementsMap = {};
-  let count = 0;
   for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
     const cleanId = id.trim().toLowerCase();
-    if (!PLACEMENT_ID_RE.test(cleanId)) continue;
+    if (!PLACEMENT_ID_RE.test(cleanId) || cleanId in Object.prototype) continue;
     const sanitized = sanitizePetPlacement(entry);
     if (!sanitized) continue;
     out[cleanId] = sanitized;
-    count += 1;
-    if (count >= 100) break;
   }
   return out;
 }

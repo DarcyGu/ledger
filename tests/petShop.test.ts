@@ -160,9 +160,9 @@ test('cloud purchases submit the original room and receipt together and surface 
   const write = commands[1];
   assert.equal(write[6], 'ledger:pet:a:b');
   assert.equal(write[8], 'ledger:pet:coins:a:b');
-  assert.equal(write[11], raw);
-  assert.equal(JSON.parse(String(write[12])).coins, 0);
-  assert.equal(JSON.parse(String(write[13])).delta, -250);
+  assert.equal(write[13], raw);
+  assert.equal(JSON.parse(String(write[14])).coins, 0);
+  assert.equal(JSON.parse(String(write[15])).delta, -250);
 });
 
 test('dynamic catalog items and enabled/disabled listing work without rebuilds', () => {

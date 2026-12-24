@@ -46,6 +46,11 @@ export function useCachedImageUrl(
   });
 
   useEffect(() => {
+    if (cache === 'pet' && url?.startsWith('https://')) {
+      // Render directly, including hosts without fetch/CORS support.
+      setState({ key: cache + ':' + url + '#' + attempt, src: url, loading: false, failed: false });
+      return;
+    }
     if (!url) {
       setState({ key: '', src: null, loading: false, failed: false });
       return;

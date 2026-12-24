@@ -1,218 +1,63 @@
-import { useEffect, useState } from 'react';
-import {
-  PET_CATALOG,
-  sanitizePetImageUrl,
-  type PetCatalogCategory,
-  type PetCatalogItem,
-  type PetCatalogSlot,
-} from '../../edge-functions/_lib/petConfig';
-import { sanitizePetPlacementsMap, type PetPlacementsMap } from '../../edge-functions/_lib/petPlacements';
+import { useSyncExternalStore } from 'react';
+import { sanitizeRuntimeConfig, type RuntimeConfig } from '../../edge-functions/_lib/runtimeConfig';
 
-const PLACEMENTS_STORAGE_KEY = 'daxi-pet-placements-v1';
-const CATALOG_STORAGE_KEY = 'daxi-pet-catalog-v1';
-const REFRESH_TTL_MS = 20_000;
+type Snapshot = { version: number; pet: RuntimeConfig['pet'] };
+const cacheKey = 'daxi-pet-public-v2';
+const listeners = new Set<() => void>();
+let pending: Promise<void> | undefined;
+let timer: number;
 
-const VALID_CATEGORIES = new Set<PetCatalogCategory>(['background', 'bed', 'accessory', 'toy', 'decor']);
-const VALID_SLOTS = new Set<PetCatalogSlot>(['neck', 'head', 'eyes', 'background', 'bed', 'toy', 'left', 'right', 'window']);
-const ITEM_ID_RE = /^[a-z0-9_]{2,48}$/;
-
-function defaultCatalog(): PetCatalogItem[] {
-  return PET_CATALOG.map((item) => ({ ...item, enabled: true }));
+function initial(): Snapshot {
+  try {
+    const cached = localStorage.getItem(cacheKey);
+    if (cached) return sanitizeRuntimeConfig(JSON.parse(cached));
+  } catch { /* private mode */ }
+  return sanitizeRuntimeConfig({});
 }
 
-function sanitizeClientCatalog(raw: unknown): PetCatalogItem[] | null {
-  if (!Array.isArray(raw)) return null;
-  const seen = new Set<string>();
-  const out: PetCatalogItem[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
-    const obj = entry as Record<string, unknown>;
-    const id = typeof obj.id === 'string' ? obj.id.trim().toLowerCase() : '';
-    const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 24) : '';
-    const category = obj.category as PetCatalogCategory;
-    const slot = obj.slot as PetCatalogSlot;
-    if (!ITEM_ID_RE.test(id) || seen.has(id) || !name) continue;
-    if (!VALID_CATEGORIES.has(category) || !VALID_SLOTS.has(slot)) continue;
-    const rawPrice = typeof obj.price === 'number' ? obj.price : Number(obj.price);
-    const price = Number.isFinite(rawPrice) ? Math.max(0, Math.min(999999, Math.round(rawPrice))) : 0;
-    const imageUrl = sanitizePetImageUrl(obj.imageUrl);
-    seen.add(id);
-    out.push({
-      id,
-      name,
-      category,
-      slot,
-      price,
-      enabled: obj.enabled !== false,
-      ...(imageUrl ? { imageUrl } : {}),
+let snapshot = initial();
+export function refreshPetConfig(): Promise<void> {
+  if (pending) return pending;
+  pending = fetch('/api/config/public', { cache: 'no-store' }).then(async response => {
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!Array.isArray(data?.pet?.catalog) || !Number.isSafeInteger(data.version) || data.version < snapshot.version) return;
+    const { pet, version } = sanitizeRuntimeConfig({
+      version: data.version,
+      pet: { ...data.pet, catalog: [...data.pet.catalog, ...(data.pet.unlistedCatalog ?? [])] },
     });
-    if (out.length >= 100) break;
+    if (version === snapshot.version && JSON.stringify(pet) === JSON.stringify(snapshot.pet)) return;
+    snapshot = { pet, version };
+    try { localStorage.setItem(cacheKey, JSON.stringify(snapshot)); } catch { /* private mode */ }
+    listeners.forEach(notify => notify());
+  }).catch(() => { /* retain the last complete catalog offline */ }).finally(() => { pending = undefined; });
+  return pending;
+}
+
+function visibleRefresh() {
+  if (document.visibilityState !== 'hidden') void refreshPetConfig();
+}
+function subscribe(notify: () => void) {
+  listeners.add(notify);
+  if (listeners.size === 1) {
+    visibleRefresh();
+    timer = window.setInterval(visibleRefresh, 25_000);
+    document.addEventListener('visibilitychange', visibleRefresh);
+    window.addEventListener('focus', visibleRefresh);
   }
-  return out.length > 0 ? out : null;
-}
-
-function readStoredPlacements(): PetPlacementsMap {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return {};
-    const raw = window.localStorage.getItem(PLACEMENTS_STORAGE_KEY);
-    if (!raw) return {};
-    return sanitizePetPlacementsMap(JSON.parse(raw));
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredPlacements(next: PetPlacementsMap): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    if (Object.keys(next).length === 0) {
-      window.localStorage.removeItem(PLACEMENTS_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(PLACEMENTS_STORAGE_KEY, JSON.stringify(next));
+  return () => {
+    listeners.delete(notify);
+    if (!listeners.size) {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', visibleRefresh);
+      window.removeEventListener('focus', visibleRefresh);
     }
-  } catch {
-    // ignore storage errors
-  }
+  };
 }
 
-function readStoredCatalog(): PetCatalogItem[] {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return defaultCatalog();
-    const raw = window.localStorage.getItem(CATALOG_STORAGE_KEY);
-    if (!raw) return defaultCatalog();
-    return sanitizeClientCatalog(JSON.parse(raw)) ?? defaultCatalog();
-  } catch {
-    return defaultCatalog();
-  }
-}
-
-function writeStoredCatalog(next: PetCatalogItem[]): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(CATALOG_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-let cachedPlacements: PetPlacementsMap = readStoredPlacements();
-let cachedCatalog: PetCatalogItem[] = readStoredCatalog();
-let cachedImageMap: Map<string, string> = buildImageMap(cachedCatalog);
-let lastFetchedAt = 0;
-let inflight: Promise<void> | null = null;
-const placementListeners = new Set<(next: PetPlacementsMap) => void>();
-const catalogListeners = new Set<(next: PetCatalogItem[]) => void>();
-
-function buildImageMap(catalog: readonly PetCatalogItem[]): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const item of catalog) {
-    if (item.imageUrl) {
-      map.set(item.id, item.imageUrl);
-    }
-  }
-  return map;
-}
-
-export function getCachedPetImageUrl(id: string): string | undefined {
-  return cachedImageMap.get(id);
-}
-
-export function setCachedPetPlacements(next: PetPlacementsMap): void {
-  cachedPlacements = sanitizePetPlacementsMap(next);
-  lastFetchedAt = Date.now();
-  writeStoredPlacements(cachedPlacements);
-  placementListeners.forEach((cb) => cb(cachedPlacements));
-}
-
-export function setCachedPetCatalog(next: readonly PetCatalogItem[]): void {
-  const sanitized = sanitizeClientCatalog(next);
-  if (!sanitized) return;
-  cachedCatalog = sanitized;
-  cachedImageMap = buildImageMap(sanitized);
-  lastFetchedAt = Date.now();
-  writeStoredCatalog(sanitized);
-  catalogListeners.forEach((cb) => cb(cachedCatalog));
-}
-
-async function fetchPublicPetConfig(): Promise<void> {
-  if (inflight) return inflight;
-  inflight = fetch('/api/config/public', { cache: 'no-store' })
-    .then(async (res) => {
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        pet?: {
-          placements?: unknown;
-          catalog?: unknown;
-          unlistedCatalog?: unknown;
-        };
-      };
-      if (data?.pet && 'placements' in data.pet) {
-        setCachedPetPlacements(sanitizePetPlacementsMap(data.pet.placements));
-      }
-      if (data?.pet && Array.isArray(data.pet.catalog)) {
-        const listed = (sanitizeClientCatalog(data.pet.catalog) ?? []).map((item) => ({
-          ...item,
-          enabled: true,
-        }));
-        const unlistedRaw = Array.isArray(data.pet.unlistedCatalog)
-          ? (sanitizeClientCatalog(data.pet.unlistedCatalog) ?? []).map((item) => ({
-              ...item,
-              enabled: false,
-            }))
-          : [];
-        const merged = [...listed, ...unlistedRaw];
-        if (merged.length > 0) {
-          setCachedPetCatalog(merged);
-        }
-      }
-    })
-    .catch(() => {})
-    .finally(() => {
-      inflight = null;
-    });
-  return inflight;
-}
-
-export function usePetPlacements(override?: PetPlacementsMap): PetPlacementsMap {
-  const [placements, setPlacements] = useState<PetPlacementsMap>(override ?? cachedPlacements);
-
-  useEffect(() => {
-    if (override) {
-      setPlacements(override);
-      return;
-    }
-    setPlacements(cachedPlacements);
-    const onUpdate = (next: PetPlacementsMap) => setPlacements(next);
-    placementListeners.add(onUpdate);
-    if (Date.now() - lastFetchedAt > REFRESH_TTL_MS) {
-      void fetchPublicPetConfig();
-    }
-    return () => {
-      placementListeners.delete(onUpdate);
-    };
-  }, [override]);
-
-  return override ?? placements;
-}
-
-export function usePetCatalog(override?: PetCatalogItem[]): PetCatalogItem[] {
-  const [catalog, setCatalog] = useState<PetCatalogItem[]>(override ?? cachedCatalog);
-
-  useEffect(() => {
-    if (override) {
-      setCatalog(override);
-      return;
-    }
-    setCatalog(cachedCatalog);
-    const onUpdate = (next: PetCatalogItem[]) => setCatalog(next);
-    catalogListeners.add(onUpdate);
-    if (Date.now() - lastFetchedAt > REFRESH_TTL_MS) {
-      void fetchPublicPetConfig();
-    }
-    return () => {
-      catalogListeners.delete(onUpdate);
-    };
-  }, [override]);
-
-  return override ?? catalog;
+const skip = () => () => {};
+const read = () => snapshot;
+export function usePetConfig(override?: RuntimeConfig['pet']) {
+  const current = useSyncExternalStore(override ? skip : subscribe, read, read);
+  return override ?? current.pet;
 }
