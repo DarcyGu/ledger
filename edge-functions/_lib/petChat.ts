@@ -600,14 +600,15 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
         try { inlineData = await modelMedia(chatStore(ctx), t.asset); }
         catch { return null; }
       }
+      const attachment = { kind, inlineData, gif: t.asset.media.mime === 'image/gif' };
       if (t.isQuotedAsset) {
         if (cached) {
           return { ...turn, quote: t.quote && { ...t.quote, text: t.quote.text + ' · ' + cached } };
         }
-        return { ...turn, attachment: { kind, inlineData, quoted: true } };
+        return { ...turn, attachment: { ...attachment, quoted: true } };
       }
       return { ...turn, question: [t.question, '[' + label + (cached ? ' · ' + cached : '') + ']'].filter(Boolean).join(' '),
-        attachment: { kind, inlineData } };
+        attachment };
     }));
     // Keep one missing blob from dropping other messages in the same burst.
     const available = inputs.filter(t => t !== null);

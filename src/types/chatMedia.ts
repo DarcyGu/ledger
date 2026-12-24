@@ -1,5 +1,5 @@
 export type MediaKind = 'photo' | 'sticker' | 'voice';
-export const mediaTypes = ['image/jpeg', 'image/webp', 'image/png', 'audio/mp4', 'audio/webm', 'audio/ogg'] as const;
+export const mediaTypes = ['image/jpeg', 'image/webp', 'image/png', 'image/gif', 'audio/mp4', 'audio/webm', 'audio/ogg'] as const;
 export type MediaMime = typeof mediaTypes[number];
 export const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
 export const MAX_VOICE_SECONDS = 60;

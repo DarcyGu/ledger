@@ -2,6 +2,7 @@ import { getStore, type Store } from '@edgeone/pages-blob';
 import { mediaBridge } from './mediaBridge.ts';
 import type { EdgeRequestContext } from './upstashLedger.ts';
 import { MAX_MEDIA_BYTES, MAX_VOICE_SECONDS, mediaTypes, type ChatMedia, type MediaMime } from '../../src/types/chatMedia.ts';
+import { openGif } from '../../src/utils/gifInfo.ts';
 
 export interface MediaStore extends Pick<Store, 'createUploadUrl'> {
   get(key: string, options: { type: 'stream'; consistency: 'strong' }): Promise<ReadableStream<Uint8Array> | null>;
@@ -46,8 +47,9 @@ export function parseMedia(input: unknown): ChatMedia | null {
   if (kind === 'voice' && mime.startsWith('audio/') && m.seconds && Number.isInteger(m.seconds)
       && m.seconds >= 1 && m.seconds <= MAX_VOICE_SECONDS) return { id, kind, mime, seconds: m.seconds };
   if ((kind !== 'photo' && kind !== 'sticker') || !mime.startsWith('image/')) return null;
+  if (mime === 'image/gif' && kind !== 'sticker') return null;
   if (![m.width, m.height].every(n => n && Number.isInteger(n) && n > 0 && n <= 4096)) return null;
-  return { id, kind, mime, width: m.width, height: m.height, thumbnail: kind === 'photo' };
+  return { id, kind, mime, width: m.width, height: m.height, thumbnail: kind === 'photo' || mime === 'image/gif' };
 }
 
 function matches(bytes: Uint8Array, mime: MediaMime) {
@@ -56,6 +58,7 @@ function matches(bytes: Uint8Array, mime: MediaMime) {
     case 'image/jpeg': return tag(0, '\xff\xd8\xff');
     case 'image/webp': return tag(0, 'RIFF') && tag(8, 'WEBP');
     case 'image/png': return tag(0, '\x89PNG\r\n\x1a\n');
+    case 'image/gif': return tag(0, 'GIF87a') || tag(0, 'GIF89a');
     case 'audio/mp4': return tag(4, 'ftyp');
     case 'audio/webm': return tag(0, '\x1a\x45\xdf\xa3');
     case 'audio/ogg': return tag(0, 'OggS');
@@ -92,6 +95,11 @@ export async function readBlob(store: MediaStore, owner: string, media: ChatMedi
   }
   const mime = thumb ? 'image/jpeg' : media.mime;
   if (length < 16 || !matches(bytes, mime)) throw Error('media_format');
+  if (mime === 'image/gif' && !expected) {
+    let gif;
+    try { gif = openGif(bytes); } catch { throw Error('media_format'); }
+    if (gif.width !== media.width || gif.height !== media.height) throw Error('media_dimensions');
+  }
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
   if (expected && digest !== expected) throw Error('media_changed');
@@ -99,8 +107,11 @@ export async function readBlob(store: MediaStore, owner: string, media: ChatMedi
 }
 
 export async function modelMedia(store: MediaStore, asset: StoredAsset) {
-  const { bytes } = await readBlob(store, asset.owner, asset.media, false, asset.digest);
+  // The chat displays the original GIF. The model sees a JPEG of sampled frames in order.
+  const useFrames = asset.media.mime === 'image/gif';
+  if (useFrames && !asset.thumbDigest) throw Error('media_missing');
+  const { bytes, mime } = await readBlob(store, asset.owner, asset.media, useFrames, useFrames ? asset.thumbDigest : asset.digest);
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x4000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x4000));
-  return { mimeType: asset.media.mime === 'audio/mp4' ? 'audio/m4a' : asset.media.mime, data: btoa(binary) };
+  return { mimeType: mime === 'audio/mp4' ? 'audio/m4a' : mime, data: btoa(binary) };
 }
