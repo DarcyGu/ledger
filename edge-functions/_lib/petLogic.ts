@@ -1,9 +1,6 @@
 import {
-  FEED_COST_COINS,
-  FEED_GAIN_EXP,
+  DEFAULT_PET_RULES, STORED_PET_RULES, defaultItem, listedItem,
   MAX_ACTION_HISTORY,
-  MAX_DAILY_BUDGET_CNY,
-  MIN_DAILY_BUDGET_CNY,
   PET_CATALOG,
   PET_CATALOG_MAP,
   PET_CATEGORIES,
@@ -77,20 +74,21 @@ export function applyAdoptPet(
   partner: PetActorInfo,
   rawName: unknown,
   rawPartnerDailyBudget: unknown,
+  rules = DEFAULT_PET_RULES,
 ): PetMutationResult {
   if (existingPet) {
     return { ok: false, status: 409, error: '你们已经领养过暹罗猫了' };
   }
-  const name = normalizePetName(rawName);
+  const name = normalizePetName(rawName, rules);
   if (!name) {
-    return { ok: false, status: 400, error: '请填写 1 到 16 字的暹罗猫昵称' };
+    return { ok: false, status: 400, error: `请填写 1 到 ${rules.maxPetNameLength} 字的暹罗猫昵称` };
   }
-  const partnerDailyBudget = parsePetBudget(rawPartnerDailyBudget);
+  const partnerDailyBudget = parsePetBudget(rawPartnerDailyBudget, rules);
   if (partnerDailyBudget === null) {
     return {
       ok: false,
       status: 400,
-      error: `请为 ${partner.username} 设定 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元的每日预算`,
+      error: `请为 ${partner.username} 设定 ${rules.minDailyBudgetCny} 到 ${rules.maxDailyBudgetCny} 元的每日预算`,
     };
   }
   const pet = createInitialSharedPetState({
@@ -164,7 +162,7 @@ export function applyClaimYesterdayCoins(
     spentSum += cnyVal;
   }
   const spentCny = Math.round(spentSum * 100) / 100;
-  const budgetCny = parsePetBudget(existingPet.budgetsByUser[actor.id]);
+  const budgetCny = parsePetBudget(existingPet.budgetsByUser[actor.id], STORED_PET_RULES);
   if (budgetCny === null) {
     return {
       ok: false,
@@ -240,7 +238,8 @@ export function applyClaimYesterdayCoins(
 export function applyFeedPet(
   existingPet: SharedPetState | null,
   actor: PetActorInfo,
-  params?: { mode?: unknown },
+  params?: { mode?: unknown; expectedCost?: unknown },
+  rules = DEFAULT_PET_RULES,
 ): PetMutationResult<{
   feedCount: number;
   spentCoins: number;
@@ -251,22 +250,25 @@ export function applyFeedPet(
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
   }
-  const maxAffordableFeeds = Math.floor(existingPet.coins / FEED_COST_COINS);
+  if (params?.expectedCost !== undefined && params.expectedCost !== rules.feedCostCoins) {
+    return { ok: false, status: 409, error: '喂食价格已变化，请重新确认' };
+  }
+  const maxAffordableFeeds = Math.floor(existingPet.coins / rules.feedCostCoins);
   if (maxAffordableFeeds < 1) {
     return {
       ok: false,
       status: 400,
-      error: `金币不足，投喂需要 ${FEED_COST_COINS} 金币`,
+      error: `金币不足，投喂需要 ${rules.feedCostCoins} 金币`,
     };
   }
 
   const isFeedAll = params?.mode === 'all';
   const feedCount = isFeedAll ? maxAffordableFeeds : 1;
-  const spentCoins = feedCount * FEED_COST_COINS;
-  const gainedExp = feedCount * FEED_GAIN_EXP;
+  const spentCoins = feedCount * rules.feedCostCoins;
+  const gainedExp = feedCount * rules.feedGainExp;
 
   const nextExp = existingPet.exp + gainedExp;
-  const levelInfo = computePetLevel(nextExp);
+  const levelInfo = computePetLevel(nextExp, rules);
   const leveledUp = levelInfo.level > existingPet.level;
   const nowIso = new Date().toISOString();
   const nextBalance = existingPet.coins - spentCoins;
@@ -323,6 +325,7 @@ export function applySetPartnerBudget(
   actor: PetActorInfo,
   partner: PetActorInfo,
   params: { targetUserId: unknown; dailyBudget: unknown },
+  rules = DEFAULT_PET_RULES,
 ): PetMutationResult {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
@@ -349,13 +352,13 @@ export function applySetPartnerBudget(
       : Number(params.dailyBudget);
   if (
     !Number.isFinite(rawNum) ||
-    rawNum < MIN_DAILY_BUDGET_CNY ||
-    rawNum > MAX_DAILY_BUDGET_CNY
+    rawNum < rules.minDailyBudgetCny ||
+    rawNum > rules.maxDailyBudgetCny
   ) {
     return {
       ok: false,
       status: 400,
-      error: `每日预算需在 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 元之间`,
+      error: `每日预算需在 ${rules.minDailyBudgetCny} 到 ${rules.maxDailyBudgetCny} 元之间`,
     };
   }
 
@@ -382,8 +385,9 @@ export function applySetPartnerBudget(
 export function applyUpdatePet(
   existingPet: SharedPetState | null,
   actor: PetActorInfo,
-  params: { name?: unknown; itemId?: unknown; equip?: unknown },
+  params: { name?: unknown; itemId?: unknown; equip?: unknown; expectedPrice?: unknown },
   catalog?: readonly PetCatalogItem[],
+  rules = DEFAULT_PET_RULES,
 ): PetMutationResult<{ coinEntry?: PetCoinLedgerEntry }> {
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
@@ -392,9 +396,9 @@ export function applyUpdatePet(
   const nowIso = new Date().toISOString();
 
   if (params.name !== undefined) {
-    const nextName = normalizePetName(params.name);
+    const nextName = normalizePetName(params.name, rules);
     if (!nextName) {
-      return { ok: false, status: 400, error: '宠物昵称需在 1 到 16 字之间' };
+      return { ok: false, status: 400, error: `宠物昵称需在 1 到 ${rules.maxPetNameLength} 字之间` };
     }
     const nextPet: SharedPetState = {
       ...existingPet,
@@ -425,25 +429,28 @@ export function applyUpdatePet(
     const current = equippedPetItems(existingPet, activeCatalog);
     const active = current.some(entry => entry.id === item.id);
     const buying = !ownsPetItem(existingPet, item);
-    if (buying && item.enabled === false) {
+    if (buying && !listedItem(item)) {
       return { ok: false, status: 400, error: '该商品已下架' };
+    }
+    if (buying && params.expectedPrice !== undefined && params.expectedPrice !== item.price) {
+      return { ok: false, status: 409, error: '商品价格已变化，请重新确认' };
     }
     const equip = typeof params.equip === 'boolean' ? params.equip : !active;
     if (!equip && buying) return { ok: false, status: 400, error: '尚未拥有这件商品' };
-    if (active === equip || (!equip && item.price === 0)) {
+    if (active === equip || (!equip && defaultItem(item))) {
       return { ok: true, pet: existingPet };
     }
     if (buying && existingPet.coins < item.price) {
       return { ok: false, status: 400, error: `金币不足，购买「${item.name}」需要 ${item.price} 金币` };
     }
 
-    const applied = placePetItem(current, item, equip).filter(entry => entry.price !== 0);
+    const applied = placePetItem(current, item, equip).filter(entry => !defaultItem(entry));
     const balance = existingPet.coins - (buying ? item.price : 0);
     const verb = !equip ? '收起了' : item.category === 'decor' || item.category === 'toy' ? '摆上了' : '换上了';
     const nextPet: SharedPetState = {
       ...existingPet,
       coins: balance,
-      unlockedItems: buying ? [...existingPet.unlockedItems, item.id] : existingPet.unlockedItems,
+      unlockedItems: equip && !defaultItem(item) && !existingPet.unlockedItems.includes(item.id) ? [...existingPet.unlockedItems, item.id] : existingPet.unlockedItems,
       equippedAccessories: applied.filter(entry => entry.category === 'accessory').map(entry => entry.id),
       equippedDecorations: applied.filter(entry => entry.category !== 'accessory').map(entry => entry.id),
       ...buildActionHistory(existingPet, {

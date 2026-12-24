@@ -8,7 +8,7 @@ import {
   MAX_PET_NAME_LENGTH,
   MIN_DAILY_BUDGET_CNY,
   PET_CATALOG,
-  sanitizePetImageUrl,
+  sanitizePetImageUrl, PET_CATALOG_MAP, PET_SLOTS, defaultItem, listedItem, type PetArt, type Listing,
   type PetCatalogCategory,
   type PetCatalogItem,
   type PetCatalogSlot,
@@ -159,7 +159,20 @@ function sanitizeModels(raw: unknown, fallback: string[]): string[] {
   return valid.length > 0 ? valid : [...fallback];
 }
 
-function sanitizeCatalog(raw: unknown, fallback: AdminPetCatalogItem[]): AdminPetCatalogItem[] {
+function sanitizeArt(value: unknown, slot: PetCatalogSlot): PetArt | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { template, mask, theme, layer, shadow, hanging } = value as PetArt;
+  const art: PetArt = {};
+  if (template && PET_CATALOG_MAP.get(template)?.slot === slot) art.template = template;
+  if (mask && ['none','hat','bow','scarf'].includes(mask)) art.mask = mask;
+  if (theme === 'dark' || theme === 'light') art.theme = theme;
+  if (layer === 'front' || layer === 'back') art.layer = layer;
+  if (shadow && ['normal','none','glow'].includes(shadow)) art.shadow = shadow;
+  if (typeof hanging === 'boolean') art.hanging = hanging;
+  return Object.keys(art).length ? art : undefined;
+}
+
+export function sanitizeCatalog(raw: unknown, fallback: AdminPetCatalogItem[]): AdminPetCatalogItem[] {
   if (!Array.isArray(raw)) return fallback.map((i) => ({ ...i }));
   const seen = new Set<string>();
   const out: AdminPetCatalogItem[] = [];
@@ -170,9 +183,11 @@ function sanitizeCatalog(raw: unknown, fallback: AdminPetCatalogItem[]): AdminPe
     const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 24) : '';
     const category = obj.category as PetCatalogCategory;
     const slot = obj.slot as PetCatalogSlot;
-    if (!ITEM_ID_RE.test(id) || seen.has(id) || !name) continue;
-    if (!VALID_CATEGORIES.has(category) || !VALID_SLOTS.has(slot)) continue;
+    if (!ITEM_ID_RE.test(id) || id in Object.prototype || seen.has(id) || !name) continue;
+    if (!VALID_CATEGORIES.has(category) || !VALID_SLOTS.has(slot) || !PET_SLOTS[category].includes(slot)) continue;
     const imageUrl = sanitizePetImageUrl(obj.imageUrl);
+    const status = obj.status as Listing;
+    const art = sanitizeArt(obj.art, slot);
     seen.add(id);
     out.push({
       id,
@@ -180,12 +195,50 @@ function sanitizeCatalog(raw: unknown, fallback: AdminPetCatalogItem[]): AdminPe
       category,
       slot,
       price: clampInt(obj.price, 0, 0, 999999),
-      enabled: obj.enabled !== false,
+      enabled: status ? status === 'listed' : obj.enabled !== false,
+      ...(['draft','listed','unlisted','archived'].includes(status) ? { status } : {}),
+      ...(typeof obj.isDefault === 'boolean' ? { isDefault: obj.isDefault } : {}),
+      ...(art ? { art } : {}),
       ...(imageUrl ? { imageUrl } : {}),
     });
-    if (out.length >= 100) break;
   }
   return out.length > 0 ? out : fallback.map((i) => ({ ...i }));
+}
+
+// Reads tolerate legacy records. Writes must never silently drop or clamp an item.
+export function catalogError(raw: unknown, pet: RuntimeConfig['pet']): string | undefined {
+  const input = raw as Partial<RuntimeConfig['pet']> | undefined;
+  if (!input) return;
+  for (const key of ['minDailyBudgetCny','maxDailyBudgetCny','feedCostCoins','feedGainExp',
+    'expPerLevel','expIncrementPerLevel','maxPetNameLength'] as const) {
+    if (input[key] !== undefined && input[key] !== pet[key]) return '宠物数值超出范围，请检查预算、喂食、经验和昵称限制';
+  }
+  if (input.catalog !== undefined) {
+    if (!Array.isArray(input.catalog) || input.catalog.length !== pet.catalog.length) return '商品编号重复，或商品名称、分类、位置不合法';
+    const defaults = new Set<string>();
+    for (const [i, item] of pet.catalog.entries()) {
+      const original = input.catalog[i];
+      const builtIn = PET_CATALOG_MAP.get(item.id);
+      if (builtIn && (item.slot !== builtIn.slot || item.status === 'draft')) return '内置商品不能修改位置类型或设为草稿';
+      if (original?.art?.template && !item.art?.template) return '位置模板与商品位置不匹配';
+      if (original?.id !== item.id || original.name.trim() !== item.name || item.price !== original.price ||
+          (original.imageUrl && !item.imageUrl) || (original.status && !item.status)) return '请检查商品编号、名称、价格、图片或状态';
+      if (!PET_CATALOG_MAP.has(item.id) && !item.imageUrl && item.status !== 'draft') return item.name + ' 需要添加图片';
+      if (defaultItem(item)) {
+        if (defaults.has(item.slot) || item.price !== 0 || !listedItem(item)) return '每个位置最多一件默认商品，且必须免费上架';
+        defaults.add(item.slot);
+      }
+    }
+    if (!defaults.has('background') || !defaults.has('bed')) return '必须保留默认背景和猫窝';
+  }
+  if (input.placements !== undefined) {
+    const byId = new Map(pet.catalog.map(i => [i.id, i]));
+    for (const id of Object.keys(input.placements ?? {})) {
+      const category = byId.get(id)?.category;
+      const kind = category === 'toy' || category === 'decor' ? 'prop' : category;
+      if (!kind || pet.placements[id]?.kind !== kind) return '位置参数与商品类型不符，检查 ' + id;
+    }
+  }
 }
 
 export function sanitizeRuntimeConfig(
@@ -315,9 +368,10 @@ export function getPublicRuntimeConfig(config: RuntimeConfig) {
       expPerLevel: config.pet.expPerLevel,
       expIncrementPerLevel: config.pet.expIncrementPerLevel,
       maxPetNameLength: config.pet.maxPetNameLength,
-      catalog: config.pet.catalog.filter((item) => item.enabled),
-      unlistedCatalog: config.pet.catalog.filter((item) => !item.enabled),
-      placements: clonePetPlacementsMap(config.pet.placements),
+      catalog: config.pet.catalog.filter(listedItem),
+      unlistedCatalog: config.pet.catalog.filter((item) => !listedItem(item) && item.status !== 'draft'),
+      placements: Object.fromEntries(config.pet.catalog.filter(i => i.status !== 'draft' && config.pet.placements[i.id])
+        .map(i => [i.id, config.pet.placements[i.id]])),
     },
   };
 }

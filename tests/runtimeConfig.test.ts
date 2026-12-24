@@ -504,8 +504,8 @@ test('pet asset upload validates magic bytes, serves immutable images, and prese
   resetAdminMemoryStoreForTests();
   const { clearPetAssetCacheForTests } = await import('../edge-functions/_lib/petAssets.ts');
   clearPetAssetCacheForTests();
-  const { onRequestPost: uploadAssetPost } = await import('../edge-functions/api/admin/pet-assets.ts');
-  const { onRequestGet: assetGet } = await import('../edge-functions/api/pet/asset.ts');
+  const { onRequestPost: uploadAssetPost } = await import('../cloud-functions/api/admin/pet-assets.ts');
+  const { onRequestGet: assetGet } = await import('../cloud-functions/api/pet/asset.ts');
 
   const store = createConfigStore({});
   const token = await createAdminSession(store, 'darcy');

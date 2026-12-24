@@ -1,5 +1,5 @@
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
-import { equippedPetItems, isValidDateKey, PET_CATEGORIES, shiftUtcDateKey, type SharedPetState } from './petConfig.ts';
+import { type PetCatalogItem, equippedPetItems, isValidDateKey, PET_CATEGORIES, shiftUtcDateKey, type SharedPetState } from './petConfig.ts';
 import type { ChatMessageRecord } from './upstashLedger.ts';
 import { avoidedTopics, speakingChange, staysOnTopic, stylePrefix } from './petChatStyle.ts';
 import { isLedgerReceipt } from './petChatIntent.ts';
@@ -39,6 +39,7 @@ export interface PetAnswer {
   forgetTopics: ForgetTopic[];
 }
 export interface ChatContext {
+  catalog?: PetCatalogItem[];
   quote?: ChatMessageRecord['quote'];
   pet: SharedPetState;
   day: string;
@@ -206,22 +207,22 @@ export function recall(facts: Fact[], question: string, limit?: number) {
   return (typeof limit === 'number' && limit > 0 ? ranked.slice(0, limit) : ranked).map(({ f }) => f);
 }
 
-export function currentOutfit(pet: SharedPetState) {
-  const worn = equippedPetItems(pet).filter(item => item.category === 'accessory');
+export function currentOutfit(pet: SharedPetState, catalog?: PetCatalogItem[]) {
+  const worn = equippedPetItems(pet, catalog).filter(item => item.category === 'accessory');
   return worn.length ? '我现在戴着' + worn.map(item => item.name).join('、') + '。' : '我现在没戴任何饰品呀。';
 }
 
-export function renderWearStatus(reply: string, pet: SharedPetState, question = '') {
+export function renderWearStatus(reply: string, pet: SharedPetState, question = '', catalog?: PetCatalogItem[]) {
   // Also handle a literal model response instead of the requested placeholder.
   return reply.split(/(?<=[。！？!?])/u).map(sentence => {
-    if (/\{穿戴\}/.test(sentence)) return sentence.replace(/\{穿戴\}[。!！]?/g, () => currentOutfit(pet));
+    if (/\{穿戴\}/.test(sentence)) return sentence.replace(/\{穿戴\}[。!！]?/g, () => currentOutfit(pet, catalog));
     const claim = /(?:我|本喵|现在|头上|脖子上|身上).{0,10}(?:戴着|戴了|戴的是|穿着|穿的是|佩戴的是)/;
     if (claim.test(sentence)) {
       if (/如果|想|建议|觉得|适合|[?？]|谁|哪|没问|不问|才|自作多情|顺口|顺嘴|不让|凭什么|非要|哪有|又没|只是|没说|别管|好看才/.test(sentence) ||
           /(?:谁|没|别|不)问/.test(question)) {
         return sentence;
       }
-      return currentOutfit(pet);
+      return currentOutfit(pet, catalog);
     }
     return sentence;
   }).join('');
@@ -527,8 +528,8 @@ export function petChatPrompt(c: ChatContext, nowMs?: number, turns?: PetTurn[],
     ...(c.queryLedger ? { 查账日期范围: ledgerCalendar(c.day) } : {}),
     ...(hasAud ? { 参考汇率: { AUD兑CNY: rate } } : {}),
     小窝: { 名字: c.pet.name, 等级: c.pet.level, 金币: c.pet.coins, 喂鱼次数: c.pet.totalFeeds,
-      当前佩戴: currentOutfit(c.pet),
-      房间布置: equippedPetItems(c.pet).filter(item => item.category !== 'accessory')
+      当前佩戴: currentOutfit(c.pet, c.catalog),
+      房间布置: equippedPetItems(c.pet, c.catalog).filter(item => item.category !== 'accessory')
         .map(item => [PET_CATEGORIES[item.category], item.name]),
       动态: c.pet.actionHistory.slice(0, 6).map(a => [who(a.actorId), clean(a.summary), formatRelativeTime(a.createdAt, effectiveNow)]) },
     主人: roles.map((role, i) => ({
@@ -1003,7 +1004,7 @@ function processAnswer(result: ModelAnswer, c: ChatContext, turn: PetTurn): PetA
       ? result.reply.split(/\n{2,}/).map(s => s.trim()).filter(Boolean)
       : [];
   const sanitizeSentence = (rawText: string) => {
-    const t = renderWearStatus(rawText.trim(), c.pet, c.question)
+    const t = renderWearStatus(rawText.trim(), c.pet, c.question, c.catalog)
       .replace(/甲方|乙方/g, (s: string) => c.names[s === roles[0] ? 0 : 1])
       .replace(/(爸爸|妈妈|老爸|老妈|老爹|麻麻|粑粑|爹|娘|家长|哥哥|姐姐|弟弟|妹妹|主人)[(（]\s*(?:[^()（）\n]{1,20})\s*[)）]/g, '$1');
     return t.trim();

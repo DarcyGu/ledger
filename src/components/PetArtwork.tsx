@@ -5,7 +5,7 @@ import {
   type PetAccessoryPlacement,
   type PetItemPlacement,
 } from '../../edge-functions/_lib/petPlacements';
-import { getCachedPetImageUrl } from '../hooks/usePetPlacements';
+import type { PetArt } from '../../edge-functions/_lib/petConfig';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 
 declare const __PET_ARTWORK_VERSIONS__: Record<string, string> | undefined;
@@ -16,8 +16,11 @@ export const PET_ARTWORK_VERSIONS: Record<string, string> =
     : {};
 
 export function petArtworkUrl(id: string, customImageUrl?: string) {
-  const custom = customImageUrl ?? getCachedPetImageUrl(id);
-  if (custom) return custom;
+  if (customImageUrl) {
+    const builtIn = /^\/assets\/pet\/([a-z0-9_]+)\.webp$/.exec(customImageUrl);
+    if (!builtIn) return customImageUrl;
+    id = builtIn[1];
+  }
   const version = PET_ARTWORK_VERSIONS[id];
   return version ? `/assets/pet/${id}.webp?v=${version}` : `/assets/pet/${id}.webp`;
 }
@@ -41,6 +44,7 @@ export function PetArtwork({
     : style;
   return (
     <img
+      referrerPolicy="no-referrer"
       ref={imgRef}
       className={className}
       src={src ?? undefined}
@@ -64,8 +68,9 @@ export function resolveAccessoryPlacement(
 export function PetAccessory({
   id,
   imageUrl,
-  placement,
+  placement, mask,
 }: {
+  mask?: PetArt["mask"];
   id: string;
   imageUrl?: string;
   placement?: PetItemPlacement | PetAccessoryPlacement;
@@ -85,9 +90,9 @@ export function PetAccessory({
       preserveAspectRatio="none"
     />
   );
-  if (id === 'acc_scarf' || id === 'acc_santa_hat') {
+  if (mask === 'scarf' || mask === 'hat') {
     // Tuck the brim behind the exposed ear and the collar behind the chin.
-    const visiblePart = id === 'acc_santa_hat'
+    const visiblePart = mask === 'hat'
       ? 'M80 -60H540V240H210C215 133 202 72 80 43Z'
       : 'M65 265C130 305 175 333 257 330S378 288 440 257V530H65Z';
     return (
@@ -101,7 +106,7 @@ export function PetAccessory({
   }
   return (
     <g className="room-wearable">
-      {id === 'acc_bow' && (
+      {mask === 'bow' && (
         <>
           <linearGradient id={key}>
             <stop stopColor="#440f0a" stopOpacity=".1" />

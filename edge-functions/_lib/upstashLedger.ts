@@ -21,12 +21,15 @@ export interface UpstashEnv {
   SUPABASE_ANON_KEY?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  MEDIA_PRIMARY_ORIGIN?: string;
+  MEDIA_BRIDGE_SECRET?: string;
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
 }
 
 export interface EdgeRequestContext {
   mediaStore?: import('./chatMedia.ts').MediaStore;
+  petBlob?: import('./petAssets.ts').PetAssetBlob;
   request: Request;
   env?: UpstashEnv;
   params?: Record<string, string>;
@@ -1288,7 +1291,7 @@ export function petSnapshot(raw: string | null) {
 export async function listUpstashPetCoinLedger(
   cfg: UpstashConfig,
   user: StoredUserRecord,
-  options: { limit?: number; offset?: number } = {},
+  options: { limit?: number; offset?: number; maxPageSize?: number } = {},
 ): Promise<{
   entries: PetCoinLedgerEntry[];
   total: number;
@@ -1305,7 +1308,7 @@ export async function listUpstashPetCoinLedger(
   const rawOffset = typeof options.offset === 'number' && Number.isFinite(options.offset)
     ? options.offset
     : 0;
-  const safeLimit = Math.max(1, Math.min(MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
+  const safeLimit = Math.max(1, Math.min(options.maxPageSize ?? MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
   const safeOffset = Math.max(0, Math.floor(rawOffset));
   const stop = safeOffset + safeLimit - 1;
   const ledgerKey = petCoinLedgerKey(user.id, partner.id);

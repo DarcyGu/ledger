@@ -1,5 +1,5 @@
 import {
-  createDefaultRuntimeConfig,
+  createDefaultRuntimeConfig, catalogError,
   sanitizeRuntimeConfig,
   type RuntimeConfig,
   type RuntimeConfigSection,
@@ -13,9 +13,11 @@ import {
   sha256Hex,
   verifyPasswordPbkdf2,
   type EdgeRequestContext,
-  type UpstashEnv,
+  type UpstashEnv, type UpstashConfig,
 } from './upstashLedger.ts';
 
+export const PET_USED_KEY = 'daxi:admin:pet-used';
+export const PET_ASSET_KEY_PREFIX = 'daxi:admin:pet-asset:';
 export const ADMIN_CONFIG_KEY = 'daxi:admin:config';
 export const ADMIN_CRED_KEY = 'daxi:admin:cred';
 export const ADMIN_SESSION_PREFIX = 'daxi:admin:session:';
@@ -32,6 +34,9 @@ export interface ConfigStoreAdapter {
   set(key: string, value: string, ttlSeconds?: number): Promise<void>;
   setNx(key: string, value: string): Promise<boolean>;
   del(key: string): Promise<void>;
+  keys(prefix: string): Promise<string[]>;
+  // Atomically guard config edits against other admins, purchases and asset removal.
+  commit(raw: string | null, next: string, removed: string[], assets: string[], deleteKey?: string): Promise<number>;
 }
 
 interface StoredAdminCredential {
@@ -49,8 +54,20 @@ interface StoredAdminSession {
 const memoryEntries = new Map<string, { value: string; expiresAt: number | null }>();
 const loginFailures = new Map<string, { count: number; lockUntil: number }>();
 
+const usedItems = new Set<string>();
+export function markLocalPetItemUsed(id: string) { usedItems.add(id); }
+
 const memoryAdapter: ConfigStoreAdapter = {
   mode: 'memory',
+  async keys(prefix) { return [...memoryEntries.keys()].filter(k => k.startsWith(prefix)); },
+  async commit(raw, next, removed, assets, deleteKey) {
+    if ((memoryEntries.get(ADMIN_CONFIG_KEY)?.value ?? null) !== raw) return 0;
+    if (removed.some(id => usedItems.has(id))) return -1;
+    if (assets.some(key => !memoryEntries.has(key))) return -2;
+    if (deleteKey) memoryEntries.delete(deleteKey);
+    else memoryEntries.set(ADMIN_CONFIG_KEY, { value: next, expiresAt: null });
+    return 1;
+  },
   async get(key) {
     const entry = memoryEntries.get(key);
     if (!entry) return null;
@@ -77,11 +94,68 @@ const memoryAdapter: ConfigStoreAdapter = {
   },
 };
 
+// Only a destructive catalog edit needs this one-time backfill. Never scan on
+// room reads or purchases. New acquisitions update the set in commitRoom.
+async function indexExistingItems(store: ConfigStoreAdapter, cfg: UpstashConfig) {
+  const marker = PET_USED_KEY + ':indexed';
+  if (await store.get(marker)) return;
+  const ids = new Set<string>();
+  const add = (id: unknown) => { if (typeof id === 'string' && id) ids.add(id); };
+  const keys = await store.keys('ledger:pet:');
+  const rooms = keys.filter(key => /^ledger:pet:[^:]+:[^:]+$/.test(key));
+  for (let i = 0; i < rooms.length; i += 50) {
+    const rows = await redisCmd<(string | null)[]>(cfg, 'MGET', ...rooms.slice(i, i + 50));
+    for (const row of rows) {
+      if (!row) continue;
+      const pet = JSON.parse(row);
+      add(pet.equippedAccessory);
+      for (const field of [pet.unlockedItems, pet.equippedAccessories, pet.equippedDecorations]) {
+        if (field) Object.values(field).forEach(add);
+      }
+    }
+  }
+  for (const key of keys.filter(key => /^ledger:pet:coins:[^:]+:[^:]+$/.test(key))) {
+    for (let offset = 0; ; offset += 250) {
+      const entries = await redisCmd<string[]>(cfg, 'LRANGE', key, offset, offset + 249);
+      for (const entry of entries) add(JSON.parse(entry).itemId);
+      if (entries.length < 250) break;
+    }
+  }
+  if (ids.size) await redisCmd(cfg, 'SADD', PET_USED_KEY, ...ids);
+  await store.set(marker, '1');
+}
+
 export function createConfigStore(env?: UpstashEnv): ConfigStoreAdapter {
   const upstash = getUpstashConfig(env);
   if (!upstash) return memoryAdapter;
   return {
     mode: 'upstash-redis',
+    async keys(prefix) {
+      const keys = new Set<string>();
+      let cursor = '0';
+      do {
+        const result = await redisCmd<[string, string[]]>(upstash, 'SCAN', cursor, 'MATCH', prefix + '*', 'COUNT', 250);
+        result[1].forEach(k => keys.add(k));
+        cursor = String(result[0]);
+      } while (cursor !== '0');
+      return [...keys];
+    },
+    async commit(raw, next, removed, assets, deleteKey) {
+      if (removed.length) await indexExistingItems(this, upstash);
+      return redisCmd<number>(upstash, 'EVAL', `
+        if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
+        for i=4,#ARGV do
+          if redis.call('SISMEMBER', KEYS[2], ARGV[i]) == 1 then return -1 end
+        end
+        for i=4,#KEYS do
+          if redis.call('EXISTS', KEYS[i]) == 0 then return -2 end
+        end
+        if ARGV[3] == 'delete' then redis.call('DEL', KEYS[3])
+        else redis.call('SET', KEYS[1], ARGV[2]) end
+        return 1
+      `, 3 + assets.length, ADMIN_CONFIG_KEY, PET_USED_KEY, deleteKey ?? ADMIN_CONFIG_KEY,
+        ...assets, raw ?? '', next, deleteKey ? 'delete' : 'save', ...removed);
+    },
     async get(key) {
       return redisCmd<string | null>(upstash, 'GET', key);
     },
@@ -122,26 +196,55 @@ export async function getRuntimeConfig(
     const value = raw ? sanitizeRuntimeConfig(JSON.parse(raw)) : createDefaultRuntimeConfig();
     cachedConfig = { value, expiresAt: now + CONFIG_CACHE_TTL_MS, mode: store.mode };
     return value;
-  } catch {
-    return createDefaultRuntimeConfig();
+  } catch (error) {
+    if (options?.forceRefresh) throw error;
+    return cachedConfig?.mode === store.mode ? cachedConfig.value : createDefaultRuntimeConfig();
   }
 }
+
+export class ConfigError extends Error {}
+export function configFailure(error: unknown) {
+  return error instanceof ConfigError ? jsonResponse({ error: error.message }, 409)
+    : jsonResponse({ error: '配置存储暂时不可用，请重试' }, 503);
+}
+const conflict = '配置已更新，请重新加载后台后再操作';
 
 export async function saveRuntimeConfig(
   store: ConfigStoreAdapter,
   nextInput: unknown,
-  options?: { replaceAll?: boolean },
+  options?: { replaceAll?: boolean; expectedVersion?: number },
 ): Promise<RuntimeConfig> {
   const currentRaw = await store.get(ADMIN_CONFIG_KEY);
   const current = currentRaw ? sanitizeRuntimeConfig(JSON.parse(currentRaw)) : createDefaultRuntimeConfig();
   const base = options?.replaceAll ? createDefaultRuntimeConfig() : current;
   const sanitized = sanitizeRuntimeConfig(nextInput, base);
+  const input = nextInput as Partial<RuntimeConfig>;
+  const version = options?.replaceAll ? options.expectedVersion : input?.version;
+  if (version !== undefined && version !== current.version) throw new ConfigError(conflict);
+  const invalid = catalogError(input?.pet, sanitized.pet);
+  if (invalid) throw new ConfigError(invalid);
+  const next = new Map(sanitized.pet.catalog.map(i => [i.id, i]));
+  const removed: string[] = [];
+  for (const old of current.pet.catalog) {
+    const item = next.get(old.id);
+    if (!item) {
+      removed.push(old.id);
+      delete sanitized.pet.placements[old.id];
+    } else if (old.status !== 'draft' && (old.slot !== item.slot || old.category !== item.category || item.status === 'draft')) {
+      throw new ConfigError(old.name + ' 已发布，不能更换位置类型或退回草稿，请复制为新商品');
+    }
+  }
+  const assets = [...new Set(sanitized.pet.catalog.flatMap(i => i.imageUrl?.startsWith('/api/pet/asset?id=')
+    ? [PET_ASSET_KEY_PREFIX + i.imageUrl.split('=')[1]] : []))];
   const saved: RuntimeConfig = {
     ...sanitized,
     version: current.version + 1,
     updatedAt: new Date().toISOString(),
   };
-  await store.set(ADMIN_CONFIG_KEY, JSON.stringify(saved));
+  const result = await store.commit(currentRaw, JSON.stringify(saved), removed, assets);
+  if (result === -1) throw new ConfigError('已有人拥有该商品，不能删除。请保留商品并下架或归档');
+  if (result === -2) throw new ConfigError('引用的素材不存在，请重新上传图片');
+  if (result !== 1) throw new ConfigError(conflict);
   cachedConfig = { value: saved, expiresAt: Date.now() + CONFIG_CACHE_TTL_MS, mode: store.mode };
   return saved;
 }
@@ -149,10 +252,11 @@ export async function saveRuntimeConfig(
 export async function resetRuntimeConfig(
   store: ConfigStoreAdapter,
   section?: RuntimeConfigSection | 'all',
+  expectedVersion?: number,
 ): Promise<RuntimeConfig> {
   const defaults = createDefaultRuntimeConfig();
   if (!section || section === 'all') {
-    return saveRuntimeConfig(store, defaults, { replaceAll: true });
+    return saveRuntimeConfig(store, defaults, { replaceAll: true, expectedVersion });
   }
   const currentRaw = await store.get(ADMIN_CONFIG_KEY);
   const current = currentRaw ? sanitizeRuntimeConfig(JSON.parse(currentRaw)) : createDefaultRuntimeConfig();
@@ -160,7 +264,7 @@ export async function resetRuntimeConfig(
     ...current,
     [section]: defaults[section],
   };
-  return saveRuntimeConfig(store, merged, { replaceAll: true });
+  return saveRuntimeConfig(store, merged, { replaceAll: true, expectedVersion: expectedVersion ?? current.version });
 }
 
 export function getAdminUsername(env?: UpstashEnv): string {
@@ -398,6 +502,7 @@ export function requireAdminResponse(): Response {
 }
 
 export function resetAdminMemoryStoreForTests(): void {
+  usedItems.clear();
   memoryEntries.clear();
   loginFailures.clear();
   cachedConfig = null;

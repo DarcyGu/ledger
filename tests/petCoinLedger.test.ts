@@ -102,16 +102,17 @@ test('Upstash requests append all coin changes to the pair ledger alongside the 
     }
     assert.equal(cmd[0], 'EVAL');
     if (cmd[1].includes('HGETALL')) {
-      if (cmd[2] === 6) assert.equal(cmd[8], 'ledger:expenses:a');
+      assert.equal(cmd[2 + cmd[2]], 'daxi:admin:config');
+      if (cmd[2] === 7) assert.equal(cmd[8], 'ledger:expenses:a');
       return Response.json({ result: ['ok', owner.username, partner.username, room, '', ['lunch', expense]] });
     }
     assert.equal(cmd[6], roomKey);
     assert.equal(cmd[8], ledgerKey);
-    assert.equal(cmd[11], room);
+    assert.equal(cmd[13], room);
     assert.match(cmd[1], /'LPUSH', KEYS\[6\], ARGV\[5\]/);
     assert.doesNotMatch(cmd[1], /LTRIM|EXPIRE|LPOP|RPOP/i);
-    room = cmd[12];
-    if (cmd[13]) receipts.unshift(cmd[13]);
+    room = cmd[14];
+    if (cmd[15]) receipts.unshift(cmd[15]);
     return Response.json({ result: ['ok'] });
   });
 

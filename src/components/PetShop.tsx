@@ -1,3 +1,4 @@
+import { listedItem, defaultItem } from '../../edge-functions/_lib/petConfig';
 import { useState } from 'react';
 import { Check, PackageOpen, ShoppingBag } from 'lucide-react';
 import {
@@ -25,11 +26,11 @@ const categories = Object.keys(PET_CATEGORIES) as PetCatalogCategory[];
 
 export function PetShop({ pet, catalog = PET_CATALOG, equipped, preview, busy, onPreview, onEquip, onPurchase }: PetShopProps) {
   const [ownedOnly, setOwnedOnly] = useState(false);
-  const [category, setCategory] = useState<PetCatalogCategory>('background');
+  const [category, setCategory] = useState<PetCatalogCategory>(preview?.category ?? 'background');
   const [lastItemId, setLastItemId] = useState<string>();
   const visible = catalog.filter(item =>
     item.category === category
-    && (ownedOnly ? ownsPetItem(pet, item) : item.enabled !== false));
+    && (ownedOnly ? ownsPetItem(pet, item) : listedItem(item)));
   const isActive = (item: PetCatalogItem) => equipped.some(active => active.id === item.id);
   // Keep the action on the same item after a purchase or removal. Several
   // pieces of furniture or accessories can be in use at the same time.
@@ -38,7 +39,7 @@ export function PetShop({ pet, catalog = PET_CATALOG, equipped, preview, busy, o
   const owned = selected && ownsPetItem(pet, selected);
   const replacement = selected && equipped.find(item => item.slot === selected.slot && item.id !== selected.id);
   const missing = selected && !owned ? selected.price - pet.coins : 0;
-  const fixed = active && selected.price === 0;
+  const fixed = active && defaultItem(selected);
 
   function selectTab(nextOwned: boolean, nextCategory: PetCatalogCategory) {
     onPreview(null);

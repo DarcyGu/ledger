@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useState, type CSSProperties } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { PetPlacementsMap } from '../../edge-functions/_lib/petPlacements';
-import { usePetPlacements } from '../hooks/usePetPlacements';
+import { getDefaultPetPlacement } from '../../edge-functions/_lib/petPlacements';
+import { maskOf, templateOf } from '../../edge-functions/_lib/petConfig';
 import type { PetCatalogItem } from '../types/pet';
 import { PetAccessory, PetArtwork } from './PetArtwork';
 
@@ -13,31 +14,24 @@ interface SiameseCatSceneProps {
   placements?: PetPlacementsMap;
 }
 
-function getBackgroundStyle(id: string, placements: PetPlacementsMap): CSSProperties | undefined {
-  const override = placements[id];
-  if (!override || override.kind !== 'background') return undefined;
-  return { objectPosition: `${override.posX}% ${override.posY}%` };
-}
-
-function getBedStyle(id: string, placements: PetPlacementsMap): CSSProperties | undefined {
-  const override = placements[id];
-  if (!override || override.kind !== 'bed') return undefined;
-  const style = { '--depth': String(override.depth) } as CSSProperties;
-  if (override.offsetX !== 0 || override.offsetY !== 0 || override.scale !== 1) {
-    style.transform = `translate(${override.offsetX}cqw, ${override.offsetY}cqh) scale(${override.scale})`;
+function artworkStyle(item: PetCatalogItem | undefined, placements: PetPlacementsMap): CSSProperties | undefined {
+  if (!item) return;
+  const p = placements[item.id] ?? getDefaultPetPlacement(templateOf(item), item.category);
+  if (p.kind === 'background') {
+    const position = [p.posX + '%', p.posY + '%'].join(' ');
+    return { objectPosition: position, ...(p.zoom && p.zoom !== 1 ? { transform: 'scale(' + p.zoom + ')', transformOrigin: position } : {}) };
+  }
+  if (p.kind === 'accessory') return;
+  const style: CSSProperties = p.kind === 'bed' ? { '--depth': String(p.depth) } as CSSProperties : {};
+  if (p.offsetX || p.offsetY || p.scale !== 1 || p.rotate) {
+    style.transform = 'translate(' + p.offsetX + 'cqw, ' + p.offsetY + 'cqh) rotate(' + (p.rotate ?? 0) + 'deg) scale(' + p.scale + ')';
     style.transformOrigin = 'center bottom';
   }
+  if (item.art?.shadow === 'none') style.filter = 'none';
+  if (item.art?.shadow === 'normal') style.filter = 'drop-shadow(1px 3px 2px #52311736) drop-shadow(5px 9px 7px #3624171f)';
+  if (item.art?.shadow === 'glow') style.filter = 'drop-shadow(0 3px 2px #61320b45) drop-shadow(0 -4px 10px #ffcb7247)';
+  if (item.art?.layer === 'front') style.zIndex = 1;
   return style;
-}
-
-function getPropStyle(id: string, placements: PetPlacementsMap): CSSProperties | undefined {
-  const override = placements[id];
-  if (!override || override.kind !== 'prop') return undefined;
-  if (override.offsetX === 0 && override.offsetY === 0 && override.scale === 1) return undefined;
-  return {
-    transform: `translate(${override.offsetX}cqw, ${override.offsetY}cqh) scale(${override.scale})`,
-    transformOrigin: 'center bottom',
-  };
 }
 
 export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
@@ -47,7 +41,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   petName = '暹罗猫',
   placements: placementsProp,
 }) => {
-  const placements = usePetPlacements(placementsProp);
+  const placements = placementsProp ?? {};
   const prefersReducedMotion = useReducedMotion();
   const catId = useId();
   const [reaction, setReaction] = useState<{ bounce: boolean } | null>(null);
@@ -70,7 +64,8 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   const bed = bedItem?.id ?? 'bed_wicker';
   const accessories = items.filter(item => item.category === 'accessory');
   // Only the viewer's right ear is tucked under the Santa hat.
-  const portraitTop = itemAt('head')?.id === 'acc_santa_hat'
+  const head = itemAt('head');
+  const portraitTop = head && maskOf(head) === 'hat'
     ? 'M0 0H252V68Q330 62 391 108L427 165H512'
     : 'M0 0H512';
   const toyItem = itemAt('toy');
@@ -78,12 +73,15 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   const furniture = (['window', 'left', 'right'] as const).map(slot => {
     const item = itemAt(slot);
     return item && (
-      <div key={slot} className={`room-object room-${slot}`} data-art={item.id} style={getPropStyle(item.id, placements)}>
+      <div key={slot} className={`room-object room-${slot}`} data-art={templateOf(item)}
+        data-hanging={item.art?.hanging ?? (templateOf(item) === 'decor_window_moon')}
+        data-shadow={item.art?.shadow} style={artworkStyle(item, placements)}>
         <PetArtwork id={item.id} imageUrl={item.imageUrl} />
       </div>
     );
   });
 
+  const toyArt = toy && <PetArtwork id={toy} imageUrl={toyItem?.imageUrl} className="room-toy" style={artworkStyle(toyItem, placements)} />;
   const handleTapCat = () => {
     if (!interactive) return;
     // Keep the cat under the finger while petting. Feeding still triggers a jump.
@@ -97,14 +95,15 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
         id={background}
         imageUrl={bgItem?.imageUrl}
         className="room-panorama"
-        style={getBackgroundStyle(background, placements)}
+        style={artworkStyle(bgItem, placements)}
       />
       {furniture}
+      {toyItem?.art?.layer === 'back' && toyArt}
       <PetArtwork
         id={bed}
         imageUrl={bedItem?.imageUrl}
         className="room-bed"
-        style={getBedStyle(bed, placements)}
+        style={artworkStyle(bedItem, placements)}
       />
       <button
         type="button"
@@ -175,7 +174,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
                 />
               )}
               {accessories.map(item => (
-                <PetAccessory key={item.slot} id={item.id} imageUrl={item.imageUrl} placement={placements[item.id]} />
+                <PetAccessory key={item.slot} id={item.id} imageUrl={item.imageUrl} mask={maskOf(item)} placement={placements[item.id] ?? getDefaultPetPlacement(templateOf(item), item.category)} />
               ))}
             </svg>
           </motion.g>
@@ -200,7 +199,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
           )}
         </svg>
       </button>
-      {toy && <PetArtwork id={toy} imageUrl={toyItem?.imageUrl} className="room-toy" style={getPropStyle(toy, placements)} />}
+      {toyItem?.art?.layer !== 'back' && toyArt}
     </div>
   );
 };

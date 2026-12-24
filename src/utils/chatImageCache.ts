@@ -62,6 +62,7 @@ function normalizeCacheKey(url: string): string {
   try {
     const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
     const parsed = new URL(url, base);
+    if (parsed.origin !== base) return parsed.href;
     parsed.searchParams.delete('retry');
     return parsed.pathname + parsed.search;
   } catch {
@@ -150,6 +151,7 @@ async function readFromPersistentCache(bucket: CacheBucket, key: string): Promis
 }
 
 async function removeStaleSiblings(bucket: CacheBucket, key: string): Promise<void> {
+  if (bucket === petBucket && !key.startsWith('/assets/pet/')) return;
   const targetPath = pathnameOf(key);
   for (const existingKey of Array.from(bucket.memoryUrls.keys())) {
     if (existingKey !== key && pathnameOf(existingKey) === targetPath) {
@@ -306,7 +308,7 @@ export async function pruneStalePetImageCache(versions: Record<string, string>):
   const bucket = petBucket;
   const isCurrent = (key: string) => {
     const match = /^\/assets\/pet\/([^/?]+)\.webp(?:\?v=([^&]+))?$/.exec(key);
-    if (!match) return false;
+    if (!match) return key.startsWith('/api/pet/asset?id=');
     const expected = versions[match[1]];
     return expected ? match[2] === expected : !match[2];
   };

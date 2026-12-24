@@ -89,9 +89,8 @@ import {
   onRequestPatch as adminUserPatch,
 } from './edge-functions/api/admin/users/[id].ts';
 import { onRequestGet as publicConfigGet } from './edge-functions/api/config/public.ts';
-import { onRequestPost as adminPetAssetsPost } from './edge-functions/api/admin/pet-assets.ts';
-import { onRequestGet as petAssetGet } from './edge-functions/api/pet/asset.ts';
-import { getRuntimeConfig } from './edge-functions/_lib/runtimeConfigStore.ts';
+import { onRequestPost as adminPetAssetsPost, onRequestGet as adminPetAssetsGet, onRequestDelete as adminPetAssetsDelete } from './cloud-functions/api/admin/pet-assets.ts';
+import { onRequestGet as petAssetGet } from './cloud-functions/api/pet/asset.ts';
 import {
   broadcastSupabaseEvents,
   getSupabaseRealtimeConfig,
@@ -104,9 +103,11 @@ dotenv.config();
 
 // Pages provides credentials automatically. The standalone Express server
 // can target a separate test project with explicit, server-only credentials.
-const mediaStore = process.env.EDGEONE_BLOB_PROJECT_ID && process.env.EDGEONE_BLOB_TOKEN
-  ? getStore({ name: 'chat-media', projectId: process.env.EDGEONE_BLOB_PROJECT_ID, token: process.env.EDGEONE_BLOB_TOKEN })
+const localStore = (name: string) => process.env.EDGEONE_BLOB_PROJECT_ID && process.env.EDGEONE_BLOB_TOKEN
+  ? getStore({ name, projectId: process.env.EDGEONE_BLOB_PROJECT_ID, token: process.env.EDGEONE_BLOB_TOKEN })
   : undefined;
+const mediaStore = localStore('chat-media');
+const petBlob = localStore('pet-catalog');
 
 interface AuthenticatedRequest extends ExpressRequest {
   authUser?: {
@@ -220,6 +221,7 @@ async function runEdgeHandler(
   const webResponse = await handler({
     request: webRequest,
     mediaStore,
+    petBlob,
     env: {
       PET_GEMINI_API_KEY: process.env.PET_GEMINI_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
@@ -425,6 +427,8 @@ async function startServer() {
   app.delete('/api/admin/users/:id', (req, res) => {
     void runEdgeHandler(req, res, adminUserDelete, { id: req.params.id });
   });
+  app.get('/api/admin/pet-assets', (req, res) => { void runEdgeHandler(req, res, adminPetAssetsGet); });
+  app.delete('/api/admin/pet-assets', (req, res) => { void runEdgeHandler(req, res, adminPetAssetsDelete); });
   app.post('/api/admin/pet-assets', (req, res) => {
     void runEdgeHandler(req, res, adminPetAssetsPost);
   });
@@ -1203,7 +1207,7 @@ async function startServer() {
           id: req.authUser!.id,
           username: req.authUser!.username,
         },
-        { mode: req.body?.mode },
+        { mode: req.body?.mode, expectedCost: req.body?.expectedCost },
       );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
@@ -1266,11 +1270,9 @@ async function startServer() {
     }
     try {
       const body = req.body as Record<string, unknown> | undefined;
-      const runtime = await getRuntimeConfig();
       const result = await db.updatePet(
         { id: req.authUser!.id, username: req.authUser!.username },
-        { name: body?.name, itemId: body?.itemId, equip: body?.equip },
-        runtime.pet.catalog,
+        { name: body?.name, itemId: body?.itemId, equip: body?.equip, expectedPrice: body?.expectedPrice },
       );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });

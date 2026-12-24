@@ -204,6 +204,15 @@ test('chat image cache is isolated per account, preserved on logout, and cleared
   releaseImageUrl(restoredObjUrlA);
   assert.equal(revoked.includes(restoredObjUrlA), true);
 
+  // Distinct immutable IDs on one endpoint are separate images, not cache versions.
+  const first = '/api/pet/asset?id=pa_1234567890abcdef';
+  const second = '/api/pet/asset?id=pa_abcdef1234567890';
+  const image = await loadCachedImageUrl(first, { cache: 'pet' });
+  await loadCachedImageUrl(second, { cache: 'pet' });
+  await pruneStalePetImageCache({ acc_bow: 'new' });
+  assert.equal(getMemoryCachedImageUrl(first, 'pet'), image);
+  assert.ok(getMemoryCachedImageUrl(second, 'pet'));
+  assert.notEqual(image, getMemoryCachedImageUrl(second, 'pet'));
   // clearAllImageCaches clears all chat buckets and pet cache.
   await clearAllImageCaches();
   assert.deepEqual(await getImageCacheStats(), { bytes: 0, count: 0 });

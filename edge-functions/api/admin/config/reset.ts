@@ -9,7 +9,7 @@ import {
   type RuntimeConfigSection,
 } from '../../../_lib/runtimeConfig.ts';
 import {
-  createConfigStore,
+  createConfigStore, configFailure,
   requireAdminResponse,
   resetRuntimeConfig,
   verifyAdminSession,
@@ -31,12 +31,15 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
   } catch {
     body = null;
   }
-  const rawSection = typeof body?.section === 'string' ? body.section : 'all';
+  if (!body || typeof body.section !== 'string' || !VALID_SECTIONS.has(body.section)) return jsonResponse({ error: '无效的重置范围' }, 400);
+  const rawSection = body.section;
   const section = (VALID_SECTIONS.has(rawSection) ? rawSection : 'all') as RuntimeConfigSection | 'all';
-  const saved = await resetRuntimeConfig(store, section);
-  return jsonResponse({
-    ok: true,
-    config: saved,
-    bundle: exportRuntimeConfigBundle(saved),
-  });
+  try {
+    const saved = await resetRuntimeConfig(store, section, body.expectedVersion as number);
+    return jsonResponse({
+      ok: true,
+      config: saved,
+      bundle: exportRuntimeConfigBundle(saved),
+    });
+  } catch (error) { return configFailure(error); }
 }

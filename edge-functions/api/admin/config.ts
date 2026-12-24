@@ -6,7 +6,7 @@ import {
 } from '../../_lib/upstashLedger.ts';
 import { createDefaultRuntimeConfig, exportRuntimeConfigBundle } from '../../_lib/runtimeConfig.ts';
 import {
-  createConfigStore,
+  createConfigStore, configFailure,
   getAdminAuthStatus,
   getRuntimeConfig,
   requireAdminResponse,
@@ -20,9 +20,10 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
   if (!session) return requireAdminResponse();
 
   const [config, status] = await Promise.all([
-    getRuntimeConfig(context.env, { forceRefresh: true, store }),
+    getRuntimeConfig(context.env, { forceRefresh: true, store }).catch(() => null),
     getAdminAuthStatus(context.env, store),
   ]);
+  if (!config) return jsonResponse({ error: '读取配置失败，请稍后重试' }, 503);
   return jsonResponse({
     config,
     defaults: createDefaultRuntimeConfig(),
@@ -51,10 +52,12 @@ export async function onRequestPut(context: EdgeRequestContext): Promise<Respons
   if (!payload || typeof payload !== 'object') {
     return jsonResponse({ error: '配置内容无效' }, 400);
   }
-  const saved = await saveRuntimeConfig(store, payload, { replaceAll: false });
-  return jsonResponse({
-    ok: true,
-    config: saved,
-    bundle: exportRuntimeConfigBundle(saved),
-  });
+  try {
+    const saved = await saveRuntimeConfig(store, payload, { replaceAll: false });
+    return jsonResponse({
+      ok: true,
+      config: saved,
+      bundle: exportRuntimeConfigBundle(saved),
+    });
+  } catch (error) { return configFailure(error); }
 }

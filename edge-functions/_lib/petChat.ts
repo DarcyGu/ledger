@@ -10,7 +10,7 @@ import {
 import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, getUserRealtimeTopic, runInBackground } from './supabaseRealtime.ts';
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
 import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
-import { petSenderId, sanitizeSharedPetState } from './petConfig.ts';
+import { computePetLevel, petSenderId, sanitizeSharedPetState } from './petConfig.ts';
 import { addressPet, isExplicitBookingCommand, ledgerSenderId, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
 import {
   askPetTurns, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
@@ -597,7 +597,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       const label = mediaLabel[kind];
       let inlineData;
       if (!cached) {
-        try { inlineData = await modelMedia(ctx.mediaStore ?? chatStore(), t.asset); }
+        try { inlineData = await modelMedia(chatStore(ctx), t.asset); }
         catch { return null; }
       }
       if (t.isQuotedAsset) {
@@ -615,7 +615,8 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     const [first, second] = firstIsPartner ? [partner, me] : [me, partner];
     const runtimeConfig = await getRuntimeConfig(ctx.env);
     const replies = available.length ? await askPetTurns(petModelKey(ctx.env ?? {}), {
-      pet, day, question: available[0].question, names: [first.username, second.username], ids: [first.id, second.id],
+      pet: { ...pet, level: computePetLevel(pet.exp, runtimeConfig.pet).level }, catalog: runtimeConfig.pet.catalog,
+      day, question: available[0].question, names: [first.username, second.username], ids: [first.id, second.id],
       chat, bills: firstIsPartner ? [theirBills, mineBills] : [mineBills, theirBills],
       memories: firstIsPartner ? [decode(other), decode(own)] : [decode(own), decode(other)], sharedMemories: decode(shared),
       queued: true, rate, now: Date.parse(input.createdAt), summaries: firstIsPartner ? [summaries[1], summaries[0]] : summaries, queryLedger,
