@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, Quote, X } from 'lucide-react';
 import type { ChatMessage, ChatQuote } from '../types/expense';
-import { attachmentUrl } from '../utils/chatMedia';
+import { attachmentUrl, previewUrl } from '../utils/chatMedia';
 import { useCachedImageUrl } from '../hooks/useCachedImageUrl';
 import { makeChatQuote } from '../utils/chatQuote';
 import { useHold, type ChatMediaController } from './ChatMedia';
@@ -22,7 +22,7 @@ export function MentionAvatar({ name, onMention, children }: {
 
 function QuoteThumb({ media }: { media: NonNullable<ChatQuote['media']> }) {
   const thumbRef = useRef<HTMLSpanElement | null>(null);
-  const url = attachmentUrl(media.id, media.kind !== 'sticker');
+  const url = previewUrl(media);
   const { src } = useCachedImageUrl(url, { lazyRef: thumbRef });
   return (
     <span ref={thumbRef} className="size-8 rounded-md overflow-hidden bg-white/5 shrink-0 block">
