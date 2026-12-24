@@ -25,6 +25,45 @@ export async function decodePhoto(file: File) {
 // Fractions of the original, orientation-corrected image. Preview size can change on rotation.
 export type CropRect = { left: number; top: number; right: number; bottom: number };
 
+// Some photo pickers omit the MIME type. Identify GIFs before canvas can flatten them.
+export async function previewGifSticker(file: File): Promise<OutgoingMedia | null> {
+  const header = await file.slice(0, 6).text();
+  if (!/^GIF8[79]a$/.test(header)) {
+    if (file.type === 'image/gif' || /\.gif$/i.test(file.name)) throw Error('无法读取 GIF，请选择原始动图');
+    return null;
+  }
+  if (file.size > 32 * 1024 * 1024) throw Error('请选择 32 MB 以内的 GIF');
+  const { openGif } = await import('./gifInfo');
+  const { width, height } = openGif(new Uint8Array(await file.arrayBuffer()));
+  return {
+    media: { id: attachmentId(), kind: 'sticker', mime: 'image/gif', width, height, thumbnail: true },
+    file: file.slice(0, file.size, 'image/gif'),
+  };
+}
+
+export async function prepareGifSticker(item: OutgoingMedia, crop?: CropRect): Promise<OutgoingMedia> {
+  type Result = ReturnType<typeof import('./gifSticker').makeGifSticker>;
+  const worker = new Worker(new URL('./gifSticker.worker.ts', import.meta.url), { type: 'module' });
+  const result = await new Promise<Result>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(Error('GIF 处理时间太长，请换一张小一点的动图')), 30_000);
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timeout);
+      if (data.error) reject(Error(data.error));
+      else resolve(data);
+    };
+    worker.onerror = () => { clearTimeout(timeout); reject(Error('GIF 处理失败，请重试')); };
+    worker.postMessage({ file: item.file, crop });
+  }).finally(() => worker.terminate());
+  const { preview, bytes, width, height } = result;
+  const canvas = document.createElement('canvas');
+  canvas.width = preview.width;
+  canvas.height = preview.height;
+  canvas.getContext('2d')!.putImageData(new ImageData(preview.data, preview.width, preview.height), 0, 0);
+  const thumb = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+    b => b ? resolve(b) : reject(Error('GIF 预览生成失败')), 'image/jpeg', 0.82));
+  return { media: { ...item.media, width, height }, file: new Blob([bytes], { type: 'image/gif' }), thumb };
+}
+
 export async function compressPhoto(source: HTMLImageElement | ImageBitmap, sticker: boolean, crop?: CropRect): Promise<OutgoingMedia> {
   const sw = source.width, sh = source.height;
   const x = Math.round((crop?.left ?? 0) * sw), y = Math.round((crop?.top ?? 0) * sh);

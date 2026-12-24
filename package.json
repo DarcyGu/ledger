@@ -27,6 +27,7 @@
     "heic-to": "1.6.7",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
+    "omggif": "1.0.10",
     "pg": "^8.23.1",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
@@ -35,6 +36,7 @@
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
+    "@types/omggif": "1.0.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
