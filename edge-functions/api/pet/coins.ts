@@ -1,3 +1,4 @@
+import { getRuntimeConfig } from '../../_lib/runtimeConfigStore.ts';
 import {
   authenticateUpstashRequest,
   getUpstashConfig,
@@ -13,7 +14,7 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
   }
 
   try {
-    const auth = await authenticateUpstashRequest(cfg, context.request);
+    const [auth, { limits }] = await Promise.all([authenticateUpstashRequest(cfg, context.request), getRuntimeConfig(context.env)]);
     if (!auth) {
       return jsonResponse({ error: '请先登录' }, 401);
     }
@@ -25,8 +26,7 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
     const offset = Number.isFinite(rawOffset) ? rawOffset : 0;
 
     const { entries, total, hasMore, partner } = await listUpstashPetCoinLedger(cfg, auth.user, {
-      limit,
-      offset,
+      limit, offset, maxPageSize: limits.maxCoinLedgerPageSize,
     });
     if (!partner) {
       return jsonResponse({ error: '请先绑定双人共享账号' }, 400);

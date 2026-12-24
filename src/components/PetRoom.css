@@ -46,6 +46,7 @@
   background: radial-gradient(ellipse, #36221291, #49362447 44%, transparent 70%);
   filter: blur(2px);
 }
+.room-object[data-shadow="none"]::before { display: none; }
 .room-right::before { inset-inline: 20%; }
 .room-left { right: calc(50% + min(16.5cqw, 16cqh)); }
 .room-right { left: calc(50% + min(16.5cqw, 16cqh)); }
@@ -64,7 +65,7 @@
   width: min(28cqw, 20cqh);
 }
 /* Suspend the framed moon from the lintel when there is glass behind it. */
-.room-panorama ~ .room-window::before, .room-panorama ~ .room-window::after {
+.room-panorama ~ .room-window[data-hanging="true"]::before, .room-panorama ~ .room-window[data-hanging="true"]::after {
   content: '';
   position: absolute;
   left: 50%;
@@ -74,7 +75,7 @@
   height: 100cqh;
   background: linear-gradient(90deg, #f5d8aa, #774526);
 }
-.room-panorama ~ .room-window::after {
+.room-panorama ~ .room-window[data-hanging="true"]::after {
   bottom: 94%;
   background: transparent;
   border: 2px solid #a46e3b;

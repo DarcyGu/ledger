@@ -379,6 +379,8 @@ test('manual preview is restricted to the test site, test login and paired test 
   for (const call of calls) {
     if (call[0] === 'SET') {
       assert.deepEqual(call, ['SET', 'ledger:preview:daily:b', '1', 'NX', 'EX', 10]);
+    } else if (call[0] === 'GET') {
+      assert.deepEqual(call, ['GET', 'daxi:admin:config']);
     } else {
       assert.equal(call[0], 'EVAL');
       assert.deepEqual(call.slice(2), [5, 'ledger:pet:a:b', 'ledger:user:id:a', 'ledger:user:id:b',

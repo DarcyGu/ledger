@@ -21,10 +21,15 @@ export interface UpstashEnv {
   SUPABASE_ANON_KEY?: string;
   VITE_SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  MEDIA_PRIMARY_ORIGIN?: string;
+  MEDIA_BRIDGE_SECRET?: string;
+  ADMIN_USERNAME?: string;
+  ADMIN_PASSWORD?: string;
 }
 
 export interface EdgeRequestContext {
   mediaStore?: import('./chatMedia.ts').MediaStore;
+  petBlob?: import('./petAssets.ts').PetAssetBlob;
   request: Request;
   env?: UpstashEnv;
   params?: Record<string, string>;
@@ -38,6 +43,8 @@ export interface StoredUserRecord {
   passwordHash: string;
   avatar?: string;
   partnerId?: string;
+  disabled?: boolean;
+  dailyDigestEnabled?: boolean;
   createdAt: string;
 }
 
@@ -206,7 +213,7 @@ export async function redisCmd<T = unknown>(
   return data.result as T;
 }
 
-async function redisPipeline(
+export async function redisPipeline(
   cfg: UpstashConfig,
   commands: Array<Array<string | number>>,
 ): Promise<Array<{ result?: unknown; error?: string }>> {
@@ -560,7 +567,7 @@ export async function authenticateUpstashRequest(
   const user: StoredUserRecord | null = hint
     ? JSON.parse(String(replies[1]))
     : await getUserById(cfg, userId);
-  if (user === null) return null;
+  if (user === null || user.disabled === true) return null;
   if (user.id !== userId) throw new Error('账号记录格式异常');
   const renew = checkExpiry && (!hint || Number(replies.at(-1)) <= RENEW_BELOW_SECONDS);
   return { user, tokenHash, token, renew };
@@ -1284,7 +1291,7 @@ export function petSnapshot(raw: string | null) {
 export async function listUpstashPetCoinLedger(
   cfg: UpstashConfig,
   user: StoredUserRecord,
-  options: { limit?: number; offset?: number } = {},
+  options: { limit?: number; offset?: number; maxPageSize?: number } = {},
 ): Promise<{
   entries: PetCoinLedgerEntry[];
   total: number;
@@ -1301,7 +1308,7 @@ export async function listUpstashPetCoinLedger(
   const rawOffset = typeof options.offset === 'number' && Number.isFinite(options.offset)
     ? options.offset
     : 0;
-  const safeLimit = Math.max(1, Math.min(MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
+  const safeLimit = Math.max(1, Math.min(options.maxPageSize ?? MAX_COIN_LEDGER_PAGE_SIZE, Math.floor(rawLimit)));
   const safeOffset = Math.max(0, Math.floor(rawOffset));
   const stop = safeOffset + safeLimit - 1;
   const ledgerKey = petCoinLedgerKey(user.id, partner.id);

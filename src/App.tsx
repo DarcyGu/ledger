@@ -1378,8 +1378,8 @@ export default function App({ onInitialReady }: AppProps) {
   );
 
   const handleFeedPet = useCallback(
-    (mode: 'once' | 'all' = 'once') => commitPet(ctx =>
-      feedPetApi({ mode, expectedCoins: mode === 'all' ? petState?.coins : undefined }, ctx)),
+    (mode: 'once' | 'all' = 'once', expectedCost?: number) => commitPet(ctx =>
+      feedPetApi({ mode, expectedCost, expectedCoins: mode === 'all' ? petState?.coins : undefined }, ctx)),
     [commitPet, petState?.coins],
   );
 
@@ -1390,7 +1390,7 @@ export default function App({ onInitialReady }: AppProps) {
   );
 
   const handleUpdatePet = useCallback(
-    async (payload: { name?: string; itemId?: string; equip?: boolean }) => {
+    async (payload: { name?: string; itemId?: string; equip?: boolean; expectedPrice?: number }) => {
       await commitPet(ctx => updatePetApi(payload, ctx));
     }, [commitPet],
   );

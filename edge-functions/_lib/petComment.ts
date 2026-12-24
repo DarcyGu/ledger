@@ -1,5 +1,5 @@
 import { convertToCny } from '../../src/utils/currency.ts';
-import { parsePetBudget } from './petConfig.ts';
+import { parsePetBudget, STORED_PET_RULES } from './petConfig.ts';
 
 type Bill = { date: string; title: string; amount: number; currency?: 'AUD' | 'CNY' };
 export type Day = ReturnType<typeof summarize>;
@@ -22,6 +22,8 @@ export interface CatCommentOptions {
   maxAttempts?: number;
   retryDelayMs?: number;
   timeoutMs?: number;
+  model?: string;
+  thinking?: 'minimal' | 'low' | 'medium' | 'high';
 }
 
 function money(n: number) {
@@ -41,7 +43,7 @@ export function summarize(date: string, bills: Bill[], budget: unknown, rate: nu
   });
   const hasRecord = records.length > 0;
   const total = items.reduce((sum, item) => sum + item.cents, 0);
-  const budgetCny = parsePetBudget(budget);
+  const budgetCny = parsePetBudget(budget, STORED_PET_RULES);
   return {
     hasRecord, noSpend: hasRecord && !items.length, totalSpentCny: total / 100, budgetCny,
     diff: !hasRecord || budgetCny === null ? null : (budgetCny * 100 - total) / 100,
@@ -66,7 +68,12 @@ export function voice(date: string, pair: string) {
 export const DAILY_MODEL = 'gemini-3.5-flash-lite';
 export const DAILY_THINKING = 'low' as const;
 
-export function prompt(date: string, pair: string, days: [Day, Day]) {
+export function prompt(
+  date: string,
+  pair: string,
+  days: [Day, Day],
+  thinking: 'minimal' | 'low' | 'medium' | 'high' = DAILY_THINKING,
+) {
   const { angle } = voice(date, pair);
   const system = [
     '你是两个人共同养的暹罗猫，可用第一人称、“本喵”或猫咪视角说话。用自然的中文在双人聊天里点评昨天的消费，像家里真的有只猫在翻账本。',
@@ -90,7 +97,7 @@ export function prompt(date: string, pair: string, days: [Day, Day]) {
   return {
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: JSON.stringify({ 昨天: date, 账本: data }) }] }],
-    generationConfig: { thinkingConfig: { thinkingLevel: DAILY_THINKING }, maxOutputTokens: 2048 },
+    generationConfig: { thinkingConfig: { thinkingLevel: thinking }, maxOutputTokens: 2048 },
   };
 }
 
@@ -136,6 +143,8 @@ export async function catComment(
   const maxAttempts = Math.max(1, Math.min(5, options.maxAttempts ?? 3));
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? 600);
   const timeoutMs = Math.max(1000, options.timeoutMs ?? 30000);
+  const activeModel = options.model?.trim() || DAILY_MODEL;
+  const activeThinking = options.thinking ?? DAILY_THINKING;
 
   let lastReason = 'invalid_output';
 
@@ -148,11 +157,11 @@ export async function catComment(
     let retryable = true;
 
     try {
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DAILY_MODEL}:generateContent`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify(prompt(date, pair, days)),
+        body: JSON.stringify(prompt(date, pair, days, activeThinking)),
       });
       if (response.ok) {
         const candidate = (await response.json()).candidates?.[0];
@@ -185,8 +194,8 @@ export async function catComment(
       reason,
       Date.now() - start,
       'ms',
-      DAILY_MODEL,
-      DAILY_THINKING,
+      activeModel,
+      activeThinking,
       ...(upstreamStatus ? [upstreamStatus] : []),
     );
     if (!retryable || attempt >= maxAttempts) {

@@ -10,7 +10,7 @@ import {
 import { broadcastSupabaseEvents, extractClientId, getTopicsForUserAndPartner, getUserRealtimeTopic, runInBackground } from './supabaseRealtime.ts';
 import { DEFAULT_AUD_CNY_RATE } from '../../src/utils/currency.ts';
 import { fetchLiveFxRate } from '../api/fx/aud-cny.ts';
-import { petSenderId, sanitizeSharedPetState } from './petConfig.ts';
+import { computePetLevel, petSenderId, sanitizeSharedPetState } from './petConfig.ts';
 import { addressPet, isExplicitBookingCommand, ledgerSenderId, localDay, parsePetBooking, PET_IDLE_MS, type PetEntry } from './petChatIntent.ts';
 import {
   askPetTurns, emptyPeriodSummaries, formatPeriodStat, getPeriodBounds, maskSensitiveText,
@@ -19,6 +19,7 @@ import {
 import { chatPushJob, queueChatPush } from './chatPush.ts';
 import { actionGuidance } from './petChatPolicy.ts';
 import { petModelKey } from './petDaily.ts';
+import { getRuntimeConfig } from './runtimeConfigStore.ts';
 
 const readPair = authorizeRoom + `
   if ARGV[3] == '' then return {'ok', me.username, partner.username, room} end
@@ -596,7 +597,7 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
       const label = mediaLabel[kind];
       let inlineData;
       if (!cached) {
-        try { inlineData = await modelMedia(ctx.mediaStore ?? chatStore(), t.asset); }
+        try { inlineData = await modelMedia(chatStore(ctx), t.asset); }
         catch { return null; }
       }
       if (t.isQuotedAsset) {
@@ -612,11 +613,17 @@ async function generate(cfg: UpstashConfig, ctx: EdgeRequestContext, keys: strin
     const available = inputs.filter(t => t !== null);
     const firstIsPartner = available[0]?.senderId === partner.id;
     const [first, second] = firstIsPartner ? [partner, me] : [me, partner];
+    const runtimeConfig = await getRuntimeConfig(ctx.env);
     const replies = available.length ? await askPetTurns(petModelKey(ctx.env ?? {}), {
-      pet, day, question: available[0].question, names: [first.username, second.username], ids: [first.id, second.id],
+      pet: { ...pet, level: computePetLevel(pet.exp, runtimeConfig.pet).level }, catalog: runtimeConfig.pet.catalog,
+      day, question: available[0].question, names: [first.username, second.username], ids: [first.id, second.id],
       chat, bills: firstIsPartner ? [theirBills, mineBills] : [mineBills, theirBills],
       memories: firstIsPartner ? [decode(other), decode(own)] : [decode(own), decode(other)], sharedMemories: decode(shared),
       queued: true, rate, now: Date.parse(input.createdAt), summaries: firstIsPartner ? [summaries[1], summaries[0]] : summaries, queryLedger,
+      runtimeAi: {
+        chatModels: runtimeConfig.ai.chatModels,
+        petPersonaExtra: runtimeConfig.ai.petPersonaExtra,
+      },
     }, available) : [];
     let n = 0;
     results = inputs.map(t => {
@@ -710,7 +717,8 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const toPet = !address.other && (address.mentioned || quote?.kind === 'pet');
   const stop = !address.other && !media && !!pet && /^(退出自动回复|停止自动回复|先别回复了)$/.test(address.body);
   const clear = !address.other && !media && !!pet && address.body === '清空我的记忆';
-  const talk = !!pet && !address.other && (media ? media.letPetSee === true || toPet : !!text) && !stop && !parsed.share;
+  const runtimeConfig = await getRuntimeConfig(ctx.env);
+  const talk = runtimeConfig.ai.chatReplyEnabled && !!pet && !address.other && (media ? media.letPetSee === true || toPet : !!text) && !stop && !parsed.share;
   const canBook = !quote && !media && !!text && !stop && !clear && !parsed.share && !address.other && !address.mentioned;
   const explicitBooking = canBook && isExplicitBookingCommand(address.body);
   const explicitParsed = explicitBooking
@@ -718,7 +726,7 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const guidance = explicitParsed?.items
     ? undefined
     : (talk || explicitBooking)
-      ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body))
+      ? actionGuidance(address.body, address.mentioned && isExplicitBookingCommand(address.body), runtimeConfig.copy.guidance)
       : undefined;
   const booking = explicitParsed?.items
     ? explicitParsed

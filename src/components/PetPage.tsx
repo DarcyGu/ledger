@@ -6,13 +6,8 @@ import {
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
-  FEED_COST_COINS,
-  FEED_GAIN_EXP,
   MAX_ACTION_HISTORY,
-  MAX_DAILY_BUDGET_CNY,
-  MAX_PET_NAME_LENGTH,
   normalizePetName,
-  MIN_DAILY_BUDGET_CNY,
   equippedPetItems,
   ownsPetItem,
   placePetItem,
@@ -25,12 +20,16 @@ import {
 import { getExpenseCnyAmount } from '../utils/currency';
 import { addDaysToKey, formatChineseShortDate, formatCurrency } from '../utils/date';
 import { isNoSpendExpense } from '../utils/streak';
+import { STORED_PET_RULES, templateOf } from '../../edge-functions/_lib/petConfig';
+import type { RuntimeConfig } from '../../edge-functions/_lib/runtimeConfig';
+import { usePetConfig, refreshPetConfig } from '../hooks/usePetPlacements';
 import { useToast } from './BottomToast';
 import { PetShop, Coin } from './PetShop';
 import { SiameseCatScene } from './SiameseCatScene';
 import { PetSheet } from './PetSheet';
 
 interface PetPageProps {
+  studio?: { config: RuntimeConfig['pet']; items: PetCatalogItem[]; shop: boolean; selected: PetCatalogItem };
   onBack: () => void;
   myUserId: string;
   partner: PartnerInfo;
@@ -42,9 +41,9 @@ interface PetPageProps {
   audToCnyRate: number;
   onAdopt: (name: string, partnerDailyBudget: number) => Promise<void>;
   onClaimYesterday: (yesterdayKey: string) => Promise<number>;
-  onFeed: (mode?: 'once' | 'all') => Promise<PetFeedResponse>;
+  onFeed: (mode?: 'once' | 'all', expectedCost?: number) => Promise<PetFeedResponse>;
   onSetPartnerBudget: (dailyBudget: number) => Promise<void>;
-  onUpdatePet: (payload: { name?: string; itemId?: string; equip?: boolean }) => Promise<void>;
+  onUpdatePet: (payload: { name?: string; itemId?: string; equip?: boolean; expectedPrice?: number }) => Promise<void>;
   onGoToDate: (dateKey: string) => void;
 }
 
@@ -88,7 +87,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   partner,
   pet,
   isLoading,
-  onRetry,
+  onRetry, studio,
   expenses,
   todayKey,
   audToCnyRate,
@@ -99,6 +98,10 @@ export const PetPage: React.FC<PetPageProps> = ({
   onUpdatePet,
   onGoToDate,
 }) => {
+  const rules = usePetConfig(studio?.config);
+  const { catalog, feedGainExp: FEED_GAIN_EXP, feedCostCoins: FEED_COST_COINS,
+    maxPetNameLength: MAX_PET_NAME_LENGTH, minDailyBudgetCny: MIN_DAILY_BUDGET_CNY,
+    maxDailyBudgetCny: MAX_DAILY_BUDGET_CNY } = rules;
   const yesterdayKey = useMemo(() => addDaysToKey(todayKey, -1), [todayKey]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -114,12 +117,12 @@ export const PetPage: React.FC<PetPageProps> = ({
   const [, setTimeTick] = useState(0);
 
   const partnerBudget = useMemo(
-    () => parsePetBudget(pet?.budgetsByUser?.[partner.id]),
+    () => parsePetBudget(pet?.budgetsByUser?.[partner.id], STORED_PET_RULES),
     [partner.id, pet?.budgetsByUser],
   );
 
   const myBudget = useMemo(
-    () => parsePetBudget(pet?.budgetsByUser?.[myUserId]),
+    () => parsePetBudget(pet?.budgetsByUser?.[myUserId], STORED_PET_RULES),
     [myUserId, pet?.budgetsByUser],
   );
 
@@ -161,17 +164,25 @@ export const PetPage: React.FC<PetPageProps> = ({
     myBudget !== null ? Math.max(0, Math.floor(myBudget - yesterdaySpentCny)) : 0;
 
   const levelInfo = useMemo(
-    () => computePetLevel(pet?.exp ?? 0),
-    [pet?.exp],
+    () => computePetLevel(pet?.exp ?? 0, rules),
+    [pet?.exp, rules],
   );
 
-  const equipped = useMemo(() => pet ? equippedPetItems(pet) : [], [pet]);
+  useEffect(() => {
+    if (preview && !catalog.some(i => i === preview)) {
+      setPreview(null);
+      setSheet(null);
+    }
+  }, [catalog, preview]);
+  const equipped = useMemo(() => (pet ? equippedPetItems(pet, catalog) : []), [pet, catalog]);
   const ready = !!pet && partnerBudget !== null;
-  const shopOpen = shopping && ready;
-  const sceneItems = shopOpen && preview ? placePetItem(equipped, preview, true) : equipped;
-  const background = sceneItems.find(item => item.slot === 'background')?.id ?? 'bg_mint';
+  const shopOpen = (studio?.shop ?? shopping) && ready;
+  const sceneItems = studio?.items ?? (shopOpen && preview ? placePetItem(equipped, preview, true) : equipped);
+  const bg = sceneItems.find(item => item.slot === 'background');
+  const background = !bg || bg.art?.theme === 'light' ? 'bg_mint' : bg.art?.theme === 'dark' ? 'bg_snow' : templateOf(bg);
 
   useEffect(() => {
+    if (studio) return;
     const html = document.documentElement;
     const body = document.body;
     const prevHtml = {
@@ -251,6 +262,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     try {
       await fn();
     } catch (err) {
+      void refreshPetConfig();
       const message = err instanceof Error ? err.message : '操作失败，请稍后重试';
       if (key === 'budget' || key === 'rename') setFormError(message);
       else showError(message);
@@ -261,7 +273,7 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   function saveForm(e: React.FormEvent) {
     e.preventDefault();
-    const nickname = normalizePetName(name);
+    const nickname = normalizePetName(name, rules);
     if ((sheet === 'adopt' || sheet === 'rename') && !nickname) {
       setFormError(`请输入 1 到 ${MAX_PET_NAME_LENGTH} 字的小猫昵称`);
       return;
@@ -274,7 +286,7 @@ export const PetPage: React.FC<PetPageProps> = ({
       });
       return;
     }
-    const amount = /^\d+$/.test(budget.trim()) ? parsePetBudget(budget) : null;
+    const amount = /^\d+$/.test(budget.trim()) ? parsePetBudget(budget, rules) : null;
     if (amount === null) {
       setFormError(`请输入 ${MIN_DAILY_BUDGET_CNY} 到 ${MAX_DAILY_BUDGET_CNY} 之间的整数金额`);
       return;
@@ -329,7 +341,7 @@ export const PetPage: React.FC<PetPageProps> = ({
       return;
     }
     void runAction('feed', async () => {
-      const res = await onFeed(mode);
+      const res = await onFeed(mode, FEED_COST_COINS);
       if (sheet) closeSheet();
       setHappyPulseKey(k => k + 1);
       const levelUp = res.leveledUp && res.pet ? `，升至 Lv.${res.pet.level}` : '';
@@ -349,7 +361,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   }
 
   useEffect(() => {
-    if (sheet) return;
+    if (studio || sheet) return;
     function escape(e: KeyboardEvent) {
       if (e.key === 'Escape' && !e.defaultPrevented) leaveScene();
     }
@@ -359,7 +371,7 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   function applyItem(item: PetCatalogItem, equip: boolean) {
     void runAction('shop', async () => {
-      await onUpdatePet({ itemId: item.id, equip });
+      await onUpdatePet({ itemId: item.id, equip, expectedPrice: item.price });
       const purchased = sheet === 'purchase';
       if (purchased) closeSheet();
       setPreview(null);
@@ -375,7 +387,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   const sectionRef = useRef<HTMLElement | null>(null);
   const prefersReducedMotion = useReducedMotion();
   useEdgeSwipeBack(sectionRef, {
-    enabled: !sheet,
+    enabled: !studio && !sheet,
     onBack: leaveScene,
     reducedMotion: Boolean(prefersReducedMotion),
   });
@@ -416,7 +428,7 @@ export const PetPage: React.FC<PetPageProps> = ({
             </div>
           ))}
           <SiameseCatScene petName={pet?.name} items={sceneItems}
-            interactive={!loading} externalHappyKey={happyPulseKey} />
+            placements={rules.placements} interactive={!loading} externalHappyKey={happyPulseKey} />
           {!shopOpen && (ready ? (
             <div className="pet-controls">
               <button type="button" className={toast ? 'pet-recent invisible' : 'pet-recent'}
@@ -460,7 +472,8 @@ export const PetPage: React.FC<PetPageProps> = ({
           ))}
         </div>
         {shopOpen && pet && (
-          <PetShop pet={pet} equipped={equipped} preview={preview} busy={busy}
+          <PetShop key={studio?.selected.category} pet={pet} catalog={catalog} equipped={equipped}
+            preview={studio?.selected ?? preview} busy={busy}
             onPreview={item => { clearToast(); setPreview(item); }}
             onPurchase={() => openSheet('purchase')} onEquip={applyItem} />
         )}

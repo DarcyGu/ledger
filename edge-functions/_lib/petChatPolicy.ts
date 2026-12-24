@@ -2,7 +2,7 @@ import { petActionRequest } from './petChatIntent.ts';
 
 // Only the validated Redis transaction may confirm a write. The model can
 // choose a help topic, but it never supplies text for an operation result.
-const guidance = {
+export const guidance = {
   help: '我能陪你们聊天，记住喜好，查账单、算开销，也知道小窝里的近况。想记单笔或多笔消费，点「记账」就行，不用 @我。',
   ledger: '我可以查账，但不能删账或改账。去日历选中那天，点自己的账单能编辑，左滑可以删除。',
   outfit: '我还不能自己换装或买东西。去小窝的「商店」点「已拥有」，选一件给我穿上吧。',
@@ -10,12 +10,17 @@ const guidance = {
   booking: '这次没记账。请用应用的「记账」按钮，或直接发「记账 鸡排11 奶茶8」，不用 @我。',
   unsupported: '这件事我还办不到。我可以陪你聊天、查账单、算开销。',
 };
-type Topic = keyof typeof guidance;
+export type Topic = keyof typeof guidance;
 export const replyKinds = ['chat', ...Object.keys(guidance)];
 
-export function actionGuidance(body: string, addressedBooking = false) {
+export function actionGuidance(
+  body: string,
+  addressedBooking = false,
+  override?: Partial<Record<Topic, string>>,
+) {
+  const dict = override ? { ...guidance, ...override } : guidance;
   const topic = petActionRequest(body);
-  return topic ? guidance[topic] : addressedBooking ? guidance.booking : undefined;
+  return topic ? dict[topic] : addressedBooking ? dict.booking : undefined;
 }
 
 export const capabilityRules = [
