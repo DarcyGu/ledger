@@ -14,6 +14,7 @@ import {
   createPairCodeApi,
   deleteExpenseApi,
   feedPetApi,
+  petTasksApi,
   fetchAudCnyRateApi,
   fetchChatMessagesApi,
   fetchPetReplyApi,
@@ -64,7 +65,7 @@ import type {
   PartnerInfo,
 } from './types/expense';
 import { ledgerSenderId, PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
-import { petSenderId } from './types/pet';
+import { petSenderId, type PetTaskInput } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
@@ -198,11 +199,15 @@ export default function App({ onInitialReady }: AppProps) {
     };
     document.addEventListener('visibilitychange', syncTodayKey);
     window.addEventListener('focus', syncTodayKey);
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    const timer = window.setTimeout(syncTodayKey, midnight.getTime() - Date.now() + 50);
     return () => {
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', syncTodayKey);
       window.removeEventListener('focus', syncTodayKey);
     };
-  }, []);
+  }, [todayKey]);
 
   // Guest local storage state (default, non-blocking)
   const [localExpenses, setLocalExpenses] = useState<Expense[]>(loadInitialExpenses);
@@ -1378,10 +1383,49 @@ export default function App({ onInitialReady }: AppProps) {
   );
 
   const handleFeedPet = useCallback(
-    (mode: 'once' | 'all' = 'once', expectedCost?: number) => commitPet(ctx =>
-      feedPetApi({ mode, expectedCost, expectedCoins: mode === 'all' ? petState?.coins : undefined }, ctx)),
-    [commitPet, petState?.coins],
+    (expectedCost: number) => commitPet(ctx =>
+      feedPetApi({ mode: 'once', expectedCost, todayKey }, ctx)),
+    [commitPet, todayKey],
   );
+
+  const handlePetTask = useCallback(async (input: PetTaskInput) => {
+    const result = await commitPet(ctx => petTasksApi({
+      ...input, todayKey,
+      ...(input.op === 'claim' && input.rewards.includes('yesterday') ? { audToCnyRate: audRateInfo.rate } : {}),
+    }, ctx));
+    return result.earnedCoins;
+  }, [audRateInfo.rate, commitPet, todayKey]);
+
+  // Calendar, chat and synced records all converge here. Never count a pending
+  // optimistic row. The server looks up this one ID in the signed-in user's hash.
+  const todayExpenseId = useMemo(() => cloudExpenses.find(item =>
+    item.date === todayKey && item.isMine !== false && !item.id.startsWith('temp-'))?.id,
+  [cloudExpenses, todayKey]);
+  const recordSync = useRef({ key: '', attempts: 0, pending: false });
+  const [syncingTask, setSyncingTask] = useState(false);
+  useEffect(() => {
+    if (!authUser || !partner || !petState || verifying || awaitingSnapshot || !todayExpenseId ||
+        petState.dailyTasksByUser?.[authUser.id]?.[todayKey]?.record) return;
+    const key = [authUser.id, partner.id, todayKey, todayExpenseId].join(':');
+    if (recordSync.current.key !== key) recordSync.current = { key, attempts: 0, pending: false };
+    const sync = recordSync.current;
+    if (sync.pending || sync.attempts >= 2) return;
+    // Retry once with the refreshed revision if another room action won the race.
+    const timer = window.setTimeout(async () => {
+      sync.pending = true;
+      sync.attempts++;
+      setSyncingTask(true);
+      try {
+        await handlePetTask({ op: 'record', expenseId: todayExpenseId });
+      } catch {
+        // Manual retry remains available in the task sheet.
+      } finally {
+        sync.pending = false;
+        setSyncingTask(false);
+      }
+    }, sync.attempts ? 1200 : 0);
+    return () => window.clearTimeout(timer);
+  }, [authUser, partner, petState, verifying, awaitingSnapshot, todayExpenseId, todayKey, handlePetTask, syncingTask]);
 
   const handleSetPartnerBudget = useCallback(
     async (dailyBudget: number) => {
@@ -1899,6 +1943,9 @@ export default function App({ onInitialReady }: AppProps) {
             onAdopt={handleAdoptPet}
             onClaimYesterday={handleClaimYesterdayCoins}
             onFeed={handleFeedPet}
+            onTask={handlePetTask}
+            todayExpenseId={todayExpenseId}
+            syncingTask={syncingTask}
             onSetPartnerBudget={handleSetPartnerBudget}
             onUpdatePet={handleUpdatePet}
             onGoToDate={handleGoToDateFromPet}

@@ -4,6 +4,10 @@ export {
   FEED_COST_COINS,
   FEED_GAIN_EXP,
   MAX_ACTION_HISTORY,
+  DAILY_TASKS,
+  TASK_REWARDS,
+  type DailyTask,
+  type PetReward,
   MAX_DAILY_BUDGET_CNY,
   MAX_PET_NAME_LENGTH,
   MIN_DAILY_BUDGET_CNY,
@@ -31,7 +35,12 @@ export {
 } from '../../edge-functions/_lib/petConfig';
 
 import type { PartnerInfo } from './expense';
-import type { PetCoinLedgerEntry, SharedPetState } from '../../edge-functions/_lib/petConfig';
+import type { PetCoinLedgerEntry, PetReward, SharedPetState } from '../../edge-functions/_lib/petConfig';
+
+export type PetTaskInput =
+  | { op: 'touch' }
+  | { op: 'record'; expenseId: string }
+  | { op: 'claim'; rewards: PetReward[] };
 
 export interface PetStateResponse {
   pet: SharedPetState | null;

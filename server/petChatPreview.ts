@@ -14,11 +14,15 @@ import {
 import { petModelKey } from '../edge-functions/_lib/petDaily.ts';
 import type { MediaStore } from '../edge-functions/_lib/chatMedia.ts';
 import { localDay } from '../edge-functions/_lib/petChatIntent.ts';
+import { FEED_COST_COINS, MAX_ACTION_HISTORY, TASK_REWARDS, shiftUtcDateKey } from '../edge-functions/_lib/petConfig.ts';
 
 // Admin previews never read deployment credentials, talk to Gemini or write to the live store.
 const adminPreview = process.argv.includes('--admin');
-const key = adminPreview ? '' : petModelKey(existsSync('.env') ? dotenv.parse(readFileSync('.env')) : {});
-if (!adminPreview && !key) throw Error('请先在 .env 配置 PET_GEMINI_API_KEY');
+const taskPreview = process.argv.includes('--tasks');
+const offline = adminPreview || taskPreview;
+const firstPort = taskPreview ? Number(process.env.PORT) || 3034 : 3012;
+const key = offline ? '' : petModelKey(existsSync('.env') ? dotenv.parse(readFileSync('.env')) : {});
+if (!offline && !key) throw Error('请先在 .env 配置 PET_GEMINI_API_KEY');
 const env = {
   ...(adminPreview ? { ADMIN_USERNAME: 'demo', ADMIN_PASSWORD: 'localdemo' } : {}),
   PET_GEMINI_API_KEY: key,
@@ -48,7 +52,7 @@ globalThis.fetch = async (url, init) => {
     if (body.messages[0].event !== 'chat:read') for (const client of clients) client.write('data: refresh\n\n');
     return Response.json({});
   }
-  if (adminPreview) throw Error('本地后台禁止外部网络请求');
+  if (offline) throw Error('本地预览禁止外部网络请求');
   if (!/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.[15]-flash-lite:generateContent$/.test(String(url))) {
     throw Error('本地演示禁止访问其他 API');
   }
@@ -60,7 +64,8 @@ globalThis.fetch = async (url, init) => {
 
 const sessions: Record<string, string> = {};
 const now = new Date();
-const date = localDay(now.getTime(), now.getTimezoneOffset());
+const today = localDay(now.getTime(), now.getTimezoneOffset())!;
+const date = taskPreview ? shiftUtcDateKey(today, -1) : today;
 for (const [id, username, partnerId, title, amount, currency] of [
   ['alpha', '阿青', 'beta', '饭团', 8, 'CNY'], ['beta', '小满', 'alpha', '拿铁', 5, 'AUD'],
 ] as const) {
@@ -71,11 +76,16 @@ for (const [id, username, partnerId, title, amount, currency] of [
   db('HSET', expensesHashKey(id), id, JSON.stringify({ id, title, date, amount, currency, createdAt: now }));
 }
 db('SET', petRoomKey('alpha', 'beta'), JSON.stringify({
-  name: adminPreview ? '麻薯' : '小瑶', exp: 800, coins: adminPreview ? 8000 : 520, totalFeeds: 80, budgetsByUser: { alpha: 140, beta: 110 }, createdAt: now,
-  actionHistory: [{ actorId: 'beta', actorName: '小满', summary: '喂了 3 条小鱼干', createdAt: now }],
+  name: offline ? '麻薯' : '小瑶', exp: 800, coins: adminPreview ? 8000 : 520, totalFeeds: 80, budgetsByUser: { alpha: 140, beta: 110 }, createdAt: now,
+  actionHistory: taskPreview ? Array.from({ length: MAX_ACTION_HISTORY }, (_, i) => ({
+    actorId: i % 2 ? 'alpha' : 'beta', actorName: i % 2 ? '阿青' : '小满',
+    summary: ['摸了摸麻薯', '完成了今日记账', '喂了麻薯小鱼干', '摸了摸麻薯', '完成了无消费打卡', '喂了麻薯小鱼干'][i % 6],
+    ...(i % 3 === 2 ? { feedCount: 1, spentCoins: FEED_COST_COINS, reward: TASK_REWARDS.feed } : {}),
+    createdAt: new Date(now.getTime() - (24 + i * 4) * 3600000),
+  })) : [{ actorId: 'beta', actorName: '小满', summary: '喂了 3 条小鱼干', createdAt: now }],
 }));
 db('RPUSH', chatRoomKey('alpha', 'beta'), JSON.stringify({
-  id: 'first', senderId: 'beta', text: '刚喂完小瑶，周末我们去海边散步吧？', createdAt: now,
+  id: 'first', senderId: 'beta', text: taskPreview ? '周末我们去海边散步吧？' : '刚喂完小瑶，周末我们去海边散步吧？', createdAt: now,
 }));
 
 const app = express();
@@ -118,12 +128,13 @@ const petBlob = {
 };
 type Handler = (context: EdgeRequestContext & { petBlob: typeof petBlob }) => Promise<Response>;
 const routes: Record<string, Record<string, Handler>> = {};
-for (const path of ['bootstrap', 'chat', 'chat/read', 'pet', 'expenses', 'expenses/[id]', 'pet/feed', 'pet/update', 'pet/claim', 'pet/budget', 'pet/coins']) {
+for (const path of ['bootstrap', 'chat', 'chat/read', 'pet', 'expenses', 'expenses/[id]', 'pet/feed', 'pet/tasks', 'pet/update', 'pet/claim', 'pet/budget', 'pet/coins']) {
   routes['/' + path] = await import('../edge-functions/api/' + path + '.ts');
 }
 routes['/chat/media'] = await import('../cloud-functions/api/chat/media.ts');
+routes['/config/public'] = await import('../edge-functions/api/config/public.ts');
 if (adminPreview) {
-  for (const route of ['config/public','admin/status','admin/login','admin/logout','admin/config','admin/config/reset',
+  for (const route of ['admin/status','admin/login','admin/logout','admin/config','admin/config/reset',
     'admin/config/import','admin/users','admin/users/[id]']) {
     routes['/' + route] = await import('../edge-functions/api/' + route + '.ts');
   }
@@ -137,11 +148,12 @@ app.use('/api', express.json({ limit: '2mb' }), async (req, res) => {
     const route = req.path.startsWith('/admin/users/') ? '/admin/users/[id]' : req.path.startsWith('/expenses/') ? '/expenses/[id]' : req.path;
     const fn = routes[route]?.['onRequest' + req.method[0] + req.method.slice(1).toLowerCase()];
     if (!fn) return res.sendStatus(403);
-    const id = adminPreview || req.socket.localPort === 3012 ? 'alpha' : 'beta';
+    const id = adminPreview || req.socket.localPort === firstPort ? 'alpha' : 'beta';
     const request = new Request('http://' + req.headers.host + req.originalUrl, {
       method: req.method, headers: { ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), ...(req.headers.range ? { range: req.headers.range } : {}), cookie: sessions[id], 'x-requested-with': 'fetch', 'x-ledger-user': id },
       body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
     });
+    if (req.headers['x-pet-operation']) request.headers.set('x-pet-operation', String(req.headers['x-pet-operation']));
     const result = await fn({ request, env, mediaStore, petBlob, params: { id: req.path.split('/').at(-1)! },
       waitUntil: job => { void job.catch(() => console.warn('本地后台请求失败')); } });
     for (const name of ['content-type', 'accept-ranges', 'content-range']) {
@@ -162,6 +174,6 @@ app.get(adminPreview ? ['/', '/index.html', '/admin'] : ['/','/index.html'], (_,
   .replace('</body>', '<script>new EventSource("/events").onmessage=()=>window.dispatchEvent(new Event("online"))</script></body>')));
 app.get('/sw.js', (_, res) => res.type('js').send('self.skipWaiting()'));
 app.use(express.static('dist'));
-for (const port of adminPreview ? [Number(process.env.PORT) || 3016] : [3012, 3013]) {
-  app.listen(port, '127.0.0.1', () => console.log(adminPreview ? '本地后台 /admin（demo / localdemo）' : port === 3012 ? '阿青' : '小满', 'http://127.0.0.1:' + port));
+for (const port of adminPreview ? [Number(process.env.PORT) || 3016] : [firstPort, firstPort + 1]) {
+  app.listen(port, '127.0.0.1', () => console.log(adminPreview ? '本地后台 /admin（demo / localdemo）' : port === firstPort ? '阿青' : '小满', 'http://127.0.0.1:' + port));
 }
