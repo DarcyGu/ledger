@@ -264,6 +264,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   border-radius: 24px 24px 0 0;
   overflow: hidden;
 }
+.pet-sheet:has(.pet-history) { max-height: 50%; }
 .pet-sheet-heading {
   display: flex;
   position: relative;
@@ -363,15 +364,29 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   color: var(--color-slate-600);
 }
 .pet-task-action {
-  width: 48px;
+  width: 60px;
   min-height: 44px;
   font-size: 14px;
-  text-align: right;
+  text-align: center;
   font-weight: 500;
   color: var(--color-emerald-700);
 }
-.pet-task-action[data-ready="true"]:enabled { font-weight: 650; }
-.pet-tasks .pet-task-action:disabled { color: var(--color-slate-500); opacity: 1; }
+.pet-task-action[data-ready="true"] {
+  position: relative;
+  isolation: isolate;
+  color: white;
+  font-weight: 600;
+}
+/* Keep the full 44px tap target around the smaller claim button. */
+.pet-task-action[data-ready="true"]::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--color-emerald-700);
+}
+.pet-task-action[data-ready="false"]:disabled { color: var(--color-slate-500); opacity: 1; }
 .pet-home .pet-claim-all:disabled {
   background: var(--color-slate-100);
   box-shadow: none;
