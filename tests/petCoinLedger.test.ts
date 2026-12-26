@@ -30,10 +30,11 @@ test('every balance change survives the activity limit and ledger pagination', a
   for (const equip of [true, true, false, true]) {
     assert.ok((await db.updatePet(owner, { itemId, equip })).ok);
   }
-  for (let i = 0; i < 501; i++) {
-    assert.ok((await db.feedPet(owner)).ok);
+  for (let i = 0; i < 574; i++) {
+    assert.ok((await db.feedPet(i % 2 === 0 ? partner : owner)).ok);
   }
-  const last = await db.feedPet(partner, { mode: 'all' });
+  assert.equal((await db.feedPet(partner, { mode: 'all' })).ok, false);
+  const last = await db.feedPet(partner);
   assert.ok(last.ok);
   assert.equal(last.pet.coins, 7);
   assert.equal(last.pet.actionHistory.length, MAX_ACTION_HISTORY);
@@ -42,10 +43,10 @@ test('every balance change survives the activity limit and ledger pagination', a
 
   const first = await db.listPetCoinLedger(owner, { limit: MAX_COIN_LEDGER_PAGE_SIZE });
   const rest = await db.listPetCoinLedger(partner, { offset: first.entries.length });
-  assert.equal(first.total, 504);
+  assert.equal(first.total, 577);
   assert.ok(first.hasMore && !rest.hasMore);
   const entries = [...first.entries, ...rest.entries].reverse();
-  assert.equal(new Set(entries.map(entry => entry.id)).size, 504);
+  assert.equal(new Set(entries.map(entry => entry.id)).size, 577);
   assert.equal(entries[0].dateKey, yesterdayKey);
   assert.equal(entries[0].actorId, partner.id);
   assert.equal(entries[0].delta, 6007);
@@ -54,8 +55,8 @@ test('every balance change survives the activity limit and ledger pagination', a
   assert.equal(entries[1].delta, -250);
   assert.equal(entries[2].feedCount, 1);
   assert.equal(entries[2].delta, -10);
-  assert.equal(entries.at(-1)?.feedCount, 74);
-  assert.equal(entries.at(-1)?.delta, -740);
+  assert.equal(entries.at(-1)?.feedCount, 1);
+  assert.equal(entries.at(-1)?.delta, -10);
   let balance = 0;
   for (const entry of entries) {
     assert.deepEqual(sanitizePetCoinLedgerEntry(JSON.parse(JSON.stringify(entry))), entry);
@@ -121,12 +122,13 @@ test('Upstash requests append all coin changes to the pair ledger alongside the 
   for (const equip of [true, false, true]) {
     assert.ok((await petRequest('update', { itemId: 'toy_yarn', equip })).ok);
   }
-  assert.ok((await petRequest('feed', { mode: 'all' })).ok);
+  assert.equal((await petRequest('feed', { mode: 'all' })).status, 400);
+  assert.ok((await petRequest('feed', { mode: 'once' })).ok);
   const { entries, total } = await listUpstashPetCoinLedger(cfg, actor, { limit: 10 });
   assert.equal(total, 4);
   assert.deepEqual(entries.map(e => [e.type, e.balanceBefore, e.delta, e.balanceAfter]), [
-    ['feed', 345, -340, 5], ['shop', 595, -250, 345],
+    ['feed', 345, -10, 335], ['shop', 595, -250, 345],
     ['feed', 605, -10, 595], ['claim', 0, 605, 605],
   ]);
-  assert.equal(JSON.parse(room).coins, 5);
+  assert.equal(JSON.parse(room).coins, 335);
 });

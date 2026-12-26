@@ -9,6 +9,7 @@ import { PetAccessory, PetArtwork } from './PetArtwork';
 interface SiameseCatSceneProps {
   items: PetCatalogItem[];
   interactive?: boolean;
+  onPet?: () => void;
   externalHappyKey?: number;
   petName?: string;
   placements?: PetPlacementsMap;
@@ -37,6 +38,7 @@ function artworkStyle(item: PetCatalogItem | undefined, placements: PetPlacement
 export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
   items,
   interactive = true,
+  onPet,
   externalHappyKey = 0,
   petName = '暹罗猫',
   placements: placementsProp,
@@ -87,6 +89,7 @@ export const SiameseCatScene: React.FC<SiameseCatSceneProps> = ({
     // Keep the cat under the finger while petting. Feeding still triggers a jump.
     const stayInPlace = window.matchMedia('(pointer: coarse), (max-width: 639px)').matches;
     setReaction({ bounce: !stayInPlace });
+    onPet?.();
   };
 
   return (

@@ -5,7 +5,7 @@ import {
   type EdgeRequestContext, type UpstashConfig,
 } from './upstashLedger.ts';
 import {
-  applyAdoptPet, applyClaimYesterdayCoins, applyFeedPet, applySetPartnerBudget,
+  applyAdoptPet, applyClaimYesterdayCoins, applyFeedPet, applyPetTasks, applySetPartnerBudget,
   applyUpdatePet, assertPetCoinChange, type PetActorInfo,
 } from './petLogic.ts';
 import {
@@ -18,13 +18,18 @@ import { sanitizeRuntimeConfig, type RuntimeConfig } from './runtimeConfig.ts';
 import { ADMIN_CONFIG_KEY, PET_USED_KEY } from './runtimeConfigStore.ts';
 import { broadcastSupabaseEventsInBackground, extractClientId } from './supabaseRealtime.ts';
 
-type Action = 'read' | 'feed' | 'update' | 'adopt' | 'budget' | 'claim';
+type Action = 'read' | 'feed' | 'update' | 'adopt' | 'budget' | 'claim' | 'tasks';
 type Fields = Record<string, unknown>;
 
 const readRoom = authorize + `
   local mode = ARGV[3]
   local op = mode ~= 'read' and KEYS[5] and redis.call('GET', KEYS[5]) or ''
-  local bills = mode == 'claim' and KEYS[6] and redis.call('HGETALL', KEYS[6]) or {}
+  local bills = {}
+  if mode == 'claim' or (mode == 'tasks' and ARGV[4] == 'yesterday') then
+    bills = redis.call('HGETALL', KEYS[6])
+  elseif mode == 'tasks' and ARGV[4] == 'record' then
+    bills = {ARGV[5], redis.call('HGET', KEYS[6], ARGV[5]) or ''}
+  end
   local cfg = redis.call('GET', KEYS[#KEYS]) or ''
   return {'ok', me.username, partner.username, room, op, bills, cfg}
 `;
@@ -36,7 +41,7 @@ const commitRoom = authorize + `
   if done then return {'replay', room, done} end
   if room ~= ARGV[3] or (redis.call('GET', KEYS[7]) or '') ~= ARGV[7] then return {'changed', room} end
   if ARGV[8] ~= '' then redis.call('SADD', KEYS[8], ARGV[8]) end
-  if ARGV[5] ~= '' then redis.call('LPUSH', KEYS[6], ARGV[5]) end
+  if ARGV[5] ~= '' then redis.call('LPUSH', KEYS[6], ARGV[5], unpack(ARGV, 9)) end
   redis.call('SET', KEYS[4], ARGV[4])
   redis.call('SET', KEYS[5], ARGV[6], 'EX', 172800)
   return {'ok'}
@@ -54,11 +59,11 @@ function mutate(
   const rules = config.pet;
   switch (action) {
     case 'adopt': return applyAdoptPet(pet, me, partner, body.name, body.partnerDailyBudget, rules);
-    case 'feed':
-      if (body.mode === 'all' && typeof body.expectedCoins === 'number' && pet?.coins !== body.expectedCoins) {
-        return { ok: false, status: 409, error: '金币余额已变化，请重新确认' } as const;
-      }
-      return applyFeedPet(pet, me, { mode: body.mode, expectedCost: body.expectedCost ?? DEFAULT_PET_RULES.feedCostCoins }, rules);
+    case 'feed': return applyFeedPet(pet, me, {
+      mode: body.mode, expectedCost: body.expectedCost ?? DEFAULT_PET_RULES.feedCostCoins,
+      timezoneOffset: body.timezoneOffset, todayKey: body.todayKey,
+    }, rules);
+    case 'tasks': return applyPetTasks(pet, me, parseHashListResult(bills, me, true), body, config.limits.defaultAudCnyRate);
     case 'budget': return applySetPartnerBudget(pet, me, partner, {
       targetUserId: body.targetUserId, dailyBudget: body.dailyBudget,
     }, rules);
@@ -110,9 +115,13 @@ async function run(cfg: UpstashConfig, context: EdgeRequestContext, action: Acti
     if (!/^[\w-]{12,96}$/.test(id)) return jsonResponse({ error: '无效操作编号' }, 400);
     keys.push('ledger:pet:op:' + uid + ':' + pid + ':' + id);
   }
-  const readKeys = [...keys, ...(action === 'claim' ? [expensesHashKey(uid)] : []), ADMIN_CONFIG_KEY];
+  const billScope = action === 'claim' ? 'yesterday' : action !== 'tasks' ? ''
+    : body.op === 'record' ? 'record'
+    : body.op === 'claim' && Array.isArray(body.rewards) && body.rewards.includes('yesterday') ? 'yesterday' : '';
+  const readKeys = [...keys, ...(billScope ? [expensesHashKey(uid)] : []), ADMIN_CONFIG_KEY];
   const [code, actorName, partnerName, raw, done, bills, cfgRaw] = await redisCmd<[string,string,string,string,string,unknown,string?]>(
     cfg, action === 'read' ? 'EVAL_RO' : 'EVAL', readRoom, readKeys.length, ...readKeys, uid, pid, action,
+    billScope, typeof body.expenseId === 'string' ? body.expenseId : '',
   );
   const error = denied(code);
   if (error) return error;
@@ -132,13 +141,18 @@ async function run(cfg: UpstashConfig, context: EdgeRequestContext, action: Acti
   }
   const result = mutate(action, previous.pet, me, partner, body, bills, config);
   if (!result.ok) return jsonResponse({ error: result.error, pet: previous.pet }, result.status);
-  const { pet, coinEntry, ok, ...details } = result as typeof result & { coinEntry?: PetCoinLedgerEntry };
-  assertPetCoinChange(previous.pet?.coins ?? 0, pet.coins, coinEntry);
+  const { pet, coinEntry, coinEntries, ok, ...details } = result as typeof result & {
+    coinEntry?: PetCoinLedgerEntry; coinEntries?: PetCoinLedgerEntry[];
+  };
+  const entries = coinEntries ?? (coinEntry ? [coinEntry] : []);
+  assertPetCoinChange(previous.pet?.coins ?? 0, pet.coins, entries);
+  const [first = '', ...otherEntries] = entries.map(entry => JSON.stringify(entry));
   pet.revision = (previous.pet?.revision ?? 0) + 1;
   const [status, latest, receipt] = await redisCmd<string[]>(
     cfg, 'EVAL', commitRoom, 8, ...keys, petCoinLedgerKey(uid, pid), ADMIN_CONFIG_KEY, PET_USED_KEY, uid, pid, raw,
-    JSON.stringify(pet), coinEntry ? JSON.stringify(coinEntry) : '', JSON.stringify({ digest, details }),
+    JSON.stringify(pet), first, JSON.stringify({ digest, details }),
     cfgRaw || '', action === 'update' && typeof body.itemId === 'string' && pet.unlockedItems.includes(body.itemId.trim()) ? body.itemId.trim() : '',
+    ...otherEntries,
   );
   if (status === 'replay') return replay(latest, receipt, digest, partner, rules);
   if (status === 'changed') {

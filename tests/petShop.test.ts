@@ -5,6 +5,7 @@ import {
   equippedPetItems, ownsPetItem, placePetItem, sanitizeSharedPetState, type SharedPetState,
 } from '../edge-functions/_lib/petConfig.ts';
 import { applyUpdatePet } from '../edge-functions/_lib/petLogic.ts';
+import { petActivity } from '../src/utils/petActivity.ts';
 import { petRequest } from './petRequestFixture.ts';
 
 const owner = { id: 'a', username: '阿青' };
@@ -60,6 +61,9 @@ test('every catalog item previews without spending and survives a room reload', 
       assert.equal(coinEntry?.delta, -item.price);
       assert.equal(coinEntry?.balanceAfter, saved.coins);
       assert.equal(coinEntry?.actorId, owner.id);
+      const purchase = petActivity(saved.actionHistory[0]);
+      assert.equal(purchase.summary, `购买了「${item.name}」`);
+      assert.equal(purchase.coinDelta, coinEntry?.delta);
     } else {
       assert.equal(coinEntry, undefined);
     }
@@ -85,6 +89,8 @@ test('two partners can share a purchase, retry and switch back to defaults for f
   assert.equal(reused.coinEntry, undefined);
   assert.equal(reused.pet.coins, 0);
   assert.equal(reused.pet.lastAction?.summary, '换上了「落日海湾」');
+  assert.deepEqual(reused.pet.actionHistory.slice(0, 3).map(a => petActivity(a).coinDelta),
+    [undefined, undefined, -1800]);
   assert.deepEqual(reused.pet.unlockedItems, ['bg_sunset']);
   assert.deepEqual(active(reused.pet), active(pet));
   assert.deepEqual(active(update(reused.pet, 'bg_sunset', false).pet), active(room()));
@@ -111,6 +117,14 @@ test('items sharing a position replace one another without disturbing other plac
   assert.deepEqual(active(pet), ['acc_crown', 'acc_glasses', 'acc_scarf', 'bed_cream',
     'bg_mint', 'decor_bed_cozy', 'decor_lamp_warm', 'toy_kuromi']);
   assert.deepEqual(pet.unlockedItems, ids.filter(id => id !== 'bed_wicker'));
+  // The already-equipped wicker bed is a no-op. Keep switching neckwear
+  // until the activity window is full without charging a second time.
+  assert.equal(pet.actionHistory.length, pet.unlockedItems.length + 1);
+  const balance = pet.coins;
+  for (let i = 0; i < 6; i++) {
+    pet = update(update(pet, 'acc_bow').pet, 'acc_scarf').pet;
+  }
+  assert.equal(pet.coins, balance);
   assert.equal(pet.actionHistory.length, MAX_ACTION_HISTORY);
   assert.deepEqual(pet.actionHistory[0], pet.lastAction);
   assert.deepEqual(update(pet, 'acc_bow', false).pet, pet);

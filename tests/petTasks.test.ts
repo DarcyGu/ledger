@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+import {
+  DEFAULT_PET_RULES, MAX_ACTION_HISTORY, sanitizePetCoinLedgerEntry, sanitizeSharedPetState, shiftUtcDateKey,
+  type SharedPetState,
+} from '../edge-functions/_lib/petConfig.ts';
+import { applyFeedPet, applyPetTasks, assertPetCoinChange } from '../edge-functions/_lib/petLogic.ts';
+import { expensesHashKey, petCoinLedgerKey, petRoomKey, sessionKey, sha256Hex, userKeyById } from '../edge-functions/_lib/upstashLedger.ts';
+import { petRequest } from './petRequestFixture.ts';
+import { petActivity } from '../src/utils/petActivity.ts';
+
+const a = { id: 'a', username: '阿青' };
+const b = { id: 'b', username: '小满' };
+const today = () => new Date().toISOString().slice(0, 10);
+const clock = () => ({ todayKey: today(), timezoneOffset: 0 });
+const room = () => sanitizeSharedPetState({ name: '麻薯', coins: 500, budgetsByUser: { a: 100 } })!;
+const claim = (...rewards: string[]) => ({ op: 'claim', rewards, ...clock() });
+
+test('daily tasks are independent, verified, claimed once and survive history eviction', () => {
+  assert.equal(MAX_ACTION_HISTORY, 20);
+  const task = (pet: SharedPetState, op: string) => applyPetTasks(pet, a, [], { op, ...clock() });
+  const touch = task(room(), 'touch');
+  assert.ok(touch.ok);
+  assert.equal(touch.pet.coins, 500);
+  assert.equal(task(touch.pet, 'touch').ok, false);
+  assert.equal(task(touch.pet, 'record').ok, false);
+  for (const rewards of [['touch', 'touch'], ['touch', 'feed'], ['fake'], ['record'], ['yesterday']]) {
+    assert.equal(applyPetTasks(touch.pet, a, [], claim(...rewards)).ok, false);
+  }
+  assert.equal(applyPetTasks(touch.pet, b, [], claim('touch')).ok, false);
+  const bill = { date: today(), title: '午餐', amount: 23 };
+  const record = applyPetTasks(touch.pet, a, [bill], { op: 'record', ...clock() });
+  assert.ok(record.ok);
+  assert.equal(record.pet.lastAction?.summary, '完成了今日记账');
+  let pet = record.pet;
+  for (let i = 0; i < 22; i++) {
+    const fed = applyFeedPet(pet, i % 2 ? a : b);
+    assert.ok(fed.ok);
+    pet = sanitizeSharedPetState(JSON.parse(JSON.stringify(fed.pet)))!;
+  }
+  assert.equal(pet.actionHistory.length, 20);
+  assert.ok(pet.actionHistory.every(e => e.feedCount === 1));
+  const paid = applyPetTasks(pet, a, [], claim('touch', 'feed', 'record'));
+  assert.ok(paid.ok);
+  assert.equal(paid.earnedCoins, 50);
+  assert.equal(paid.pet.actionHistory.length, 20);
+  assert.equal(paid.pet.coins, 330);
+  assertPetCoinChange(pet.coins, paid.pet.coins, paid.coinEntries);
+  assert.throws(() => assertPetCoinChange(pet.coins, paid.pet.coins, paid.coinEntries.slice(1)));
+  assert.equal(applyPetTasks(sanitizeSharedPetState(paid.pet), a, [], claim('touch')).ok, false);
+  assert.ok(applyPetTasks(paid.pet, b, [], claim('feed')).ok);
+});
+
+test('a grouped feed shows the actual debits alongside just one collected reward', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-28T08:00:00Z') });
+  const fed = applyFeedPet(room(), a, clock());
+  assert.ok(fed.ok);
+  const initial = petActivity(fed.pet.actionHistory[0]);
+  assert.equal(initial.coinDelta, -10);
+  assert.equal(initial.taskBonus, undefined);
+  const second = applyFeedPet(sanitizeSharedPetState(fed.pet), a, clock(), { ...DEFAULT_PET_RULES, feedCostCoins: 15 });
+  assert.ok(second.ok);
+  const paid = applyPetTasks(sanitizeSharedPetState(second.pet), a, [], claim('feed'));
+  assert.ok(paid.ok);
+  const saved = sanitizeSharedPetState(JSON.parse(JSON.stringify(paid.pet)))!;
+  assert.equal(saved.actionHistory.length, 1);
+  const merged = petActivity(saved.actionHistory[0]);
+  assert.equal(merged.coinDelta, -25);
+  assert.equal(merged.taskBonus, 20);
+  assert.equal(saved.coins, 495);
+  assertPetCoinChange(500, saved.coins, [fed.coinEntry, second.coinEntry, ...paid.coinEntries]);
+  t.mock.timers.tick(60_001);
+  const later = applyFeedPet(saved, a, clock());
+  assert.ok(later.ok);
+  assert.deepEqual(later.pet.actionHistory.map(petActivity).map(e => [e.coinDelta, e.taskBonus]),
+    [[-10, undefined], [-25, 20]]);
+});
+
+test('local midnight in Sydney and China, feed merging and stale dates', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T12:59:50Z') });
+  const syd = { timezoneOffset: -660, todayKey: '2026-12-31' };
+  const china = { timezoneOffset: -480, todayKey: '2026-12-31' };
+  const fed = applyFeedPet(room(), a, syd);
+  assert.ok(fed.ok);
+  const paid = applyPetTasks(fed.pet, a, [], { ...claim('feed'), ...syd });
+  assert.ok(paid.ok);
+  const next = applyFeedPet(paid.pet, a, syd);
+  assert.ok(next.ok);
+  assert.equal(next.pet.actionHistory.length, 1);
+  assert.equal(next.pet.lastAction?.feedCount, 2);
+  assert.equal(next.pet.lastAction?.spentCoins, 20);
+  assert.equal(next.pet.lastAction?.reward, 20);
+  assert.equal(next.pet.coins, 500);
+  t.mock.timers.tick(11_000);
+  assert.equal(applyFeedPet(next.pet, a, syd).ok, false);
+  const fresh = applyFeedPet(next.pet, a, { ...syd, todayKey: '2027-01-01' });
+  assert.ok(fresh.ok);
+  assert.equal(fresh.pet.actionHistory.length, 2);
+  assert.equal(fresh.pet.lastAction?.reward, undefined);
+  assert.equal(fresh.pet.lastAction?.spentCoins, 10);
+  const partner = applyFeedPet(fresh.pet, b, china);
+  assert.ok(partner.ok);
+  assert.equal(partner.pet.dailyTasksByUser?.b['2026-12-31'].feed, 'done');
+  assert.equal(partner.pet.dailyTasksByUser?.a['2027-01-01'].feed, 'done');
+  assert.equal(applyPetTasks(partner.pet, a, [], { ...claim('feed'), ...china }).ok, false);
+  t.mock.timers.tick(60_001);
+  const separate = applyFeedPet(partner.pet, b, china);
+  assert.ok(separate.ok);
+  assert.equal(separate.pet.actionHistory.length, 4);
+});
+
+const socket = process.env.TEST_REDIS_SOCKET;
+test('Redis verifies own expense and atomically appends one receipt per reward on concurrent collection', { skip: !socket }, async t => {
+  const db = (...args: (string | number)[]) => JSON.parse(execFileSync('redis-cli',
+    ['-2', '-n', '12', '--json', '-s', socket!, ...args.map(String)], { encoding: 'utf8' }));
+  const key = petRoomKey(a.id, b.id);
+  const coins = petCoinLedgerKey(a.id, b.id);
+  db('SET', sessionKey(await sha256Hex('x'.repeat(43))), JSON.stringify({ userId: a.id }));
+  db('SET', userKeyById(a.id), JSON.stringify({ ...a, partnerId: b.id }));
+  db('SET', userKeyById(b.id), JSON.stringify({ ...b, partnerId: a.id }));
+  db('SET', key, JSON.stringify(room()));
+  const yesterday = shiftUtcDateKey(today(), -1);
+  const bill = JSON.stringify({ id: 'day', date: today(), title: '无消费', amount: 0 });
+  db('HSET', expensesHashKey(b.id), 'day', bill);
+  db('HSET', expensesHashKey(a.id), 'old', JSON.stringify({ id: 'old', date: yesterday, title: '面', amount: 10 }));
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) =>
+    Response.json({ result: db(...JSON.parse(String(init.body))) }));
+  const record = { ...clock(), op: 'record', expenseId: 'day' };
+  assert.equal((await petRequest('tasks', record)).status, 400);
+  assert.equal((await petRequest('tasks', { ...record, expenseId: 'old' })).status, 400);
+  db('HSET', expensesHashKey(a.id), 'day', bill);
+  assert.ok((await petRequest('tasks', record)).ok);
+  assert.ok((await petRequest('tasks', { op: 'touch', ...clock() })).ok);
+  assert.ok((await petRequest('feed', clock())).ok);
+  const request = () => petRequest('tasks', claim('touch', 'feed', 'record', 'yesterday'));
+  const results = await Promise.all([request(), request()]);
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await request()).status, 409);
+  const pet = sanitizeSharedPetState(JSON.parse(db('GET', key)))!;
+  assert.equal(pet.coins, 630);
+  assert.equal(pet.actionHistory.length, 4);
+  assert.equal(pet.actionHistory[3].summary, '完成了无消费打卡');
+  assert.deepEqual(pet.actionHistory.map(a => a.reward), [90, 20, 10, 20]);
+  const rows: string[] = db('LRANGE', coins, 0, -1);
+  const entries = rows.reverse().map(raw => {
+    const entry = sanitizePetCoinLedgerEntry(JSON.parse(raw));
+    assert.ok(entry);
+    return entry;
+  });
+  assert.deepEqual(entries.map(e => e.taskId ?? e.type), ['feed', 'touch', 'feed', 'record', 'claim']);
+  assertPetCoinChange(500, 630, entries);
+  assert.equal(db('TTL', coins), -1);
+});

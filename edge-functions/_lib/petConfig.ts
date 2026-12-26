@@ -56,11 +56,27 @@ export function sanitizePetImageUrl(raw: unknown): string | undefined {
   return undefined;
 }
 
+export const DAILY_TASKS = ['touch', 'feed', 'record'] as const;
+export type DailyTask = typeof DAILY_TASKS[number];
+export const TASK_REWARDS = { touch: 10, feed: 20, record: 20 } as const;
+export type PetReward = DailyTask | 'yesterday';
+export type TaskProgress = Partial<Record<DailyTask, 'done' | 'claimed'>>;
+type TaskCalendar = Record<string, TaskProgress>;
+
+export function isDailyTask(value: unknown): value is DailyTask {
+  return DAILY_TASKS.some(id => value === id);
+}
+
 export interface PetLastAction {
   actorId: string;
   actorName: string;
   summary: string;
   createdAt: string;
+  taskId?: DailyTask;
+  dateKey?: string;
+  reward?: number;
+  feedCount?: number;
+  spentCoins?: number;
 }
 
 export interface PetClaimReceipt {
@@ -71,7 +87,7 @@ export interface PetClaimReceipt {
   claimedAt: string;
 }
 
-export type PetCoinLedgerType = 'claim' | 'feed' | 'shop';
+export type PetCoinLedgerType = 'claim' | 'feed' | 'shop' | 'task';
 
 export interface PetCoinLedgerEntry {
   id: string;
@@ -82,6 +98,7 @@ export interface PetCoinLedgerEntry {
   balanceBefore: number;
   balanceAfter: number;
   itemId?: string;
+  taskId?: DailyTask;
   feedCount?: number;
   summary: string;
   dateKey?: string;
@@ -105,6 +122,7 @@ export interface SharedPetState {
   budgetsByUser: Record<string, number>;
   claimedDaysByUser: Record<string, string[]>;
   lastClaimByUser: Record<string, PetClaimReceipt>;
+  dailyTasksByUser?: Record<string, TaskCalendar>;
   unlockedItems: string[];
   equippedAccessories: string[];
   equippedDecorations: string[];
@@ -120,7 +138,7 @@ export const FEED_GAIN_EXP = 10;
 export const EXP_PER_LEVEL = 100;
 export const EXP_INCREMENT_PER_LEVEL = 50;
 export const MAX_PET_NAME_LENGTH = 16;
-export const MAX_ACTION_HISTORY = 10;
+export const MAX_ACTION_HISTORY = 20;
 export const DEFAULT_COIN_LEDGER_PAGE_SIZE = 200;
 export const MAX_COIN_LEDGER_PAGE_SIZE = 500;
 
@@ -328,6 +346,34 @@ export function isAllowedYesterdayKey(
   return { ok: true };
 }
 
+// The possible local dates across UTC-12 … UTC+14 span at most three days.
+// Keep them independent of the short, shared activity history.
+function recentTasks(raw: unknown): TaskCalendar {
+  if (!raw || typeof raw !== 'object') return {};
+  const calendar: TaskCalendar = {};
+  for (const day of Object.keys(raw).filter(isValidDateKey).sort().slice(-3)) {
+    const progress = (raw as TaskCalendar)[day];
+    const valid: TaskProgress = {};
+    for (const id of DAILY_TASKS) {
+      const state = progress?.[id];
+      if (state === 'done' || state === 'claimed') valid[id] = state;
+    }
+    calendar[day] = valid;
+  }
+  return calendar;
+}
+
+export function setTaskProgress(pet: SharedPetState, uid: string, day: string, updates: TaskProgress) {
+  const calendar = pet.dailyTasksByUser?.[uid] ?? {};
+  return {
+    ...pet,
+    dailyTasksByUser: {
+      ...pet.dailyTasksByUser,
+      [uid]: recentTasks({ ...calendar, [day]: { ...calendar[day], ...updates } }),
+    },
+  };
+}
+
 export function createInitialSharedPetState(params: {
   name: string;
   actorId: string;
@@ -355,6 +401,7 @@ export function createInitialSharedPetState(params: {
     },
     claimedDaysByUser: {},
     lastClaimByUser: {},
+    dailyTasksByUser: {},
     unlockedItems: [],
     equippedAccessories: [],
     equippedDecorations: [],
@@ -486,6 +533,10 @@ export function sanitizeSharedPetState(
     }
   }
 
+  const dailyTasksByUser = Object.fromEntries(
+    Object.entries(obj.dailyTasksByUser && typeof obj.dailyTasksByUser === 'object' ? obj.dailyTasksByUser : {})
+      .map(([uid, days]) => [uid, recentTasks(days)]),
+  );
   const parseActionItem = (rawAction: unknown): PetLastAction | null => {
     if (!rawAction || typeof rawAction !== 'object') return null;
     const la = rawAction as Record<string, unknown>;
@@ -498,6 +549,11 @@ export function sanitizeSharedPetState(
         actorId: la.actorId,
         actorName: la.actorName,
         summary: la.summary,
+        ...(isDailyTask(la.taskId) ? { taskId: la.taskId } : {}),
+        ...(typeof la.dateKey === 'string' && isValidDateKey(la.dateKey) ? { dateKey: la.dateKey } : {}),
+        ...(typeof la.reward === 'number' && Number.isSafeInteger(la.reward) && la.reward > 0 ? { reward: la.reward } : {}),
+        ...(typeof la.feedCount === 'number' && Number.isSafeInteger(la.feedCount) && la.feedCount > 0 ? { feedCount: la.feedCount } : {}),
+        ...(typeof la.spentCoins === 'number' && Number.isSafeInteger(la.spentCoins) && la.spentCoins > 0 ? { spentCoins: la.spentCoins } : {}),
         createdAt: typeof la.createdAt === 'string' ? la.createdAt : new Date().toISOString(),
       };
     }
@@ -533,6 +589,7 @@ export function sanitizeSharedPetState(
     budgetsByUser,
     claimedDaysByUser,
     lastClaimByUser,
+    dailyTasksByUser,
     unlockedItems: Array.from(unlockedSet),
     equippedAccessories: Array.from(equippedAccessorySet),
     equippedDecorations: Array.from(equippedDecorSet),
@@ -545,7 +602,8 @@ export function sanitizePetCoinLedgerEntry(raw: unknown): PetCoinLedgerEntry | n
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const type = obj.type;
-  if (type !== 'claim' && type !== 'feed' && type !== 'shop') return null;
+  if (type !== 'claim' && type !== 'feed' && type !== 'shop' && type !== 'task') return null;
+  if (type === 'task' && !isDailyTask(obj.taskId)) return null;
   if (
     typeof obj.id !== 'string' ||
     !obj.id ||
@@ -575,6 +633,7 @@ export function sanitizePetCoinLedgerEntry(raw: unknown): PetCoinLedgerEntry | n
       ? obj.balanceBefore : balanceAfter - delta,
     balanceAfter,
     ...(type === 'shop' && typeof obj.itemId === 'string' ? { itemId: obj.itemId } : {}),
+    ...(type === 'task' && isDailyTask(obj.taskId) ? { taskId: obj.taskId } : {}),
     ...(type === 'feed' && typeof obj.feedCount === 'number' && Number.isSafeInteger(obj.feedCount)
       ? { feedCount: obj.feedCount } : {}),
     summary: obj.summary,

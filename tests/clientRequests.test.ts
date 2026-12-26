@@ -37,7 +37,7 @@ test('a stale room returns the latest confirmed state without replaying the writ
     calls++;
     return Response.json({ error: '余额已更新', pet: { coins: 310, revision: 3 } }, { status: 409 });
   });
-  await assert.rejects(feedPetApi({ mode: 'all', expectedCoins: 320 }, { userId: 'a', partnerId: 'b', revision: 2 }),
+  await assert.rejects(feedPetApi({ mode: 'once', expectedCost: 10 }, { userId: 'a', partnerId: 'b', revision: 2 }),
     (err: ApiError) => err.status === 409 && err.data?.pet?.coins === 310);
   assert.equal(calls, 1);
 });

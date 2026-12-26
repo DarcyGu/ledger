@@ -1,6 +1,10 @@
 import {
   DEFAULT_PET_RULES, STORED_PET_RULES, defaultItem, listedItem,
   MAX_ACTION_HISTORY,
+  setTaskProgress,
+  shiftUtcDateKey,
+  isDailyTask,
+  TASK_REWARDS,
   PET_CATALOG,
   PET_CATALOG_MAP,
   PET_CATEGORIES,
@@ -18,6 +22,7 @@ import {
   type PetLastAction,
   type SharedPetState,
 } from './petConfig.ts';
+import { localDay } from './petChatIntent.ts';
 
 function buildCoinEntryId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -28,10 +33,16 @@ function buildCoinEntryId(): string {
 
 // The short activity feed is independent of the permanent coin ledger.
 // Refuse to persist a new balance without its matching receipt.
-export function assertPetCoinChange(before: number, after: number, entry?: PetCoinLedgerEntry) {
-  if (before === after && !entry) return;
-  if (!entry || !Number.isSafeInteger(after) || after < 0 || !entry.delta ||
-      entry.balanceBefore !== before || entry.balanceAfter !== after || entry.delta !== after - before) {
+export function assertPetCoinChange(before: number, after: number, entries?: PetCoinLedgerEntry | PetCoinLedgerEntry[]) {
+  let balance = before;
+  for (const entry of Array.isArray(entries) ? entries : entries ? [entries] : []) {
+    if (!Number.isSafeInteger(entry.balanceAfter) || entry.balanceAfter < 0 || !entry.delta ||
+        entry.balanceBefore !== balance || entry.balanceAfter - balance !== entry.delta) {
+      throw new Error('金币变动与流水不一致，未保存小窝');
+    }
+    balance = entry.balanceAfter;
+  }
+  if (balance !== after) {
     throw new Error('金币变动与流水不一致，未保存小窝');
   }
 }
@@ -206,7 +217,8 @@ export function applyClaimYesterdayCoins(
     ...buildActionHistory(existingPet, {
       actorId: actor.id,
       actorName: actor.username,
-      summary: `领取了昨日结算 +${earnedCoins} 金币`,
+      summary: '领取了昨日结算',
+      reward: earnedCoins,
       createdAt: nowIso,
     }),
   };
@@ -235,10 +247,17 @@ export function applyClaimYesterdayCoins(
   };
 }
 
+export interface FeedParams {
+  mode?: unknown;
+  expectedCost?: unknown;
+  timezoneOffset?: unknown;
+  todayKey?: unknown;
+}
+
 export function applyFeedPet(
   existingPet: SharedPetState | null,
   actor: PetActorInfo,
-  params?: { mode?: unknown; expectedCost?: unknown },
+  params?: FeedParams,
   rules = DEFAULT_PET_RULES,
 ): PetMutationResult<{
   feedCount: number;
@@ -253,8 +272,15 @@ export function applyFeedPet(
   if (params?.expectedCost !== undefined && params.expectedCost !== rules.feedCostCoins) {
     return { ok: false, status: 409, error: '喂食价格已变化，请重新确认' };
   }
-  const maxAffordableFeeds = Math.floor(existingPet.coins / rules.feedCostCoins);
-  if (maxAffordableFeeds < 1) {
+  if (params?.mode !== undefined && params.mode !== 'once') {
+    return { ok: false, status: 400, error: '现在每次只能喂一条小鱼干' };
+  }
+  const now = Date.now();
+  const day = localDay(now, params?.timezoneOffset ?? 0);
+  if (!day || (params?.todayKey !== undefined && day !== params.todayKey)) {
+    return { ok: false, status: 409, error: '日期已变化，请刷新后重试' };
+  }
+  if (existingPet.coins < rules.feedCostCoins) {
     return {
       ok: false,
       status: 400,
@@ -262,38 +288,41 @@ export function applyFeedPet(
     };
   }
 
-  const isFeedAll = params?.mode === 'all';
-  const feedCount = isFeedAll ? maxAffordableFeeds : 1;
-  const spentCoins = feedCount * rules.feedCostCoins;
-  const gainedExp = feedCount * rules.feedGainExp;
+  const feedCount = 1;
+  const spentCoins = rules.feedCostCoins;
+  const gainedExp = rules.feedGainExp;
 
   const nextExp = existingPet.exp + gainedExp;
   const levelInfo = computePetLevel(nextExp, rules);
   const leveledUp = levelInfo.level > existingPet.level;
-  const nowIso = new Date().toISOString();
+  const nowIso = new Date(now).toISOString();
   const nextBalance = existingPet.coins - spentCoins;
 
-  const summary =
-    feedCount > 1
-      ? leveledUp
-        ? `一键投喂了 ${feedCount} 次小鱼干，「${existingPet.name}」升到了 Lv.${levelInfo.level}`
-        : `一键投喂了 ${feedCount} 次小鱼干 (+${gainedExp} 成长值)`
-      : leveledUp
-        ? `投喂了小鱼干，「${existingPet.name}」升到了 Lv.${levelInfo.level}`
-        : `投喂了小鱼干 (+${gainedExp} 成长值)`;
+  const first = !existingPet.dailyTasksByUser?.[actor.id]?.[day]?.feed;
+  const previous = existingPet.actionHistory[0];
+  const elapsed = previous ? now - Date.parse(previous.createdAt) : Infinity;
+  // Older activities have no price snapshot. Never charge them at today's rate.
+  const merge = previous?.actorId === actor.id && previous.dateKey === day &&
+    previous.feedCount && previous.spentCoins && elapsed >= 0 && elapsed < 60_000;
+  const count = merge ? (previous.feedCount ?? 0) + 1 : 1;
+  const action: PetLastAction = {
+    ...(merge ? previous : {}),
+    actorId: actor.id, actorName: actor.username, createdAt: nowIso,
+    dateKey: day, feedCount: count,
+    spentCoins: spentCoins + (merge ? previous.spentCoins ?? 0 : 0),
+    ...(first ? { taskId: 'feed' } : {}),
+    summary: `喂了${existingPet.name}${count > 1 ? count + '条' : ''}小鱼干`,
+  };
 
   const nextPet: SharedPetState = {
-    ...existingPet,
+    ...(first ? setTaskProgress(existingPet, actor.id, day, { feed: 'done' }) : existingPet),
     coins: nextBalance,
     exp: nextExp,
     level: levelInfo.level,
     totalFeeds: existingPet.totalFeeds + feedCount,
-    ...buildActionHistory(existingPet, {
-      actorId: actor.id,
-      actorName: actor.username,
-      summary,
-      createdAt: nowIso,
-    }),
+    ...(merge
+      ? { lastAction: action, actionHistory: [action, ...existingPet.actionHistory.slice(1)] }
+      : buildActionHistory(existingPet, action)),
   };
 
   const coinEntry: PetCoinLedgerEntry = {
@@ -305,7 +334,8 @@ export function applyFeedPet(
     delta: -spentCoins,
     balanceBefore: existingPet.coins,
     balanceAfter: nextBalance,
-    summary: feedCount > 1 ? `一键投喂 ${feedCount} 次小鱼干` : '投喂 1 次小鱼干',
+    summary: '投喂 1 次小鱼干',
+    dateKey: day,
     createdAt: nowIso,
   };
 
@@ -318,6 +348,75 @@ export function applyFeedPet(
     leveledUp,
     coinEntry,
   };
+}
+
+// Only the authenticated actor's own records are supplied. The client chooses
+// which rewards to collect, never the amount, account or completion status.
+export function applyPetTasks(
+  existing: SharedPetState | null,
+  actor: PetActorInfo,
+  expenses: PetExpenseInput[],
+  input: Record<string, unknown>,
+  defaultRate = 4.7,
+): PetMutationResult<{ earnedCoins: number; coinEntries: PetCoinLedgerEntry[] }> {
+  if (!existing) return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
+  const now = Date.now();
+  const day = localDay(now, input.timezoneOffset);
+  if (!day || day !== input.todayKey) return { ok: false, status: 409, error: '日期已变化，请刷新后重试' };
+  const { op, rewards } = input;
+  const progress = existing.dailyTasksByUser?.[actor.id]?.[day] ?? {};
+  const createdAt = new Date(now).toISOString();
+  if (op === 'touch' || op === 'record') {
+    if (progress[op]) return { ok: false, status: 409, error: '今天已完成这项任务' };
+    const bill = expenses.find(e => e.date === day);
+    if (op === 'record' && !bill) return { ok: false, status: 400, error: '今天还没有记账' };
+    const summary = op === 'touch' ? `摸了摸${existing.name}`
+      : bill?.title.trim() === '无消费' && bill.amount === 0 ? '完成了无消费打卡' : '完成了今日记账';
+    const pet = {
+      ...setTaskProgress(existing, actor.id, day, { [op]: 'done' }),
+      ...buildActionHistory(existing, {
+        actorId: actor.id, actorName: actor.username, summary, createdAt, taskId: op, dateKey: day,
+      }),
+    };
+    return { ok: true, pet, coinEntries: [], earnedCoins: 0 };
+  }
+  if (op !== 'claim' || !Array.isArray(rewards) || !rewards.length || rewards.length > 4 ||
+      new Set(rewards).size !== rewards.length) {
+    return { ok: false, status: 400, error: '请重新选择要领取的奖励' };
+  }
+  let pet = existing;
+  const coinEntries: PetCoinLedgerEntry[] = [];
+  for (const id of rewards) {
+    if (id === 'yesterday') {
+      const result = applyClaimYesterdayCoins(pet, actor, expenses, {
+        yesterdayKey: shiftUtcDateKey(day, -1), todayKey: day,
+        audToCnyRate: Number(input.audToCnyRate ?? defaultRate),
+      });
+      if (!result.ok) return result;
+      pet = result.pet;
+      coinEntries.push(result.coinEntry);
+      continue;
+    }
+    if (!isDailyTask(id) || progress[id] !== 'done') {
+      return { ok: false, status: 409, error: '任务尚未完成或奖励已领取' };
+    }
+    const delta = TASK_REWARDS[id];
+    const balanceAfter = pet.coins + delta;
+    coinEntries.push({
+      id: buildCoinEntryId(), type: 'task', taskId: id, actorId: actor.id, actorName: actor.username,
+      dateKey: day, createdAt, delta, balanceBefore: pet.coins, balanceAfter,
+      summary: '每日任务 · ' + ({ touch: '摸猫', feed: '投喂', record: '记账或无消费打卡' })[id],
+    });
+    // An old action may have fallen off the feed. Never resurrect it or
+    // require it to exist in order to collect a completed task.
+    const actionHistory = pet.actionHistory.map(a =>
+      a.actorId === actor.id && a.dateKey === day && a.taskId === id ? { ...a, reward: delta } : a);
+    pet = {
+      ...setTaskProgress(pet, actor.id, day, { [id]: 'claimed' }),
+      coins: balanceAfter, actionHistory, lastAction: actionHistory[0] ?? null,
+    };
+  }
+  return { ok: true, pet, earnedCoins: pet.coins - existing.coins, coinEntries };
 }
 
 export function applySetPartnerBudget(
