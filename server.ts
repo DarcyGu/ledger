@@ -65,6 +65,7 @@ import { onRequestGet as edgePetGet } from './edge-functions/api/pet.ts';
 import { onRequestPost as edgePetAdopt } from './edge-functions/api/pet/adopt.ts';
 import { onRequestPost as edgePetClaim } from './edge-functions/api/pet/claim.ts';
 import { onRequestPost as edgePetFeed } from './edge-functions/api/pet/feed.ts';
+import { onRequestPost as edgePetTasks } from './edge-functions/api/pet/tasks.ts';
 import { onRequestPost as edgePetBudget } from './edge-functions/api/pet/budget.ts';
 import { onRequestPost as edgePetUpdate } from './edge-functions/api/pet/update.ts';
 import { onRequestGet as edgePetCoinsGet } from './edge-functions/api/pet/coins.ts';
@@ -643,6 +644,10 @@ async function startServer() {
       void runEdgeHandler(req, res, edgePetClaim);
       return;
     }
+    if (p === '/pet/tasks' && m === 'POST') {
+      void runEdgeHandler(req, res, edgePetTasks);
+      return;
+    }
     if (p === '/pet/feed' && m === 'POST') {
       void runEdgeHandler(req, res, edgePetFeed);
       return;
@@ -1196,6 +1201,25 @@ async function startServer() {
     }
   });
 
+  app.post('/api/pet/tasks', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) {
+      res.status(403).json({ error: '非法请求来源' });
+      return;
+    }
+    try {
+      const result = await db.petTasks(req.authUser!, req.body ?? {});
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      notifyLocalRealtime(req, req.authUser!.id, 'pet:changed', 'pet:tasks', result.partner.id);
+      res.json({ pet: result.pet, partner: result.partner, earnedCoins: result.earnedCoins });
+    } catch (err) {
+      console.error('[Pet Tasks] Error:', err);
+      res.status(500).json({ error: '任务处理失败，请稍后重试' });
+    }
+  });
+
   app.post('/api/pet/feed', requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!verifyExpressMutationOrigin(req)) {
       res.status(403).json({ error: '非法请求来源' });
@@ -1207,7 +1231,8 @@ async function startServer() {
           id: req.authUser!.id,
           username: req.authUser!.username,
         },
-        { mode: req.body?.mode, expectedCost: req.body?.expectedCost },
+        { mode: req.body?.mode, expectedCost: req.body?.expectedCost,
+          todayKey: req.body?.todayKey, timezoneOffset: req.body?.timezoneOffset },
       );
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });

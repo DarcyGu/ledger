@@ -109,7 +109,7 @@
   letter-spacing: .01em;
 }
 .pet-name svg { margin-right: -16px; }
-button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-price {
+button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -177,11 +177,14 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   min-height: 44px;
   margin-bottom: 9px;
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
   color: var(--color-slate-600);
 }
 .pet-recent svg { color: var(--color-slate-500); }
 .pet-when { flex-shrink: 0; color: var(--color-slate-500); font-size: 12px; }
+.pet-recent:has(.pet-task-bonus) { font-size: 13px; padding-inline: 10px 7px; }
+.pet-recent .pet-coin-change:has(.pet-task-bonus) { font-size: 12px; }
 .pet-actions {
   display: flex;
   gap: 10px;
@@ -204,17 +207,6 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   overflow: hidden;
   font-size: 16px;
 }
-.pet-feed button:first-child { flex: 1; padding-left: 5px; }
-.pet-feed button:nth-child(2) { width: 46px; position: relative; }
-.pet-feed button:nth-child(2)::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  height: 46%;
-  width: 1px;
-  background: #ffffff66;
-}
-.pet-feed button:focus-visible { outline: 2px solid white; outline-offset: -4px; border-radius: 16px; }
 .pet-price { gap: 4px; font-size: 14px; }
 .pet-price .pet-coin { width: 15px; }
 .pet-insufficient { font-size: 12px; font-weight: 500; }
@@ -222,12 +214,11 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   .pet-controls { padding-inline: 11px; }
   .pet-actions { gap: 7px; }
   .pet-feed, .pet-reward { font-size: 14px; }
-  .pet-feed button, .pet-reward, .pet-recent { gap: 5px; }
-  .pet-feed button:nth-child(2) { width: 44px; }
+  .pet-feed, .pet-reward, .pet-recent { gap: 5px; }
   .pet-recent { font-size: 13px; }
 }
 @container (width < 320px) {
-  .pet-feed button:first-child > svg, .pet-reward svg { display: none; }
+  .pet-feed > svg, .pet-reward svg { display: none; }
 }
 
 @media (orientation: landscape) and (max-height: 540px) {
@@ -347,16 +338,64 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed button, .pet-recent, .pet-
   caret-color: var(--color-emerald-500);
 }
 .pet-field input:focus { outline: 2px solid var(--color-emerald-500); outline-offset: -2px; }
+.pet-coin-change {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-slate-700);
+}
+.pet-task-bonus { font-weight: 500; color: var(--color-slate-600); }
+.pet-tasks { font-size: 15px; }
+.pet-task, .pet-task-settlement {
+  min-height: 56px;
+  gap: clamp(10px, 4vw, 20px);
+}
+.pet-task + .pet-task { border-top: 1px solid var(--color-slate-200); }
+.pet-task-settlement {
+  margin: 6px -10px 14px;
+  padding-inline: 10px;
+  border-radius: 12px;
+  background: var(--color-slate-100);
+}
+.pet-tasks .pet-coin-change {
+  font-weight: 500;
+  color: var(--color-slate-600);
+}
+.pet-task-action {
+  width: 48px;
+  min-height: 44px;
+  font-size: 14px;
+  text-align: right;
+  font-weight: 500;
+  color: var(--color-emerald-700);
+}
+.pet-task-action[data-ready="true"]:enabled { font-weight: 650; }
+.pet-tasks .pet-task-action:disabled { color: var(--color-slate-500); opacity: 1; }
+.pet-home .pet-claim-all:disabled {
+  background: var(--color-slate-100);
+  box-shadow: none;
+  color: var(--color-slate-500);
+  opacity: 1;
+}
+.pet-history h3 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
 .pet-history li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content;
-  align-items: baseline;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) max-content 56px;
+  align-items: center;
+  gap: 10px;
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 20px;
 }
-.pet-history time { font-size: 12px; white-space: nowrap; }
+.pet-history li:not(:has(.pet-coin-change)) p { grid-column: span 2; }
+.pet-history time { font-size: 12px; line-height: inherit; text-align: right; white-space: nowrap; }
 .pet-history li + li { margin-top: 12px; }
+
+@media (max-width: 389px) {
+  .pet-coin-change:has(.pet-task-bonus) { line-height: 17px; text-align: right; }
+  .pet-task-bonus { display: block; font-size: 12px; }
+  .pet-coin-divider { display: none; }
+}
 
 @media (min-width: 600px) {
   .pet-overlay { padding: 0 18px 24px; }
