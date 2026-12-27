@@ -97,10 +97,6 @@
 }
 .shop-picture[data-category="bed"] > img { width: 94%; }
 .shop-picture[data-category="background"] .room-panorama { object-position: 50% 34%; }
-.shop-tile[aria-pressed="true"] .shop-picture {
-  outline: 2px solid var(--color-emerald-500);
-  outline-offset: 1px;
-}
 .shop-check {
   position: absolute;
   top: 6px;

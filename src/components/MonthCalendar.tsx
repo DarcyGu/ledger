@@ -375,17 +375,17 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                               monthMaxDailyTotal,
                             );
                             const ringClass = isSelected
-                              ? 'ring-2 ring-emerald-600 ring-offset-1'
+                              ? 'ring-2 ring-slate-700 ring-offset-1'
                               : cell.isToday
-                                ? 'ring-1.5 ring-emerald-500/80'
+                                ? 'ring-1.5 ring-slate-400'
                                 : '';
                             tileStyle = `${heatClass} ${ringClass}`.trim();
                           } else if (isSelected) {
                             tileStyle =
-                              'bg-emerald-50 text-emerald-700 ring-2 ring-emerald-600 ring-offset-1';
+                              'bg-emerald-50 text-emerald-700 ring-2 ring-slate-700 ring-offset-1';
                           } else if (cell.isToday) {
                             tileStyle =
-                              'bg-emerald-50/70 text-emerald-700 ring-1.5 ring-emerald-500/75';
+                              'bg-emerald-50/70 text-emerald-700 ring-1.5 ring-slate-400';
                           } else if (isNoSpend) {
                             tileStyle = 'bg-slate-100 text-slate-500';
                           } else {
@@ -407,7 +407,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                   ? `${cell.dateKey}，未来日期不可编辑`
                                   : ledgerPending ? cell.dateKey : `${cell.dateKey}，${total.toFixed(2)} 元`
                               }
-                              className={`flex flex-col items-center justify-start min-h-[42px] sm:min-h-[48px] py-1 px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-xl ${
+                              className={`flex flex-col items-center justify-start min-h-[42px] sm:min-h-[48px] py-1 px-0.5 text-center rounded-xl ${
                                 isFuture
                                   ? 'cursor-default'
                                   : 'active:scale-95 transition-transform'

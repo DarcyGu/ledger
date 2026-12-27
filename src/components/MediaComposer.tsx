@@ -79,7 +79,7 @@ function SelectionPreview({ selection, close, submit, busy }: {
         })} />
       {picks.length > 1 && <div className="flex gap-2 w-full max-w-lg overflow-x-auto px-4 py-3">
         {picks.map((p, i) => <button key={p.src} type="button" disabled={busy} onClick={() => setIndex(i)} aria-label={'预览第' + (i + 1) + '张'}
-          className={`relative size-16 shrink-0 rounded-lg overflow-hidden ${index === i ? 'ring-2 ring-emerald-400' : ''}`}>
+          className={`relative size-16 shrink-0 rounded-lg overflow-hidden ${index === i ? 'ring-2 ring-white/90' : ''}`}>
           <img src={p.src} className={`size-full object-cover ${chosen[i] ? '' : 'opacity-40'}`} alt="" />
           {crops[i] && <span className="absolute bottom-1 left-1 bg-black/70 rounded p-0.5"><Crop size={12} /></span>}
           {chosen[i] && <span className="absolute top-1 right-1 bg-emerald-500 rounded-full p-0.5"><Check size={13} /></span>}
