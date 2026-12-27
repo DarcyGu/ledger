@@ -1,3 +1,4 @@
+import { publicProfile, type PublicProfile } from '../../src/types/profile.ts';
 import { backfillMonths, expenseMutation, expenseRead, indexKeys, requestedMonths, unpackMonths } from './ledgerMonths.ts';
 import type { LedgerWindow } from '../../src/types/ledgerWindow.ts';
 import { ledgerSenderId } from './petChatIntent.ts';
@@ -41,6 +42,7 @@ export interface EdgeRequestContext {
 export interface StoredUserRecord {
   id: string;
   username: string;
+  nickname?: string;
   normalizedUsername: string;
   passwordHash: string;
   avatar?: string;
@@ -64,11 +66,7 @@ export interface CloudExpenseRecord {
   createdAt?: string;
 }
 
-export interface PublicPartnerInfo {
-  id: string;
-  username: string;
-  avatar?: string | null;
-}
+export type PublicPartnerInfo = PublicProfile;
 
 export interface ChatShareItemPreview {
   title: string;
@@ -345,7 +343,7 @@ export function userKeyById(userId: string): string {
   return `ledger:user:id:${userId}`;
 }
 
-function userIdKeyByName(normalizedUsername: string): string {
+export function userIdKeyByName(normalizedUsername: string): string {
   return `ledger:user:name:${normalizedUsername}`;
 }
 
@@ -379,7 +377,8 @@ export async function getUserByUsername(
   const norm = normalizeUsername(username);
   const userId = await redisCmd<string | null>(cfg, 'GET', userIdKeyByName(norm));
   if (!userId) return null;
-  return getUserById(cfg, userId);
+  const user = await getUserById(cfg, userId);
+  return user && normalizeUsername(user.username) === norm ? user : null;
 }
 
 export async function registerUpstashUser(
@@ -439,19 +438,35 @@ export function validateAvatarDataUrl(
   return { ok: true, avatar: trimmed };
 }
 
+// Patch only the fields owned by this operation. An in-flight avatar, admin
+// or pairing request must never restore an old username after a rename.
+export function userPatchCommand(id: string, changes: {
+  avatar?: string | null;
+  partnerId?: string | null;
+  passwordHash?: string;
+  disabled?: boolean;
+  dailyDigestEnabled?: boolean;
+}): (string | number)[] {
+  return ['EVAL', `
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return redis.error_reply('Account missing') end
+    local u = cjson.decode(raw)
+    for k,v in pairs(cjson.decode(ARGV[1])) do
+      if v == cjson.null then u[k] = nil else u[k] = v end
+    end
+    local result = cjson.encode(u)
+    redis.call('SET', KEYS[1], result)
+    if ARGV[2] == '1' then return result end
+    return 1
+  `, 1, userKeyById(id), JSON.stringify(changes), 'avatar' in changes ? 1 : 0];
+}
+
 export async function updateUpstashUserAvatar(
   cfg: UpstashConfig,
   user: StoredUserRecord,
   avatar: string | null,
 ): Promise<StoredUserRecord> {
-  const next: StoredUserRecord = { ...user };
-  if (avatar) {
-    next.avatar = avatar;
-  } else {
-    delete next.avatar;
-  }
-  await redisCmd(cfg, 'SET', userKeyById(user.id), JSON.stringify(next));
-  return next;
+  return JSON.parse(await redisCmd<string>(cfg, ...userPatchCommand(user.id, { avatar })));
 }
 
 export async function createUpstashSession(
@@ -596,11 +611,7 @@ export async function getPartnerInfo(
   if (!user.partnerId) return null;
   const partner = await getUserById(cfg, user.partnerId);
   if (!partner || partner.partnerId !== user.id) return null;
-  return {
-    id: partner.id,
-    username: partner.username,
-    avatar: partner.avatar ?? null,
-  };
+  return publicProfile(partner);
 }
 
 export async function generatePairCodeForUser(
@@ -668,22 +679,15 @@ export async function joinPairCodeForUser(
     return { ok: false, status: 409, error: '对方已绑定其他共享账号' };
   }
 
-  const nextCurrent: StoredUserRecord = { ...currentUser, partnerId: creator.id };
-  const nextCreator: StoredUserRecord = { ...creator, partnerId: currentUser.id };
-
-  await redisPipeline(cfg, [
-    ['SET', userKeyById(nextCurrent.id), JSON.stringify(nextCurrent)],
-    ['SET', userKeyById(nextCreator.id), JSON.stringify(nextCreator)],
+  await checkedBatch(cfg, [
+    userPatchCommand(currentUser.id, { partnerId: creator.id }),
+    userPatchCommand(creator.id, { partnerId: currentUser.id }),
     ['DEL', pairCodeKey(code)],
   ]);
 
   return {
     ok: true,
-    partner: {
-      id: creator.id,
-      username: creator.username,
-      avatar: creator.avatar ?? null,
-    },
+    partner: publicProfile(creator),
   };
 }
 
@@ -692,23 +696,19 @@ export async function unpairUser(
   currentUser: StoredUserRecord,
 ): Promise<void> {
   const commands: Array<Array<string | number>> = [];
-  const nextCurrent: StoredUserRecord = { ...currentUser };
   const oldPartnerId = currentUser.partnerId;
-  delete nextCurrent.partnerId;
-  commands.push(['SET', userKeyById(nextCurrent.id), JSON.stringify(nextCurrent)]);
+  commands.push(userPatchCommand(currentUser.id, { partnerId: null }));
 
   if (oldPartnerId) {
     const room = chatRoomKey(currentUser.id, oldPartnerId);
     commands.push(['DEL', room + ':active', room + ':pending', room + ':push', ...petQueueKeys(room)]);
     const partner = await getUserById(cfg, oldPartnerId);
     if (partner && partner.partnerId === currentUser.id) {
-      const nextPartner: StoredUserRecord = { ...partner };
-      delete nextPartner.partnerId;
-      commands.push(['SET', userKeyById(nextPartner.id), JSON.stringify(nextPartner)]);
+      commands.push(userPatchCommand(partner.id, { partnerId: null }));
     }
   }
 
-  await redisPipeline(cfg, commands);
+  await checkedBatch(cfg, commands);
 }
 
 function round2(n: number): number {
@@ -762,7 +762,7 @@ interface StoredExpenseHashItem {
 
 export function parseHashListResult(
   rawFlat: unknown,
-  user: { id: string; username: string },
+  user: PublicProfile,
   isMine: boolean,
 ): CloudExpenseRecord[] {
   const out: CloudExpenseRecord[] = [];
@@ -780,7 +780,7 @@ export function parseHashListResult(
             amount: Number(parsed.amount) || 0,
             currency: normalizeCurrency(parsed.currency),
             userId: user.id,
-            ownerName: user.username,
+            ownerName: user.nickname || user.username,
             isMine,
             createdAt: parsed.createdAt,
           });
@@ -802,7 +802,7 @@ export function parseHashListResult(
             amount: Number(parsed.amount) || 0,
             currency: normalizeCurrency(parsed.currency),
             userId: user.id,
-            ownerName: user.username,
+            ownerName: user.nickname || user.username,
             isMine,
             createdAt: parsed.createdAt,
           });
@@ -833,9 +833,9 @@ export async function listExpensesWithPartner(
   const replies = await checkedBatch(cfg, commands);
   const other: StoredUserRecord | null = user.partnerId && replies[1] ? JSON.parse(String(replies[1])) : null;
   const partner = other && other.id === user.partnerId && other.partnerId === user.id
-    ? { id: other.id, username: other.username, avatar: other.avatar ?? null } : null;
+    ? publicProfile(other) : null;
   const page: LedgerWindow | undefined = window && { months: window.months, owners: {} };
-  const unpack = (raw: unknown, owner: { id: string; username: string }, mine: boolean) => {
+  const unpack = (raw: unknown, owner: PublicProfile, mine: boolean) => {
     const { rows, calendar } = unpackMonths(raw, window, values => parseHashListResult(values, owner, mine), () => {
       runInBackground(context, async () => {
         const base = expensesHashKey(owner.id);
@@ -890,7 +890,7 @@ export async function bootstrapUpstash(cfg: UpstashConfig, context: EdgeRequestC
     recordVerifiedVisit(context, cfg, user.id);
   }
   return jsonResponse({
-    user: { id: user.id, username: user.username, avatar: user.avatar ?? null },
+    user: publicProfile(user),
     partner: result.partner, expenses: result.expenses, page: result.page, pet: 'pet' in result ? result.pet : null,
   }, 200, headers);
 }
@@ -916,7 +916,7 @@ export async function createUpstashExpense(
   return {
     ...stored,
     userId: user.id,
-    ownerName: user.username,
+    ownerName: user.nickname || user.username,
     isMine: true,
   };
 }
@@ -1003,7 +1003,7 @@ export async function updateUpstashExpense(
   return {
     ...updated,
     userId: user.id,
-    ownerName: user.username,
+    ownerName: user.nickname || user.username,
     isMine: true,
   };
 }
@@ -1027,7 +1027,7 @@ export async function deleteUpstashExpense(
   return {
     ...existing,
     userId: user.id,
-    ownerName: user.username,
+    ownerName: user.nickname || user.username,
     isMine: true,
   };
 }
@@ -1049,6 +1049,9 @@ export const authorizePair = `
 `;
 
 export const authorizeRoom = authorizePair + `
+  -- Pet operations use display names. IDs still identify the two owners.
+  me.username = me.nickname or me.username
+  partner.username = partner.nickname or partner.username
   local room = redis.call('GET', KEYS[4]) or ''
 `;
 
@@ -1250,7 +1253,7 @@ export async function listUpstashChatMessages(
 
 export function decodeChatMessages(
   rawList: unknown[],
-  user: Pick<StoredUserRecord, 'id' | 'username' | 'avatar'>,
+  user: PublicProfile,
   partner: PublicPartnerInfo,
   start?: number,
 ) {
@@ -1271,7 +1274,8 @@ export function decodeChatMessages(
       messages.push({
         id: parsed.id,
         senderId: parsed.senderId,
-        senderName: isLedger ? '快捷记账' : isPet ? (parsed.senderName || '暹罗猫') : isMine ? user.username : partner.username,
+        senderName: isLedger ? '快捷记账' : isPet ? (parsed.senderName || '暹罗猫')
+          : isMine ? user.nickname || user.username : partner.nickname || partner.username,
         senderAvatar: isPet || isLedger ? null : isMine ? (user.avatar ?? null) : (partner.avatar ?? null),
         isMine,
         media: parsed.media,

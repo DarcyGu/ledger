@@ -35,6 +35,7 @@ import {
   syncLocalExpensesApi,
   unpairPartnerApi,
   updateAvatarApi,
+  updateProfileApi,
   updateExpenseApi,
   updatePetApi,
   type AuthResponse,
@@ -55,7 +56,6 @@ import type { Period, StatisticsOwner } from './utils/statistics';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PetPage } from './components/PetPage';
 import { StreakModal } from './components/StreakModal';
-import { SEED_EXPENSES } from './data/seedExpenses';
 import type {
   ChatMessage,
   ChatSharePayload,
@@ -151,7 +151,7 @@ function loadInitialAudRate(): ExchangeRateInfo {
 function loadInitialExpenses(): Expense[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SEED_EXPENSES;
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return parsed
@@ -163,27 +163,18 @@ function loadInitialExpenses(): Expense[] {
             typeof item.title === 'string' &&
             typeof item.amount === 'number',
         )
-        .map((item) => {
-          let title = item.title;
-          if (item.id === 'init-1125-10' && title === '學食') {
-            title = '零食';
-          }
-          if (item.id === 'init-1125-5' && title === '和') {
-            title = '暖宝宝';
-          }
-          return {
-            id: item.id,
-            date: item.date,
-            title,
-            amount: item.amount,
-            currency: item.currency === 'AUD' ? ('AUD' as const) : ('CNY' as const),
-          };
-        });
+        .map((item) => ({
+          id: item.id,
+          date: item.date,
+          title: item.title,
+          amount: item.amount,
+          currency: item.currency === 'AUD' ? ('AUD' as const) : ('CNY' as const),
+        }));
     }
   } catch {
-    // Fallback to seed data
+    // Leave the stored value untouched if it cannot be read.
   }
-  return SEED_EXPENSES;
+  return [];
 }
 
 interface AppProps {
@@ -221,6 +212,8 @@ export default function App({ onInitialReady }: AppProps) {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
+  const myName = authUser?.nickname || authUser?.username;
+  const partnerName = partner?.nickname || partner?.username;
   const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
   const [verifying, setVerifying] = useState(true);
   const [syncStatus, setSyncStatus] = useState<'syncing' | 'idle' | 'retrying'>('syncing');
@@ -262,7 +255,7 @@ export default function App({ onInitialReady }: AppProps) {
   // Undo Delete Toast + Saved Toast + Cloud Error Toast
   const [deletedUndo, setDeletedUndo] = useState<Expense | null>(null);
   const [savedNotice, setSavedNotice] = useState<{ title: string } | null>(null);
-  const { toast: cloudNotice, showError } = useToast();
+  const { toast: cloudNotice, showError, showSuccess } = useToast();
   const showCloudNotice = useCallback((message: string) => {
     setSavedNotice(null);
     showError(message);
@@ -328,10 +321,13 @@ export default function App({ onInitialReady }: AppProps) {
     }
   }, [authUser?.id, authUser?.username, partner?.id]);
 
-  // Persist local expenses when in guest mode
+  // Only write after a guest edit, never on initial load.
+  const persistedLocalExpenses = useRef(localExpenses);
   useEffect(() => {
+    if (localExpenses === persistedLocalExpenses.current) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(localExpenses));
+      persistedLocalExpenses.current = localExpenses;
     } catch {
       // Ignore storage errors
     }
@@ -425,11 +421,17 @@ export default function App({ onInitialReady }: AppProps) {
     [refreshAudRate],
   );
 
+  const handleProfileUpdate = useCallback(async (change: Parameters<typeof updateProfileApi>[0]) => {
+    const epoch = sessionEpoch.current;
+    const { user } = await updateProfileApi(change, authToken);
+    if (epoch === sessionEpoch.current && user.id === authUserRef.current?.id) setAuthUser(user);
+  }, [authToken]);
+
   const handleUpdateAvatar = useCallback(
     async (avatar: string | null) => {
       if (!isCloudMode) return;
       const res = await updateAvatarApi(avatar, authToken);
-      setAuthUser(res.user);
+      if (res.user.id === authUserRef.current?.id) setAuthUser(res.user);
     },
     [authToken, isCloudMode],
   );
@@ -1203,7 +1205,7 @@ export default function App({ onInitialReady }: AppProps) {
           setSyncStatus('retrying');
           setBootAttempt(n => n + 1);
         }
-        if (syncLocal) throw error;
+        if (syncLocal) throw new Error('账号已创建，本机账单未能确认同步，原记录仍在本机。');
       });
       if (syncLocal) await finish;
     },
@@ -1214,8 +1216,10 @@ export default function App({ onInitialReady }: AppProps) {
     async (username: string, password: string, syncLocal: boolean) => {
       const auth = await loginAccount(username, password);
       await completeAuthTransition(auth, syncLocal);
+      setIsSettingsOpen(false);
+      showSuccess('已登录');
     },
-    [completeAuthTransition],
+    [completeAuthTransition, showSuccess],
   );
 
   const handleRegister = useCallback(
@@ -1357,7 +1361,7 @@ export default function App({ onInitialReady }: AppProps) {
       const optimistic: ChatMessage = {
         id: 'tmp-' + payload.operationId,
         senderId: authUser.id,
-        senderName: authUser.username,
+        senderName: myName!,
         senderAvatar: authUser.avatar ?? null,
         isMine: true,
         text: payload.text,
@@ -1371,7 +1375,7 @@ export default function App({ onInitialReady }: AppProps) {
       setOutgoingChatMessages(prev => [...prev, optimistic]);
       void runOutgoingChatSend(payload.operationId);
     },
-    [audMode, authUser?.avatar, authUser?.id, authUser?.username, isCloudMode, partner?.id, runOutgoingChatSend],
+    [audMode, authUser?.avatar, authUser?.id, myName, isCloudMode, partner?.id, runOutgoingChatSend],
   );
 
   const handleRetryChatMessage = useCallback(
@@ -1554,7 +1558,7 @@ export default function App({ onInitialReady }: AppProps) {
         amount,
         currency: resolvedCurrency,
         userId: authUser?.id,
-        ownerName: authUser?.username,
+        ownerName: myName,
         isMine: true,
       };
       setCloudExpenses((prev) => [
@@ -1651,7 +1655,7 @@ export default function App({ onInitialReady }: AppProps) {
         amount: 0,
         currency: 'CNY',
         userId: authUser?.id,
-        ownerName: authUser?.username,
+        ownerName: myName,
         isMine: true,
       };
 
@@ -1933,6 +1937,7 @@ export default function App({ onInitialReady }: AppProps) {
           verifying={verifying}
           ledgerPending={sessionPending}
           syncing={syncStatus === 'syncing'}
+          accountName={myName}
           showPetEntry={Boolean(isCloudMode && partner)}
           avatarUrl={authUser?.avatar ?? null}
           onSelectPage={page => {
@@ -2025,7 +2030,7 @@ export default function App({ onInitialReady }: AppProps) {
             selectedDateKey={selectedDateKey}
             expenses={filteredExpenses}
             audToCnyRate={audRateInfo.rate}
-            partnerName={partner?.username}
+            partnerName={partnerName}
             ownerFilter={ownerFilter}
             partnerStreak={partnerStreak}
             onChangeOwnerFilter={setOwnerFilter}
@@ -2043,9 +2048,9 @@ export default function App({ onInitialReady }: AppProps) {
                   audToCnyRate={audRateInfo.rate}
                   ownerFilter={ownerFilter}
                   myUserId={authUser?.id}
-                  myName={authUser?.username}
+                  myName={myName}
                   partnerId={partner?.id}
-                  partnerName={partner?.username}
+                  partnerName={partnerName}
                   partnerAvatar={partner?.avatar ?? null}
                   onAddRow={handleAddRow}
                   onUpdateRow={handleUpdateRow}
@@ -2064,9 +2069,9 @@ export default function App({ onInitialReady }: AppProps) {
       <StreakModal
         isOpen={isStreakOpen}
         streak={partnerStreak}
-        myName={authUser?.username}
+        myName={myName}
         myAvatar={authUser?.avatar ?? null}
-        partnerName={partner?.username}
+        partnerName={partnerName}
         partnerAvatar={partner?.avatar ?? null}
         onClose={() => setIsStreakOpen(false)}
       />
@@ -2076,12 +2081,12 @@ export default function App({ onInitialReady }: AppProps) {
         chatNotifications={chatNotifications}
         onClose={() => setIsSettingsOpen(false)}
         user={authUser}
-        avatarUrl={authUser?.avatar ?? null}
         partner={partner}
         localExpenseCount={localExpenses.length}
         audMode={audMode}
         audRateInfo={audRateInfo}
         onUpdateAvatar={handleUpdateAvatar}
+        onUpdateProfile={handleProfileUpdate}
         onToggleAudMode={handleToggleAudMode}
         onLogin={handleLogin}
         onRegister={handleRegister}

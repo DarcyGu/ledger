@@ -30,23 +30,7 @@ interface ExpenseEditorModalProps {
   onDelete?: () => void;
 }
 
-const KEYPAD_ROWS: { digit: string; sub?: string }[][] = [
-  [
-    { digit: '1' },
-    { digit: '2', sub: 'ABC' },
-    { digit: '3', sub: 'DEF' },
-  ],
-  [
-    { digit: '4', sub: 'GHI' },
-    { digit: '5', sub: 'JKL' },
-    { digit: '6', sub: 'MNO' },
-  ],
-  [
-    { digit: '7', sub: 'PQRS' },
-    { digit: '8', sub: 'TUV' },
-    { digit: '9', sub: 'WXYZ' },
-  ],
-];
+const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 function sanitizeAmountValue(raw: string): string | null {
   if (raw === '') return '';
@@ -918,24 +902,19 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 aria-label="数字键盘"
               >
                 <div className="grid grid-cols-3 gap-1.5">
-                  {KEYPAD_ROWS.flat().map((item) => (
+                  {KEYPAD_DIGITS.map((digit) => (
                     <button
-                      key={item.digit}
+                      key={digit}
                       type="button"
                       onPointerDown={(e) => {
                         e.preventDefault();
                         holdFocusLock('amount');
                       }}
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => handleKeypadPress(item.digit)}
-                      className="h-[50px] sm:h-[52px] rounded-xl bg-[#2f2f3b] border border-white/[0.06] text-[#fbfbfa] shadow-xs flex flex-col items-center justify-center active:bg-[#3d3d4b] active:scale-[0.97] transition-all"
+                      onClick={() => handleKeypadPress(digit)}
+                      className="h-[50px] sm:h-[52px] rounded-xl bg-[#2f2f3b] border border-white/[0.06] text-[#fbfbfa] shadow-xs flex items-center justify-center text-[22px] font-normal active:bg-[#3d3d4b] active:scale-[0.97] transition-all"
                     >
-                      <span className="text-[22px] font-normal leading-none">
-                        {item.digit}
-                      </span>
-                      <span className="h-2.5 text-[9px] font-semibold tracking-[0.14em] text-slate-400 mt-0.5 leading-none">
-                        {item.sub ?? ''}
-                      </span>
+                      {digit}
                     </button>
                   ))}
 

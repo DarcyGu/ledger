@@ -21,11 +21,7 @@ export interface ExchangeRateInfo {
 
 export type OwnerFilter = 'mine' | 'partner';
 
-export interface PartnerInfo {
-  id: string;
-  username: string;
-  avatar?: string | null;
-}
+export type PartnerInfo = import('./profile').PublicProfile;
 
 export type AppView = 'calendar' | 'day';
 

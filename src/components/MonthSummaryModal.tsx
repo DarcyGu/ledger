@@ -406,7 +406,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           {/* Deterministic Monthly Metrics Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div className="bg-[#fbfbfa] rounded-2xl p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="text-[11px] text-slate-500">本月总支出</div>
+              <div className="text-[11px] text-slate-500">{monthLabel}总支出</div>
               <div className="mt-1 font-num text-base sm:text-lg font-bold text-emerald-600 truncate">
                 {formatCurrencyExact(monthTotal)}
               </div>
@@ -441,7 +441,7 @@ export const MonthSummaryModal: React.FC<MonthSummaryModalProps> = ({
           {/* Empty Month State */}
           {monthExpenses.length === 0 ? (
             <div className="bg-[#fbfbfa] rounded-2xl py-10 text-center text-sm text-slate-400">
-              本月暂无记录
+              {monthLabel}暂无记录
             </div>
           ) : loading ? (
             /* Loading State */

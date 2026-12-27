@@ -138,10 +138,11 @@ function Ranking({ rows, total, onSelect }: {
 function Details({ detail, rows, partner, onClose }: {
   detail: Detail; rows: StatRow[]; partner: PartnerInfo | null; onClose: () => void;
 }) {
+  const partnerName = partner?.nickname || partner?.username || '搭档';
   const [limit, setLimit] = useState(40);
   const title = detail.type === 'range' ? rangeLabel(detail.range)
     : detail.type === 'single' ? '账单详情' : detail.type === 'mine' ? '我的支出'
-    : detail.type === 'partner' ? partner?.username + '的支出' : 'name' in detail ? detail.name : '全部明细';
+    : detail.type === 'partner' ? partnerName + '的支出' : 'name' in detail ? detail.name : '全部明细';
   const selected = rows.filter(({ item }) => {
     switch (detail.type) {
       case 'all': return true;
@@ -162,7 +163,7 @@ function Details({ detail, rows, partner, onClose }: {
         <div className="stats-between stats-detail-row" key={item.id}>
           <div>
             <strong>{item.title}</strong>
-            <small>{formatChineseFullDate(item.date)}{partner && ' · ' + (item.isMine === false ? partner.username : '我')}</small>
+            <small>{formatChineseFullDate(item.date)}{partner && ' · ' + (item.isMine === false ? partnerName : '我')}</small>
           </div>
           <div>
             <strong>{yuan(cents)}</strong>
@@ -176,6 +177,7 @@ function Details({ detail, rows, partner, onClose }: {
 }
 
 export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerChange, period, onPeriodChange, partner }: PageProps) {
+  const partnerName = partner?.nickname || partner?.username || '搭档';
   const [picking, setPicking] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
   const stats = useMemo(() => getStatistics(expenses, owner, period, today, rate),
@@ -197,7 +199,7 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
       <div className="stats-between stats-heading">
         <h1>支出统计</h1>
         {partner && <StatisticsSegment label="统计对象" value={owner} onChange={onOwnerChange}
-          options={[['mine', '我的'], ['partner', partner.username], ['both', '双人']]} />}
+          options={[['mine', '我的'], ['partner', partnerName], ['both', '双人']]} />}
       </div>
       <div className="stats-between stats-controls">
         <div className="stats-period">
@@ -245,7 +247,7 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
                     <span>我 · {percent(mine, total)}</span><strong>{yuan(mine)}</strong>
                   </button>
                   <button onClick={() => setDetail({ type: 'partner' })}>
-                    <span><span className="truncate">{partner.username}</span> · {percent(total - mine, total)}</span>
+                    <span><span className="truncate">{partnerName}</span> · {percent(total - mine, total)}</span>
                     <strong>{yuan(total - mine)}</strong>
                   </button>
                 </div>

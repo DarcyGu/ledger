@@ -1,4 +1,5 @@
 import type { LedgerRequest, LedgerWindow } from '../types/ledgerWindow';
+import type { ProfileChange, PublicProfile } from '../types/profile';
 import type { ChatMedia } from '../types/chatMedia';
 import type { ChatCursor, ChatQuery } from '../types/chatHistory';
 import type {
@@ -17,11 +18,7 @@ import type {
   PetStateResponse,
 } from '../types/pet';
 
-export interface AuthUser {
-  id: string;
-  username: string;
-  avatar?: string | null;
-}
+export type AuthUser = PublicProfile;
 
 export interface AuthResponse {
   token?: string;
@@ -165,6 +162,13 @@ export function logoutAccount(token?: string | null): Promise<{ ok: boolean }> {
     { method: 'POST' },
     token,
   );
+}
+
+export function updateProfileApi(change: ProfileChange, token?: string | null) {
+  return requestJson<{ user: AuthUser }>('/api/auth/profile', {
+    method: 'POST',
+    body: JSON.stringify(change),
+  }, token);
 }
 
 export function updateAvatarApi(
