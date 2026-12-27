@@ -68,9 +68,11 @@ import type {
 import { ledgerSenderId, PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
 import { petSenderId, type PetTaskInput } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
+import { useMonthlyLedger } from './hooks/useMonthlyLedger';
+import { streakDay } from './utils/monthlyLedger';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
-import { addMonthsToYm, formatDateKey, parseDateKey } from './utils/date';
+import { addMonthsToYm, formatDateKey, getMonthKey, parseDateKey } from './utils/date';
 import { NO_SPEND_TITLE, computePartnerStreak, isNoSpendExpense } from './utils/streak';
 
 const STORAGE_KEY = 'daxi_ledger_expenses_v1';
@@ -445,32 +447,12 @@ export default function App({ onInitialReady }: AppProps) {
     };
   }, []);
 
-  // No local or cloud entries until the server has identified this session.
-  const ledgerPending = verifying || loadingLedger;
-  const activeExpenses = ledgerPending ? [] : isCloudMode ? cloudExpenses : localExpenses;
-
-  const filteredExpenses = useMemo(() => {
-    if (!isCloudMode || !partner) {
-      return activeExpenses;
-    }
-    if (ownerFilter === 'mine') {
-      return activeExpenses.filter((item) => item.isMine !== false);
-    }
-    return activeExpenses.filter((item) => item.isMine === false);
-  }, [activeExpenses, isCloudMode, ownerFilter, partner]);
-
-  const partnerStreak = useMemo(() => {
-    if (!isCloudMode || !partner) {
-      return { days: 0, status: 'none' as const };
-    }
-    return computePartnerStreak(cloudExpenses, todayKey);
-  }, [cloudExpenses, isCloudMode, partner, todayKey]);
-
-  const applyRemoteExpensesSnapshot = useCallback((remoteExpenses: Expense[]) => {
+  const applyRemoteExpensesSnapshot = useCallback((merge: (prior: Expense[]) => Expense[]) => {
     setCloudExpenses((prev) => {
+      const remoteExpenses = merge(prev.filter(item => !item.id.startsWith('temp-')));
       const pendingMap = pendingPatchRef.current;
       const mergedRemote = remoteExpenses.map((item) => {
-        const pending = pendingMap.get(item.id);
+        const pending = item.isMine === false ? undefined : pendingMap.get(item.id);
         return pending ? { ...item, ...pending.patch } : item;
       });
       const remoteIds = new Set(mergedRemote.map((item) => item.id));
@@ -483,8 +465,43 @@ export default function App({ onInitialReady }: AppProps) {
     });
   }, []);
 
+  const restoreSession = useCallback(() => setBootAttempt(attempt => attempt + 1), []);
+  const activeMonth = getMonthKey(activeYm.year, activeYm.monthIndex);
+  const {
+    begin: beginRead, accept: acceptLedger, reset: resetLedger, hydrate: hydrateLedger,
+    page: ledgerPage, pending: monthPending, tasksPending, blocked, retry: retryLedger,
+  } = useMonthlyLedger({
+    user: authUser, partner, token: authToken, today: todayKey, active: activeMonth, screen: activePage,
+    period: statsPeriod, ready: !verifying && !loadingLedger && !awaitingSnapshot,
+    applyRows: applyRemoteExpensesSnapshot, restoreSession,
+  });
+
+  const sessionPending = verifying || loadingLedger;
+  const ledgerPending = sessionPending || monthPending;
+  const activeExpenses = sessionPending ? [] : isCloudMode ? cloudExpenses : localExpenses;
+  const byMonth = useMemo(() => {
+    const months = new Map<string, Expense[]>();
+    for (const item of activeExpenses) {
+      const key = item.date.slice(0, 7);
+      if (!months.has(key)) months.set(key, []);
+      months.get(key)!.push(item);
+    }
+    return months;
+  }, [activeExpenses]);
+  const filteredExpenses = useMemo(() => {
+    const rows = byMonth.get(activeMonth) ?? [];
+    if (!isCloudMode || !partner) return rows;
+    return rows.filter(item => ownerFilter === 'mine' ? item.isMine !== false : item.isMine === false);
+  }, [byMonth, activeMonth, isCloudMode, ownerFilter, partner]);
+
+  const partnerStreak = useMemo(() => {
+    if (!isCloudMode || !partner) return { days: 0, status: 'none' as const };
+    return computePartnerStreak(cloudExpenses, todayKey, ledgerPage ? key => streakDay(ledgerPage, key) : undefined);
+  }, [cloudExpenses, isCloudMode, partner, todayKey, ledgerPage]);
+
   const clearAccount = useCallback(() => {
     sessionEpoch.current++;
+    resetLedger();
     setChatImageCacheAccount(null);
     for (const entry of pendingPatchRef.current.values()) window.clearTimeout(entry.timer);
     pendingPatchRef.current.clear();
@@ -520,14 +537,16 @@ export default function App({ onInitialReady }: AppProps) {
     setDeletedUndo(null);
     setVerifying(false);
     setSyncStatus('idle');
-  }, []);
+  }, [resetLedger]);
 
-  const applyBootstrap = useCallback((snapshot: BootstrapResponse) => {
-    const { user, partner, expenses, pet } = snapshot;
+  const applyBootstrap = useCallback((snapshot: BootstrapResponse, ticket: ReturnType<typeof beginRead>) => {
+    const { user, partner, pet } = snapshot;
     if (authUserRef.current && authUserRef.current.id !== user.id) {
       // Another tab switched accounts. Discard all outstanding work from the previous one.
       clearAccount();
+      ticket = beginRead();
     }
+    if (!acceptLedger(user, snapshot, ticket)) return;
     setRequestAccount(user.id);
     setChatImageCacheAccount(user.id);
     setAwaitingSnapshot(false);
@@ -536,10 +555,8 @@ export default function App({ onInitialReady }: AppProps) {
     setPartner(partner);
     if (!partner) setOwnerFilter('mine');
     if (partner && pet !== undefined) acceptPet(user.id, partner.id, pet);
-    applyRemoteExpensesSnapshot(expenses);
     setVerifying(false);
-    void writeLedgerCache(user.id, snapshot);
-  }, [acceptPet, applyRemoteExpensesSnapshot, clearAccount]);
+  }, [acceptPet, acceptLedger, beginRead, clearAccount]);
 
   // Never infer a logout from a transport failure. A second tab or a new
   // login invalidates old responses before they can touch the current account.
@@ -556,22 +573,22 @@ export default function App({ onInitialReady }: AppProps) {
       window.clearTimeout(retry);
       let received = false;
       try {
+        const ticket = beginRead();
         const snapshot = await fetchBootstrap((uid, pid) => {
           void readLedgerCache(uid, pid).then(cache => {
-            if (!current() || received || !cache || authUserRef.current) return;
+            if (!current() || received || !cache || authUserRef.current || !hydrateLedger(cache)) return;
             setRequestAccount(uid);
             setChatImageCacheAccount(uid);
             setAwaitingSnapshot(true);
             setAuthUser(cache.user);
             setPartner(cache.partner);
-            setCloudExpenses(cache.expenses);
             setVerifying(false);
           });
-        });
+        }, false, ticket.query);
         if (!current()) return;
         received = true;
         lastVerifiedAtRef.current = Date.now();
-        applyBootstrap(snapshot);
+        applyBootstrap(snapshot, ticket);
         setSyncStatus('idle');
         stopped = true;
       } catch (error) {
@@ -599,22 +616,21 @@ export default function App({ onInitialReady }: AppProps) {
       window.removeEventListener('online', restore);
       document.removeEventListener('visibilitychange', restore);
     };
-  }, [applyBootstrap, bootAttempt, clearAccount]);
+  }, [applyBootstrap, beginRead, bootAttempt, clearAccount, hydrateLedger]);
 
   const refreshCloudExpenses = useCallback(
-    async (tokenOverride?: string | null) => {
+    async (tokenOverride?: string | null, incremental = false, affectedDate?: string) => {
       const epoch = sessionEpoch.current;
-      const res = await fetchExpenses(tokenOverride ?? authToken);
+      const ticket = beginRead(incremental, affectedDate);
+      const res = await fetchExpenses(tokenOverride ?? authToken, ticket.query);
       const user = authUserRef.current;
-      if (!user || sessionEpoch.current !== epoch) return;
-      void writeLedgerCache(user.id, { user, ...res });
-      applyRemoteExpensesSnapshot(res.expenses);
+      if (!user || sessionEpoch.current !== epoch || !acceptLedger(user, res, ticket)) return;
       setPartner(res.partner);
       if (!res.partner) {
         setOwnerFilter('mine');
       }
     },
-    [applyRemoteExpensesSnapshot, authToken],
+    [acceptLedger, authToken, beginRead],
   );
 
   const applyServerReadAt = useCallback((serverReadAt?: number) => {
@@ -905,7 +921,7 @@ export default function App({ onInitialReady }: AppProps) {
     async (includeProfile: boolean, foreground = false) => {
       if (!isCloudMode) return;
       if (!includeProfile) {
-        await refreshCloudExpenses().catch(() => {});
+        await refreshCloudExpenses(undefined, true).catch(() => {});
         return;
       }
       if (syncing.current) return;
@@ -914,13 +930,14 @@ export default function App({ onInitialReady }: AppProps) {
       const epoch = sessionEpoch.current;
       const pid = partnerRef.current?.id;
       try {
-        const snapshot = await fetchBootstrap(undefined, !foreground);
+        const ticket = beginRead(true);
+        const snapshot = await fetchBootstrap(undefined, !foreground, ticket.query);
         if (sessionEpoch.current !== epoch) return;
         if (foreground) {
           lastVerifiedAtRef.current = Date.now();
           setSyncStatus('idle');
         }
-        applyBootstrap(snapshot);
+        applyBootstrap(snapshot, ticket);
         if (pid && pid === snapshot.partner?.id && sessionEpoch.current === epoch) {
           if (snapshot.pet === undefined) void refreshPet();
           void refreshChat().catch(() => {});
@@ -936,11 +953,11 @@ export default function App({ onInitialReady }: AppProps) {
         syncing.current = false;
       }
     },
-    [applyBootstrap, refreshChat, clearAccount, isCloudMode, refreshCloudExpenses, refreshPet],
+    [applyBootstrap, beginRead, refreshChat, clearAccount, isCloudMode, refreshCloudExpenses, refreshPet],
   );
 
   useEffect(() => {
-    if (!isCloudMode || !authUser?.id) return;
+    if (!isCloudMode || !authUser?.id || loadingLedger || awaitingSnapshot) return;
 
     let cancelled = false;
     let activeClient: SupabaseClient | null = null;
@@ -1137,6 +1154,8 @@ export default function App({ onInitialReady }: AppProps) {
     authToken,
     authUser?.id,
     isCloudMode,
+    loadingLedger,
+    awaitingSnapshot,
     partner?.id,
     syncCloudQuietly,
     refreshPet,
@@ -1145,6 +1164,8 @@ export default function App({ onInitialReady }: AppProps) {
   const completeAuthTransition = useCallback(
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
       const epoch = ++sessionEpoch.current;
+      resetLedger();
+      setCloudExpenses([]);
       setRequestAccount(auth.user.id);
       setChatImageCacheAccount(auth.user.id);
       setLoadingLedger(true);
@@ -1158,21 +1179,22 @@ export default function App({ onInitialReady }: AppProps) {
       let received = false;
       if (!syncLocal) {
         void readLedgerCache(auth.user.id, auth.partner?.id ?? null).then(cache => {
-          if (cache && !received && sessionEpoch.current === epoch) {
-            applyRemoteExpensesSnapshot(cache.expenses);
+          if (cache && !received && sessionEpoch.current === epoch && hydrateLedger(cache)) {
+            setAwaitingSnapshot(true);
             setLoadingLedger(false);
           }
         });
       }
       const sync = async () => {
-        const list = syncLocal ? await syncLocalExpensesApi(localExpenses, auth.token) : await fetchExpenses(auth.token);
+        const ticket = beginRead();
+        const list = syncLocal ? await syncLocalExpensesApi(localExpenses, auth.token, ticket.query)
+          : await fetchExpenses(auth.token, ticket.query);
         received = true;
-        if (sessionEpoch.current !== epoch) return;
-        applyRemoteExpensesSnapshot(list.expenses);
+        if (sessionEpoch.current !== epoch || !acceptLedger(auth.user, list, ticket)) return;
+        setAwaitingSnapshot(false);
         setLoadingLedger(false);
         setSyncStatus('idle');
         setPartner(list.partner);
-        void writeLedgerCache(auth.user.id, { user: auth.user, partner: list.partner, expenses: list.expenses });
       };
       const finish = sync().catch(error => {
         if (sessionEpoch.current !== epoch) return;
@@ -1185,7 +1207,7 @@ export default function App({ onInitialReady }: AppProps) {
       });
       if (syncLocal) await finish;
     },
-    [applyRemoteExpensesSnapshot, clearAccount, localExpenses],
+    [acceptLedger, beginRead, clearAccount, hydrateLedger, localExpenses, resetLedger],
   );
 
   const handleLogin = useCallback(
@@ -1221,6 +1243,8 @@ export default function App({ onInitialReady }: AppProps) {
   const handleUnpairPartner = useCallback(async () => {
     await unpairPartnerApi(authToken);
     const uid = authUserRef.current?.id;
+    resetLedger();
+    setCloudExpenses(prev => prev.filter(item => item.isMine !== false));
     if (uid) void writeLedgerCache(uid, null);
     setPartner(null);
     setOwnerFilter('mine');
@@ -1228,7 +1252,7 @@ export default function App({ onInitialReady }: AppProps) {
 
     setActivePage((prev) => (prev === 'pet' || prev === 'chat' ? 'calendar' : prev));
     await refreshCloudExpenses(authToken);
-  }, [authToken, refreshCloudExpenses]);
+  }, [authToken, refreshCloudExpenses, resetLedger]);
 
   const commitChatSendResponse = useCallback(
     (
@@ -1249,7 +1273,7 @@ export default function App({ onInitialReady }: AppProps) {
         const ids = new Set(recorded.map(item => item.id));
         setCloudExpenses(prev => [...prev.filter(e => !ids.has(e.id) &&
           !(e.isMine !== false && e.date === recorded[0].date && isNoSpendExpense(e))), ...recorded]);
-        void refreshCloudExpenses().catch(() => {});
+        void refreshCloudExpenses(undefined, true, recorded[0].date).catch(() => {});
       }
     },
     [flushStaggerQueue, refreshCloudExpenses],
@@ -1408,7 +1432,7 @@ export default function App({ onInitialReady }: AppProps) {
   const recordSync = useRef({ key: '', attempts: 0, pending: false });
   const [syncingTask, setSyncingTask] = useState(false);
   useEffect(() => {
-    if (!authUser || !partner || !petState || verifying || awaitingSnapshot || !todayExpenseId ||
+    if (!authUser || !partner || !petState || sessionPending || tasksPending || awaitingSnapshot || !todayExpenseId ||
         petState.dailyTasksByUser?.[authUser.id]?.[todayKey]?.record) return;
     const key = [authUser.id, partner.id, todayKey, todayExpenseId].join(':');
     if (recordSync.current.key !== key) recordSync.current = { key, attempts: 0, pending: false };
@@ -1429,7 +1453,7 @@ export default function App({ onInitialReady }: AppProps) {
       }
     }, sync.attempts ? 1200 : 0);
     return () => window.clearTimeout(timer);
-  }, [authUser, partner, petState, verifying, awaitingSnapshot, todayExpenseId, todayKey, handlePetTask, syncingTask]);
+  }, [authUser, partner, petState, sessionPending, tasksPending, awaitingSnapshot, todayExpenseId, todayKey, handlePetTask, syncingTask]);
 
   const handleSetPartnerBudget = useCallback(
     async (dailyBudget: number) => {
@@ -1658,7 +1682,7 @@ export default function App({ onInitialReady }: AppProps) {
         );
       })().catch((err) => {
         showCloudNotice(err instanceof Error ? err.message : '设置无消费失败，请重试');
-        void refreshCloudExpenses();
+        void refreshCloudExpenses(undefined, false, dateKey).catch(() => {});
       });
     },
     [
@@ -1711,7 +1735,7 @@ export default function App({ onInitialReady }: AppProps) {
           serverDeleteIds.map((id) => deleteExpenseApi(id, authToken)),
         ).catch((err) => {
           showCloudNotice(err instanceof Error ? err.message : '取消无消费失败，请重试');
-          void refreshCloudExpenses();
+          void refreshCloudExpenses(undefined, false, dateKey).catch(() => {});
         });
       }
     },
@@ -1749,12 +1773,8 @@ export default function App({ onInitialReady }: AppProps) {
       }
 
       const resolvedId = tempIdMapRef.current.get(id) ?? id;
-      const targetTitle =
-        patch.title ??
-        cloudExpenses.find(
-          (item) => item.id === id || item.id === resolvedId,
-        )?.title ??
-        '未命名';
+      const target = cloudExpenses.find(item => item.id === id || item.id === resolvedId);
+      const targetTitle = patch.title ?? target?.title ?? '未命名';
       setCloudExpenses((prev) =>
         prev.map((item) =>
           item.id === id || item.id === resolvedId ? { ...item, ...patch } : item,
@@ -1774,7 +1794,7 @@ export default function App({ onInitialReady }: AppProps) {
         if (finalId.startsWith('temp-')) return;
         void updateExpenseApi(finalId, mergedPatch, authToken).catch((err) => {
           showCloudNotice(err instanceof Error ? err.message : '云端更新失败');
-          void refreshCloudExpenses();
+          void refreshCloudExpenses(undefined, false, target?.date).catch(() => {});
         });
       }, 360);
 
@@ -1822,7 +1842,7 @@ export default function App({ onInitialReady }: AppProps) {
       } else {
         void deleteExpenseApi(resolvedId, authToken).catch((err) => {
           showCloudNotice(err instanceof Error ? err.message : '云端删除失败');
-          void refreshCloudExpenses();
+          void refreshCloudExpenses(undefined, false, expense.date).catch(() => {});
         });
       }
     },
@@ -1911,7 +1931,7 @@ export default function App({ onInitialReady }: AppProps) {
         <AppHeader
           activePage={activePage}
           verifying={verifying}
-          ledgerPending={ledgerPending}
+          ledgerPending={sessionPending}
           syncing={syncStatus === 'syncing'}
           showPetEntry={Boolean(isCloudMode && partner)}
           avatarUrl={authUser?.avatar ?? null}
@@ -1932,6 +1952,11 @@ export default function App({ onInitialReady }: AppProps) {
       )}
 
       <main className={`flex-1 flex flex-col w-full ${isFullPage ? 'min-h-0' : ''}`}>
+        {blocked && !isFullPage && (
+          <button className="self-center py-2 text-sm text-emerald-400" onClick={retryLedger}>
+            账单同步失败，点击重试
+          </button>
+        )}
         {inPetRoom ? (
           <PetPage
             onBack={closePetPage}
@@ -1949,6 +1974,7 @@ export default function App({ onInitialReady }: AppProps) {
             onTask={handlePetTask}
             todayExpenseId={todayExpenseId}
             syncingTask={syncingTask}
+            ledgerPending={sessionPending || tasksPending || awaitingSnapshot}
             onSetPartnerBudget={handleSetPartnerBudget}
             onUpdatePet={handleUpdatePet}
             onGoToDate={handleGoToDateFromPet}

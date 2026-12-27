@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { backfillMonths, indexKeys } from '../edge-functions/_lib/ledgerMonths.ts';
 import { onRequestGet, onRequestPost } from '../edge-functions/api/chat.ts';
 import { chatRoomKey, expensesHashKey, petRoomKey, sessionKey, sha256Hex, userKeyById } from '../edge-functions/_lib/upstashLedger.ts';
 
@@ -22,6 +23,8 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   }
   db('SET', petRoomKey(a, b), JSON.stringify({ name: '小瑶' }));
   db('HSET', expensesHashKey(a), 'zero', JSON.stringify({ id: 'zero', title: '无消费', date: '2027-01-01', amount: 0 }));
+  const [dates, calendar] = indexKeys(expensesHashKey(a));
+  db('EVAL', backfillMonths, 4, expensesHashKey(a), ...indexKeys(expensesHashKey(a)), 'chat-test');
   const prompts: { 主人: { 记忆: string[]; 近期账单: unknown[][] }[] }[] = [];
   let disconnect = false;
   let unavailable = false;
@@ -105,6 +108,9 @@ test('chat room transaction, per-person memory, replays, expiry and stale replie
   assert.equal(db('LLEN', room), countBefore + 2);
   assert.equal(db('HLEN', expensesHashKey(a)), 5);
   assert.equal(db('HLEN', expensesHashKey(b)), 1);
+  assert.equal(db('ZSCORE', dates, 'zero'), null);
+  assert.equal(db('ZCOUNT', dates, 20270101, 20270101), 5);
+  assert.equal(db('HGET', calendar, '2027-01'), '1');
   assert.deepEqual(batch.reply.petBatch, { date: '2027-01-01', ownerId: a, ownerName: '阿青', items: [
     { title: '鸡排', amount: 11, currency: 'CNY' },
     { title: '奶茶', amount: 8, currency: 'AUD' },

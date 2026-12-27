@@ -20,6 +20,7 @@ export interface PartnerStreak {
 export function computePartnerStreak(
   expenses: Expense[],
   todayKey: string,
+  unloadedDay?: (dateKey: string) => boolean | undefined,
 ): PartnerStreak {
   const myDates = new Set<string>();
   const partnerDates = new Set<string>();
@@ -33,7 +34,7 @@ export function computePartnerStreak(
   }
 
   const hasBothOn = (dateKey: string) =>
-    myDates.has(dateKey) && partnerDates.has(dateKey);
+    unloadedDay?.(dateKey) ?? (myDates.has(dateKey) && partnerDates.has(dateKey));
 
   if (hasBothOn(todayKey)) {
     let days = 0;

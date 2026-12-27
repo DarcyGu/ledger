@@ -1,3 +1,5 @@
+import { backfillMonths, expenseMutation, expenseRead, indexKeys, requestedMonths, unpackMonths } from './ledgerMonths.ts';
+import type { LedgerWindow } from '../../src/types/ledgerWindow.ts';
 import { ledgerSenderId } from './petChatIntent.ts';
 import { runInBackground } from './supabaseRealtime.ts';
 import { RENEW_BELOW_SECONDS, SESSION_TTL_SECONDS } from './sessionPolicy.ts';
@@ -816,11 +818,14 @@ export function parseHashListResult(
 export async function listExpensesWithPartner(
   cfg: UpstashConfig,
   user: StoredUserRecord,
+  context?: EdgeRequestContext,
   bootstrap?: { renewKey?: string },
 ) {
-  const commands: Array<Array<string | number>> = [['HGETALL', expensesHashKey(user.id)]];
+  const window = context && requestedMonths(context.request, user.id + ':' + (user.partnerId ?? ''));
+  const read = (uid: string) => expenseRead(expensesHashKey(uid), uid, window);
+  const commands: Array<Array<string | number>> = [read(user.id)];
   if (user.partnerId) {
-    commands.push(['GET', userKeyById(user.partnerId)], ['HGETALL', expensesHashKey(user.partnerId)]);
+    commands.push(['GET', userKeyById(user.partnerId)], read(user.partnerId));
     if (bootstrap) commands.push(['GET', petRoomKey(user.id, user.partnerId)]);
   }
   // EXPIRE cannot recreate a session revoked by a concurrent logout.
@@ -829,11 +834,25 @@ export async function listExpensesWithPartner(
   const other: StoredUserRecord | null = user.partnerId && replies[1] ? JSON.parse(String(replies[1])) : null;
   const partner = other && other.id === user.partnerId && other.partnerId === user.id
     ? { id: other.id, username: other.username, avatar: other.avatar ?? null } : null;
-  const mine = parseHashListResult(replies[0], user, true);
-  const theirs = partner ? parseHashListResult(replies[2], partner, false) : [];
+  const page: LedgerWindow | undefined = window && { months: window.months, owners: {} };
+  const unpack = (raw: unknown, owner: { id: string; username: string }, mine: boolean) => {
+    const { rows, calendar } = unpackMonths(raw, window, values => parseHashListResult(values, owner, mine), () => {
+      runInBackground(context, async () => {
+        const base = expensesHashKey(owner.id);
+        const nonce = crypto.randomUUID();
+        for (let batch = 0; batch < 16; batch++) {
+          if (!await redisCmd(cfg, 'EVAL', backfillMonths, 4, base, ...indexKeys(base), nonce)) break;
+        }
+      });
+    });
+    if (page && calendar) page.owners[owner.id] = calendar;
+    return rows;
+  };
+  const mine = unpack(replies[0], user, true);
+  const theirs = partner ? unpack(replies[2], partner, false) : [];
   const expenses = [...mine, ...theirs].sort((a, b) =>
     a.date.localeCompare(b.date) || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
-  const data = { expenses, partner };
+  const data = { expenses, partner, page };
   if (!bootstrap) return data;
   const pet = partner && replies[3] ? petSnapshot(String(replies[3])).pet : null;
   return { ...data, pet, renewed: !!bootstrap.renewKey && replies.at(-1) === 1 };
@@ -857,7 +876,7 @@ export async function bootstrapUpstash(cfg: UpstashConfig, context: EdgeRequestC
   const auth = await authenticateUpstashRequest(cfg, request, true);
   if (!auth) return jsonResponse({ error: '请先登录' }, 401);
   const { user, token, tokenHash, renew } = auth;
-  const result = await listExpensesWithPartner(cfg, user, {
+  const result = await listExpensesWithPartner(cfg, user, context, {
     renewKey: renew ? sessionKey(tokenHash) : undefined,
   });
   if (renew && !('renewed' in result && result.renewed)) {
@@ -872,7 +891,7 @@ export async function bootstrapUpstash(cfg: UpstashConfig, context: EdgeRequestC
   }
   return jsonResponse({
     user: { id: user.id, username: user.username, avatar: user.avatar ?? null },
-    partner: result.partner, expenses: result.expenses, pet: 'pet' in result ? result.pet : null,
+    partner: result.partner, expenses: result.expenses, page: result.page, pet: 'pet' in result ? result.pet : null,
   }, 200, headers);
 }
 
@@ -892,7 +911,7 @@ export async function createUpstashExpense(
     createdAt,
   };
 
-  await redisCmd(cfg, 'HSET', expensesHashKey(user.id), id, JSON.stringify(stored));
+  await redisCmd(cfg, ...expenseMutation(expensesHashKey(user.id), [id, JSON.stringify(stored)]));
 
   return {
     ...stored,
@@ -948,7 +967,7 @@ export async function syncUpstashLocalExpenses(
   }
 
   if (fields.length > 0) {
-    await redisCmd(cfg, 'HSET', expensesHashKey(user.id), ...fields);
+    await redisCmd(cfg, ...expenseMutation(expensesHashKey(user.id), fields));
   }
   return { syncedCount };
 }
@@ -979,7 +998,7 @@ export async function updateUpstashExpense(
         : normalizeCurrency(existing.currency),
   };
 
-  await redisCmd(cfg, 'HSET', expensesHashKey(user.id), expenseId, JSON.stringify(updated));
+  await redisCmd(cfg, ...expenseMutation(expensesHashKey(user.id), [expenseId, JSON.stringify(updated)]));
 
   return {
     ...updated,
@@ -1002,7 +1021,7 @@ export async function deleteUpstashExpense(
   );
   if (!existingRaw) return null;
 
-  await redisCmd(cfg, 'HDEL', expensesHashKey(user.id), expenseId);
+  await redisCmd(cfg, ...expenseMutation(expensesHashKey(user.id), [], expenseId));
   const existing = JSON.parse(existingRaw) as StoredExpenseHashItem;
 
   return {

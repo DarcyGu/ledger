@@ -1,3 +1,4 @@
+import type { LedgerRequest, LedgerWindow } from '../types/ledgerWindow';
 import type { ChatMedia } from '../types/chatMedia';
 import type { ChatCursor, ChatQuery } from '../types/chatHistory';
 import type {
@@ -34,14 +35,13 @@ export interface MeResponse {
 }
 
 export interface ExpensesResponse {
+  page?: LedgerWindow;
   expenses: Expense[];
   partner: PartnerInfo | null;
 }
 
-export interface SyncExpensesResponse {
+export interface SyncExpensesResponse extends ExpensesResponse {
   syncedCount: number;
-  expenses: Expense[];
-  partner: PartnerInfo | null;
 }
 
 export interface RealtimeConfigResponse {
@@ -75,9 +75,13 @@ export interface BootstrapResponse extends MeResponse, ExpensesResponse {
   pet?: PetStateResponse['pet'];
 }
 
-export function fetchBootstrap(onVerified?: (uid: string, pid: string | null) => void, background = false) {
+function ledgerHeaders(window?: LedgerRequest): Record<string, string> {
+  return window ? { 'X-Ledger-Window': JSON.stringify(window) } : {};
+}
+
+export function fetchBootstrap(onVerified?: (uid: string, pid: string | null) => void, background = false, window?: LedgerRequest) {
   return requestJson<BootstrapResponse>('/api/bootstrap', {
-    headers: background ? { 'X-Ledger-Sync': 'background' } : {},
+    headers: { ...ledgerHeaders(window), ...(background ? { 'X-Ledger-Sync': 'background' } : {}) },
   }, null, onVerified).then(data => {
     if (!data?.user?.id || !Array.isArray(data.expenses)) throw new ApiError('账本数据暂时不可用', 503);
     return data;
@@ -177,17 +181,19 @@ export function updateAvatarApi(
   );
 }
 
-export function fetchExpenses(token?: string | null): Promise<ExpensesResponse> {
-  return requestJson<ExpensesResponse>('/api/expenses', {}, token);
+export function fetchExpenses(token?: string | null, window?: LedgerRequest): Promise<ExpensesResponse> {
+  return requestJson<ExpensesResponse>('/api/expenses', { headers: ledgerHeaders(window) }, token);
 }
 
 export function syncLocalExpensesApi(
   expenses: Expense[],
   token?: string | null,
+  window?: LedgerRequest,
 ): Promise<SyncExpensesResponse> {
   return requestJson<SyncExpensesResponse>(
     '/api/expenses/sync',
     {
+      headers: ledgerHeaders(window),
       method: 'POST',
       body: JSON.stringify({
         expenses: expenses.map((item) => ({
