@@ -153,10 +153,11 @@ app.use('/api', express.json({ limit: '2mb' }), async (req, res) => {
       method: req.method, headers: { ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}), ...(req.headers.range ? { range: req.headers.range } : {}), cookie: sessions[id], 'x-requested-with': 'fetch', 'x-ledger-user': id },
       body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
     });
+    if (req.headers['x-ledger-window']) request.headers.set('x-ledger-window', String(req.headers['x-ledger-window']));
     if (req.headers['x-pet-operation']) request.headers.set('x-pet-operation', String(req.headers['x-pet-operation']));
     const result = await fn({ request, env, mediaStore, petBlob, params: { id: req.path.split('/').at(-1)! },
       waitUntil: job => { void job.catch(() => console.warn('本地后台请求失败')); } });
-    for (const name of ['content-type', 'accept-ranges', 'content-range']) {
+    for (const name of ['content-type', 'accept-ranges', 'content-range', 'x-ledger-user', 'x-ledger-partner']) {
       const value = result.headers.get(name);
       if (value) res.set(name, value);
     }
