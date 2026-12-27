@@ -610,7 +610,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       className="bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] flex flex-col"
     >
       {/* Card Header: Selected Date + Clean Metadata + Top-Right "+ 记一笔" */}
-      <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-100 flex items-center justify-between gap-2.5">
+      <div className="px-4 sm:px-5 pt-3.5 pb-3 flex items-center justify-between gap-2.5">
         <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
           <h2 className="text-[15px] sm:text-base font-semibold text-slate-900 tabular-nums tracking-tight whitespace-nowrap">
             {formatChineseFullDate(dateKey, currentYear)} {getWeekdayLabel(dateKey)}
@@ -623,18 +623,17 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 <span>{partnerName || '对方'}</span>
               </>
             )}
-            {isNoSpendDay ? (
+            {isReadOnlyView && isNoSpendDay && (
               <>
-                {(isToday || isReadOnlyView) && <span aria-hidden="true">·</span>}
+                <span aria-hidden="true">·</span>
                 <span>无消费</span>
               </>
-            ) : (
-              regularExpenses.length > 0 && (
-                <>
-                  {(isToday || isReadOnlyView) && <span aria-hidden="true">·</span>}
-                  <span className="font-num">{regularExpenses.length} 笔</span>
-                </>
-              )
+            )}
+            {regularExpenses.length > 0 && (
+              <>
+                {(isToday || isReadOnlyView) && <span aria-hidden="true">·</span>}
+                <span className="font-num">{regularExpenses.length} 笔</span>
+              </>
             )}
           </div>
         </div>
@@ -654,11 +653,12 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
       {/* Compact No-Spend Toggle Strip (Own View Only) */}
       {!isReadOnlyView && (
-        <div className="px-4 sm:px-5 py-2.5 border-b border-slate-100/90 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 pt-3 pb-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
           <span className="text-xs sm:text-[13px] font-medium text-slate-600">无消费</span>
           <button
             type="button"
             role="switch"
+            aria-label="无消费"
             disabled={ledgerPending}
             aria-checked={isNoSpendDay}
             onClick={() => {
@@ -683,81 +683,79 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         </div>
       )}
 
-      {/* Expense Item Feed */}
-      <div className="divide-y divide-slate-100/90">
-        {regularExpenses.length > 0 ? (
-          regularExpenses.map((item, idx) =>
-            isReadOnlyView || item.isMine === false ? (
-              <ReadOnlyRow
-                key={item.id}
-                index={idx}
-                expense={item}
-                audToCnyRate={audToCnyRate}
-                canShare={canShare}
-                onShareRow={handleOpenShareExpense}
-              />
+      {!isNoSpendDay && (
+        <>
+          {/* Expense Item Feed */}
+          <div className="border-t border-slate-100/90 divide-y divide-slate-100/90">
+            {regularExpenses.length > 0 ? (
+              regularExpenses.map((item, idx) =>
+                isReadOnlyView || item.isMine === false ? (
+                  <ReadOnlyRow
+                    key={item.id}
+                    index={idx}
+                    expense={item}
+                    audToCnyRate={audToCnyRate}
+                    canShare={canShare}
+                    onShareRow={handleOpenShareExpense}
+                  />
+                ) : (
+                  <SwipeableRow
+                    key={item.id}
+                    index={idx}
+                    expense={item}
+                    audToCnyRate={audToCnyRate}
+                    canShare={canShare}
+                    isMenuOpen={openMenuId === item.id}
+                    openMenuUpward={
+                      regularExpenses.length > 1 && idx === regularExpenses.length - 1
+                    }
+                    isSwipeOpen={openSwipeId === item.id}
+                    onToggleMenu={setOpenMenuId}
+                    onSwipeOpenChange={setOpenSwipeId}
+                    onEditRow={(exp) => setEditorState({ mode: 'edit', expense: exp })}
+                    onDeleteRow={onDeleteRow}
+                    onShareRow={handleOpenShareExpense}
+                  />
+                ),
+              )
             ) : (
-              <SwipeableRow
-                key={item.id}
-                index={idx}
-                expense={item}
-                audToCnyRate={audToCnyRate}
-                canShare={canShare}
-                isMenuOpen={openMenuId === item.id}
-                openMenuUpward={
-                  regularExpenses.length > 1 && idx === regularExpenses.length - 1
-                }
-                isSwipeOpen={openSwipeId === item.id}
-                onToggleMenu={setOpenMenuId}
-                onSwipeOpenChange={setOpenSwipeId}
-                onEditRow={(exp) => setEditorState({ mode: 'edit', expense: exp })}
-                onDeleteRow={onDeleteRow}
-                onShareRow={handleOpenShareExpense}
-              />
-            ),
-          )
-        ) : (
-          <div className="py-8 px-4 text-center text-xs text-slate-400">
-            {ledgerPending ? null : isReadOnlyView
-              ? isNoSpendDay
-                ? `${partnerName || '对方'}当日无消费`
-                : '无记录'
-              : isNoSpendDay
-                ? '当日无消费'
-                : '暂无记录'}
+              <div className="py-8 px-4 text-center text-xs text-slate-400">
+                {ledgerPending ? null : isReadOnlyView ? '无记录' : '暂无记录'}
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Card Footer: Total + Forward */}
-      <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <span className="text-xs font-medium text-slate-400">合计</span>
-            <span className="font-num text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-              {ledgerPending ? '—' : formatCurrencyExact(savedTotal)}
-            </span>
-          </div>
-          {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (
-            <div className="mt-0.5 flex items-center gap-2 text-[11px]">
-              <span className="font-num text-slate-400 truncate">
-                1 AUD ≈ ¥{audToCnyRate.toFixed(2)}
-              </span>
+          {/* Card Footer: Total + Forward */}
+          <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="text-xs font-medium text-slate-400">合计</span>
+                <span className="font-num text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                  {ledgerPending ? '—' : formatCurrencyExact(savedTotal)}
+                </span>
+              </div>
+              {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (
+                <div className="mt-0.5 flex items-center gap-2 text-[11px]">
+                  <span className="font-num text-slate-400 truncate">
+                    1 AUD ≈ ¥{audToCnyRate.toFixed(2)}
+                  </span>
+                </div>
+              )}
             </div>
-          )}
-        </div>
 
-        {canShare && regularExpenses.length > 0 && (
-          <button
-            type="button"
-            onClick={handleOpenShareDayTotal}
-            aria-label="转发当日总额到聊天"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 text-slate-600 active:bg-slate-200 active:text-emerald-600 shrink-0"
-          >
-            <Forward className="w-4 h-4" />
-          </button>
-        )}
-      </div>
+            {canShare && regularExpenses.length > 0 && (
+              <button
+                type="button"
+                onClick={handleOpenShareDayTotal}
+                aria-label="转发当日总额到聊天"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 text-slate-600 active:bg-slate-200 active:text-emerald-600 shrink-0"
+              >
+                <Forward className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Add / Edit Popup with Front-End Numeric Keypad */}
       <ExpenseEditorModal

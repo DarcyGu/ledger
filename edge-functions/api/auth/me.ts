@@ -1,3 +1,4 @@
+import { publicProfile } from '../../../src/types/profile.ts';
 import {
   authenticateUpstashRequest,
   getPartnerInfo,
@@ -22,11 +23,7 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
     const partner = await getPartnerInfo(cfg, auth.user);
     recordVerifiedVisit(context, cfg, auth.user.id);
     return jsonResponse({
-      user: {
-        id: auth.user.id,
-        username: auth.user.username,
-        avatar: auth.user.avatar ?? null,
-      },
+      user: publicProfile(auth.user),
       partner,
     });
   } catch (err) {

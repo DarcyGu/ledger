@@ -59,7 +59,7 @@ const readDay = checkRoom + `
     end
     return items
   end
-  return {room, a.username, b.username, entries(KEYS[4]), entries(KEYS[5])}
+  return {room, a.username, b.username, entries(KEYS[4]), entries(KEYS[5]), a.nickname or '', b.nickname or ''}
 `;
 
 export function dailyKeys(a: string, b: string, day: string) {
@@ -81,10 +81,10 @@ export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string
   const { room: roomKeys, sent } = dailyKeys(a, b, day);
   const keys = [...roomKeys, expensesHashKey(a), expensesHashKey(b)];
   if (mode.kind === 'scheduled') keys.push(sent);
-  const result = await redisCmd<[string, string, string, string[], string[]] | null>(cfg,
+  const result = await redisCmd<[string, string, string, string[], string[], string?, string?] | null>(cfg,
     'EVAL', readDay, keys.length, ...keys, a, b, day);
   if (!result) return;
-  const [room, nameA, nameB, rawA, rawB] = result;
+  const [room, nameA, nameB, rawA, rawB, nickA, nickB] = result;
   if (mode.kind === 'preview' && (nameA !== mode.expectedNames[0] || nameB !== mode.expectedNames[1])) return;
   const getRate = mode.kind === 'scheduled' ? mode.getRate : dailyRate;
   const pet = sanitizeSharedPetState(JSON.parse(room));
@@ -99,7 +99,7 @@ export async function buildDaily(cfg: UpstashConfig, env: DigestEnv, day: string
     summarize(day, bills[0], pet.budgetsByUser[a], rate),
     summarize(day, bills[1], pet.budgetsByUser[b], rate),
   ];
-  const { text, source } = await catComment(key, day, senderId, [nameA, nameB], days, {
+  const { text, source } = await catComment(key, day, senderId, [nickA || nameA, nickB || nameB], days, {
     model: runtimeConfig.ai.dailyModel,
     thinking: runtimeConfig.ai.dailyThinking,
   });

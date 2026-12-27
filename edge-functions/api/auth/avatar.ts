@@ -1,3 +1,4 @@
+import { publicProfile } from '../../../src/types/profile.ts';
 import {
   authenticateUpstashRequest,
   getUpstashConfig,
@@ -51,11 +52,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
       reason: 'avatar:update',
     });
     return jsonResponse({
-      user: {
-        id: updated.id,
-        username: updated.username,
-        avatar: updated.avatar ?? null,
-      },
+      user: publicProfile(updated),
     });
   } catch (err) {
     console.error('[Edge Auth Avatar] Error:', err);

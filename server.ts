@@ -36,6 +36,8 @@ import { onRequestGet as edgeBootstrap } from './edge-functions/api/bootstrap.ts
 import { SESSION_TTL_SECONDS, RENEW_BELOW_SECONDS } from './edge-functions/_lib/sessionPolicy.ts';
 import { onRequestGet as edgeAuthMe } from './edge-functions/api/auth/me.ts';
 import { onRequestPost as edgeAuthLogout } from './edge-functions/api/auth/logout.ts';
+import { publicProfile, validateProfileChange } from './src/types/profile.ts';
+import { onRequestPost as edgeAuthProfile } from './edge-functions/api/auth/profile.ts';
 import { onRequestPost as edgeAuthAvatar } from './edge-functions/api/auth/avatar.ts';
 import { onRequestPost as edgePairCreate } from './edge-functions/api/pair/create.ts';
 import { onRequestPost as edgePairJoin } from './edge-functions/api/pair/join.ts';
@@ -572,6 +574,10 @@ async function startServer() {
       void runEdgeHandler(req, res, edgeAuthLogout);
       return;
     }
+    if (p === '/auth/profile' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeAuthProfile);
+      return;
+    }
     if (p === '/auth/avatar' && m === 'POST') {
       void runEdgeHandler(req, res, edgeAuthAvatar);
       return;
@@ -775,16 +781,12 @@ async function startServer() {
       }
 
       const [token, partner] = await Promise.all([
-        createSession(db, { id: user.id, username: user.username }),
+        createSession(db, { id: user.id, username: user.nickname || user.username }),
         db.getPartnerInfo(user.id),
       ]);
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.json({
-        user: {
-          id: user.id,
-          username: user.username,
-          avatar: user.avatar ?? null,
-        },
+        user: publicProfile(user),
         partner,
       });
     } catch (err) {
@@ -802,7 +804,7 @@ async function startServer() {
         db.listExpensesWithPartner({ id, username }),
       ]);
       if (!record) return res.status(401).json({ error: '请先登录' });
-      res.json({ user: { id, username, avatar: record.avatar ?? null }, ...ledger });
+      res.json({ user: publicProfile(record), ...ledger });
     } catch {
       res.status(503).json({ error: '暂时无法同步账本' });
     }
@@ -815,18 +817,28 @@ async function startServer() {
         db.findUserById(req.authUser!.id),
         db.getPartnerInfo(req.authUser!.id),
       ]);
-      res.json({
-        user: {
-          id: req.authUser!.id,
-          username: req.authUser!.username,
-          avatar: userRecord?.avatar ?? null,
-        },
-        partner,
-      });
+      if (!userRecord) return res.status(401).json({ error: '请先登录' });
+      res.json({ user: publicProfile(userRecord), partner });
     } catch (err) {
       console.error('[Me] Error:', err);
       res.status(500).json({ error: '获取账号信息失败' });
     }
+  });
+
+  app.post('/api/auth/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!verifyExpressMutationOrigin(req)) return res.status(403).json({ error: '非法请求来源' });
+    if (!db.updateUserProfile) return res.status(503).json({ error: '当前数据库模式暂不支持修改资料' });
+    const change = validateProfileChange(req.body);
+    if ('error' in change) return res.status(400).json(change);
+    const user = await db.findUserById(req.authUser!.id);
+    if (!user) return res.status(401).json({ error: '请先登录' });
+    if ('username' in change && !await verifyPassword(change.password, user.passwordHash)) {
+      return res.status(403).json({ error: '当前密码不正确' });
+    }
+    const updated = await db.updateUserProfile(user.id, change);
+    if (!updated) return res.status(409).json({ error: '这个用户名已被使用' });
+    notifyLocalRealtime(req, user.id, 'profile:changed', 'profile:update', updated.partnerId ?? null);
+    res.json({ user: publicProfile(updated) });
   });
 
   // Update or clear user avatar (local fallback mode)
@@ -858,11 +870,7 @@ async function startServer() {
       );
 
       res.json({
-        user: {
-          id: updated.id,
-          username: updated.username,
-          avatar: updated.avatar ?? null,
-        },
+        user: publicProfile(updated),
       });
     } catch (err) {
       console.error('[Avatar] Error:', err);

@@ -1,0 +1,173 @@
+.settings-dialog {
+  --settings-bg: #17171e;
+  --settings-card: #25252e;
+  --settings-line: #393942;
+  --settings-muted: #acacb6;
+  --settings-green: #55ddb0;
+  --settings-red: #ff7168;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  /* Keep showModal() focus from scrolling the incoming panel into view. */
+  overflow: clip;
+  color: #fafafa;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.settings-dialog::backdrop { background: #06060b54; }
+.settings-panel { height: 100%; background: var(--settings-bg); }
+.settings-page {
+  max-width: 590px;
+  margin-inline: auto;
+  height: 100%;
+  padding: calc(env(safe-area-inset-top, 0px) + 16px) max(env(safe-area-inset-right), 17px) var(--safe-bottom) max(env(safe-area-inset-left), 17px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 14px 42px;
+  scrollbar-width: none;
+}
+.settings-panel button { min-height: 44px; cursor: pointer; transition: opacity .15s; }
+.settings-panel button:active:not(:disabled) { opacity: .58; }
+.settings-panel button:disabled { cursor: default; opacity: .48; }
+.settings-panel button:focus-visible { outline: 2px solid var(--settings-green); outline-offset: -3px; }
+.settings-panel svg { width: 21px; height: 21px; flex-shrink: 0; stroke-width: 1.8; }
+.settings-top, .settings-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 3px 0 7px;
+  margin-bottom: 19px;
+}
+.settings-top h1, .settings-welcome h2 { font-size: 30px; font-weight: 700; letter-spacing: -.025em; }
+.settings-nav { display: grid; grid-template-columns: 1fr auto 1fr; padding-inline: 1px; }
+.settings-nav h1, .settings-sheet h2 { font-size: 17px; font-weight: 600; }
+.settings-round { display: grid; place-items: center; width: 44px; border-radius: 50%; background: var(--settings-card); }
+.settings-link { display: flex; align-items: center; gap: 6px; font-weight: 550; color: var(--settings-green); }
+.settings-nav .settings-link { justify-self: end; padding-inline: 5px; min-width: 44px; }
+.settings-link svg { width: 18px; height: 18px; }
+.settings-label { color: var(--settings-muted); font-size: 13px; font-weight: 500; margin: 23px 13px 7px 15px; overflow-wrap: anywhere; }
+.settings-group, .settings-wide { border-radius: 20px; background: var(--settings-card); overflow: hidden; min-width: 0; }
+.settings-person, .settings-account, .settings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  min-width: 0;
+  text-align: left;
+}
+.settings-person { padding: 18px 15px; gap: 15px; }
+.settings-account { flex: 1; align-self: stretch; }
+.settings-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.settings-account strong { display: block; font-size: 21px; font-weight: 650; line-height: 1.36; }
+.settings-panel small { display: block; font-size: 13px; color: var(--settings-muted); line-height: 1.35; }
+.settings-grow small { padding-top: 3px; }
+.settings-account small { font-size: 15px; }
+.settings-avatar { display: block; position: relative; flex-shrink: 0; width: 68px; height: 68px; border-radius: 50%; }
+.settings-mini { width: 24px; height: 24px; margin-right: -5px; flex: none; }
+.settings-avatar > :first-child, .settings-mini > :first-child, .settings-couple > * {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  color: #9699a9;
+}
+.settings-avatar > span {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: 25px;
+  height: 25px;
+  bottom: -2px;
+  right: -3px;
+  background: #383840;
+  border: 2px solid var(--settings-card);
+  border-radius: 50%;
+}
+.settings-avatar > span svg { width: 13px; height: 13px; stroke-width: 2; }
+.settings-panel .settings-row { padding: 6px 16px; width: 100%; min-height: 56px; }
+.settings-row + .settings-row::before, .settings-person + .settings-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 49px;
+  right: 0;
+  height: 1px;
+  background: var(--settings-line);
+  transform: scaleY(.7);
+}
+.settings-fields .settings-row::before { left: 16px; }
+.settings-panel .lucide-chevron-right { width: 16px; height: 16px; margin-left: -6px; stroke-width: 2.6; color: #878792; }
+.settings-value { color: var(--settings-muted); font-size: 15px; max-width: 55%; overflow-wrap: anywhere; }
+.settings-invite { color: var(--settings-green); font-size: 15px; }
+.settings-panel .settings-guest { min-height: 92px; gap: 14px; }
+.settings-guest .guest-icon { width: 50px; height: 50px; }
+.settings-guest strong { font-size: 18px; font-weight: 600; }
+.settings-switch { width: 49px; height: 29px; border-radius: 19px; background: #505058; padding: 2px; flex: none; transition: background .18s; }
+.settings-switch::after { content: ''; display: block; width: 25px; height: 25px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0002; transition: transform .22s; }
+[aria-checked=true] .settings-switch { background: #00b77f; }
+[aria-checked=true] .settings-switch::after { transform: translateX(20px); }
+.settings-panel .settings-wide { width: 100%; min-height: 52px; margin-top: 24px; font-weight: 500; text-align: center; }
+.settings-danger { color: var(--settings-red); }
+.settings-panel .settings-primary { color: #09271f; background: #00bd88; font-weight: 600; border-radius: 28px; }
+.settings-note, .settings-caption { margin: 11px 13px 0; font-size: 13px; line-height: 1.6; color: var(--settings-muted); overflow-wrap: anywhere; }
+.settings-note[role=alert] { color: var(--settings-red); }
+.settings-hero { display: grid; place-items: center; margin: 33px auto; }
+.settings-hero .settings-avatar { width: 100px; height: 100px; }
+.settings-hero .settings-avatar > span { width: 30px; height: 30px; border-color: var(--settings-bg); right: 0; bottom: 0; }
+.settings-hero .settings-avatar span svg { width: 16px; height: 16px; }
+.settings-row input {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 16px;
+  padding-block: 7px;
+  caret-color: var(--settings-green);
+  color: inherit;
+  border: none;
+  outline: none;
+  background: transparent;
+}
+.settings-row input::placeholder { color: #90909d; }
+.settings-password label { align-content: center; align-self: stretch; }
+.settings-panel .settings-password { padding-right: 4px; gap: 4px; }
+.settings-password button { color: var(--settings-muted); width: 44px; display: grid; place-items: center; }
+.settings-password svg { width: 19px; height: 19px; }
+.settings-welcome { margin: 35px 6px 24px; }
+.settings-welcome p { font-size: 14px; color: var(--settings-muted); margin-top: 6px; line-height: 1.55; }
+.settings-alt { display: block; text-align: center; margin: 9px auto; color: var(--settings-muted); font-size: 14px; }
+.settings-alt strong { margin-left: 5px; color: var(--settings-green); font-weight: 600; }
+.settings-couple { display: flex; justify-content: center; margin: 54px auto 18px; }
+.settings-panel .settings-couple > * { width: 86px; height: 86px; border: 3px solid var(--settings-bg); background: var(--settings-bg); }
+.settings-couple > :last-child { margin-left: -14px; }
+.settings-caption, .settings-names { text-align: center; overflow-wrap: anywhere; }
+.settings-names { font-size: 18px; font-weight: 550; }
+.settings-code { letter-spacing: .12em; font-size: 22px; font-family: var(--font-mono); user-select: all; }
+.settings-row input.settings-code { text-align: left; font-size: 19px; }
+.settings-code::placeholder { font-size: 16px; font-family: var(--font-sans); letter-spacing: normal; }
+.settings-shade { position: absolute; inset: 0; overflow: clip; background: #06070b77; display: flex; align-items: end; justify-content: center; }
+.settings-sheet {
+  background: var(--settings-bg);
+  padding: 24px 18px var(--safe-bottom-compact);
+  border-radius: 26px 26px 0 0;
+  width: min(100%, 590px);
+  max-height: 100%;
+  overflow: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.settings-sheet .settings-note { margin: 9px 14px 16px; font-size: 14px; }
+.settings-sheet .settings-wide { margin-top: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-page { animation: settings-push .22s ease-out; }
+  .settings-sheet { animation: settings-rise .22s cubic-bezier(.2,.7,.3,1); }
+  @keyframes settings-push { from { opacity: .45; transform: translateX(12px); } }
+  @keyframes settings-rise { from { transform: translateY(65%); } }
+}

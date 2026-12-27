@@ -15,5 +15,7 @@ test('first render has the real month and today, with no unverified balances or 
   assert.doesNotMatch(html, /正在同步账本|暂无记录|¥\d|，0\.00 元|同步中/);
   const addButton = html.match(/<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?记一笔/);
   assert.match(addButton?.[0] ?? '', /disabled=""/);
-  assert.match(html, /role="switch" disabled=""/);
+  const noSpendButton = html.match(/<button\b[^>]*aria-label="无消费"[^>]*>/)?.[0] ?? '';
+  assert.match(noSpendButton, /role="switch"/);
+  assert.match(noSpendButton, / disabled=""/);
 });
