@@ -19,20 +19,24 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
   useLayoutEffect(() => {
     const el = container.current!;
     const viewport = window.visualViewport;
-    // Safari keeps the layout viewport full-height when the numeric keyboard opens.
-    function fitKeyboard() {
-      if (!viewport) return;
+    // iOS can retain the last keyboard height without a subsequent resize.
+    // Only forms need visualViewport. Other sheets use the fixed CSS inset.
+    if (!viewport || !el.querySelector('input')) return;
+    const fitKeyboard = () => {
       el.style.height = viewport.height + 'px';
       el.style.top = viewport.offsetTop + 'px';
-    }
-    fitKeyboard();
-    viewport?.addEventListener('resize', fitKeyboard);
-    viewport?.addEventListener('scroll', fitKeyboard);
-    return () => {
-      viewport?.removeEventListener('resize', fitKeyboard);
-      viewport?.removeEventListener('scroll', fitKeyboard);
     };
-  }, []);
+    fitKeyboard();
+    viewport.addEventListener('resize', fitKeyboard);
+    viewport.addEventListener('scroll', fitKeyboard);
+    return () => {
+      viewport.removeEventListener('resize', fitKeyboard);
+      viewport.removeEventListener('scroll', fitKeyboard);
+      // Back navigation reuses this overlay for the previous sheet.
+      el.style.height = '';
+      el.style.top = '';
+    };
+  }, [title]);
 
   useLayoutEffect(() => {
     const el = container.current!;
