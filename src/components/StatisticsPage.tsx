@@ -1,0 +1,286 @@
+import { useMemo, useState } from 'react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { Expense, PartnerInfo } from '../types/expense';
+import { addDaysToKey, formatChineseFullDate, parseDateKey } from '../utils/date';
+import {
+  getStatistics, groupByTitle, periodRange, stepPeriod, type DateRange, type Period,
+  type StatisticsOwner, type StatRow,
+} from '../utils/statistics';
+import { StatisticsChart } from './StatisticsChart';
+import { StatisticsSegment } from './StatisticsSegment';
+import { StatisticsSheet } from './StatisticsSheet';
+
+interface PageProps {
+  expenses: Expense[];
+  pending: boolean;
+  today: string;
+  rate: number;
+  owner: StatisticsOwner;
+  onOwnerChange: (next: StatisticsOwner) => void;
+  period: Period;
+  onPeriodChange: (period: Period) => void;
+  partner: PartnerInfo | null;
+}
+
+const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const yuan = (cents: number) => '¥' + money.format(Math.round(cents) / 100);
+const percent = (value: number, total: number) => total ? +(value * 100 / total).toFixed(1) + '%' : '0%';
+const modes = { week: '周', month: '月', year: '年', custom: '自定义' };
+const periodOptions = Object.entries(modes) as [Period['mode'], string][];
+type Stats = ReturnType<typeof getStatistics>;
+type Detail = { type: 'all' | 'mine' | 'partner' } | { type: 'range'; range: DateRange }
+  | { type: 'title'; name: string } | { type: 'single'; id: string };
+
+function rangeLabel({ start, end }: DateRange) {
+  if (start === end) return formatChineseFullDate(start);
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  const compact = (date: string) => date.slice(sameYear && date.slice(0, 4) === String(new Date().getFullYear()) ? 5 : 2).replaceAll('-', '.');
+  return compact(start) + ' – ' + compact(end);
+}
+
+function periodLabel(mode: Period['mode'], range: DateRange) {
+  const date = parseDateKey(range.start);
+  if (mode === 'year') return date.getFullYear() + '年';
+  if (mode === 'month') return date.getFullYear() + '年' + (date.getMonth() + 1) + '月';
+  return rangeLabel(range);
+}
+
+function DatePicker({ today, range, onApply, onClose }: {
+  today: string; range: DateRange; onApply: (period: Period) => void; onClose: () => void;
+}) {
+  const [start, setStart] = useState(range.start);
+  const [end, setEnd] = useState(range.end);
+  const lastMonth = stepPeriod({ mode: 'month' }, today, -1);
+  const lastRange = periodRange(lastMonth, today);
+  const invalid = !start || !end || start.length !== 10 || end.length !== 10 || start < '1000-01-01' || end > today || start > end;
+  return (
+    <StatisticsSheet title="选择时间段" onClose={onClose}>
+      <div className="stats-presets">
+        {[7, 30, 90].map(n => (
+          <button key={n} aria-pressed={start === addDaysToKey(today, 1 - n) && end === today}
+            onClick={() => { setStart(addDaysToKey(today, 1 - n)); setEnd(today); }}>近 {n} 天</button>
+        ))}
+        <button aria-pressed={start === lastRange.start && end === lastRange.end}
+          onClick={() => { setStart(lastRange.start); setEnd(lastRange.end); }}>上个月</button>
+      </div>
+      <div className="stats-dates">
+        <label>开始日期<input type="date" value={start} min="1000-01-01" max={today}
+          onChange={e => setStart(e.target.value)} /></label>
+        <label>结束日期<input type="date" value={end} min={start || '1000-01-01'} max={today}
+          onChange={e => setEnd(e.target.value)} /></label>
+      </div>
+      {invalid && <p role="alert">请选择有效的起止日期，最晚可选今天</p>}
+      <button className="stats-apply" disabled={invalid}
+        onClick={() => onApply({ mode: 'custom', start, end })}>确定</button>
+    </StatisticsSheet>
+  );
+}
+
+function Comparison({ stats, mode }: { stats: Stats; mode: Period['mode'] }) {
+  const { total, previous, previousTotal, previousRecorded } = stats;
+  if (!previousRecorded || (!stats.rows.length && !stats.noSpendDays)) return null;
+  const delta = total - previousTotal;
+  const label = { week: '上周同期', month: '上月同期', year: '去年同期', custom: '上个时段' }[mode];
+  return (
+    <p className="stats-comparison" title={rangeLabel(previous) + ' ' + yuan(previousTotal)}>
+      较{label}
+      <strong className={delta > 0 ? 'more' : delta < 0 ? 'less' : ''}>
+        {!delta ? '持平' : (delta > 0 ? '多 ' : '少 ') + yuan(Math.abs(delta))}
+        {!!delta && previousTotal > 0 && ' (' + percent(Math.abs(delta), previousTotal) + ')'}
+      </strong>
+    </p>
+  );
+}
+
+function Ranking({ rows, total, onSelect }: {
+  rows: StatRow[]; total: number; onSelect: (detail: Detail) => void;
+}) {
+  const [grouped, setGrouped] = useState(false);
+  const [more, setMore] = useState(false);
+  const ranked = useMemo(() => grouped ? groupByTitle(rows) :
+    rows.map(row => ({ name: row.item.title, cents: row.cents, rows: [row] })).sort((a,b) => b.cents - a.cents),
+  [grouped, rows]);
+  return (
+    <section className="stats-card">
+      <div className="stats-between">
+        <h2>支出排行</h2>
+        <StatisticsSegment label="排行方式" value={grouped} onChange={setGrouped}
+          options={[[false, '单笔'], [true, '同名合计']]} />
+      </div>
+      <div className="stats-ranks">
+        {ranked.slice(0, more ? 20 : 5).map(({ name, rows: items, cents }, i) => {
+          const item = items[0].item;
+          return (
+            <button key={grouped ? name : item.id} onClick={() =>
+              onSelect(grouped ? { type: 'title', name } : { type: 'single', id: item.id })}>
+              <span className="stats-rank-number">{i + 1}</span>
+              <span className="stats-rank-caption">
+                <span className="truncate">{name || '未命名'}</span>
+                <small>{grouped ? items.length + ' 笔' : formatChineseFullDate(item.date)}</small>
+                <span className="stats-rank-track" aria-hidden><i style={{ width: percent(cents, total) }} /></span>
+              </span>
+              <span className="stats-rank-value">
+                <strong>{yuan(cents)}</strong>
+                <small>{percent(cents, total)}</small>
+              </span>
+              <ChevronRight size={14} />
+            </button>
+          );
+        })}
+      </div>
+      {ranked.length > 5 && <button className="stats-expand" onClick={() => setMore(!more)}>
+        {more ? '收起' : '查看前 ' + Math.min(20, ranked.length) + ' 名'}<ChevronDown size={14} className={more ? 'rotate-180' : ''} />
+      </button>}
+    </section>
+  );
+}
+
+function Details({ detail, rows, partner, onClose }: {
+  detail: Detail; rows: StatRow[]; partner: PartnerInfo | null; onClose: () => void;
+}) {
+  const [limit, setLimit] = useState(40);
+  const title = detail.type === 'range' ? rangeLabel(detail.range)
+    : detail.type === 'single' ? '账单详情' : detail.type === 'mine' ? '我的支出'
+    : detail.type === 'partner' ? partner?.username + '的支出' : 'name' in detail ? detail.name : '全部明细';
+  const selected = rows.filter(({ item }) => {
+    switch (detail.type) {
+      case 'all': return true;
+      case 'mine': return item.isMine !== false;
+      case 'partner': return item.isMine === false;
+      case 'range': return item.date >= detail.range.start && item.date <= detail.range.end;
+      case 'title': return (item.title.trim() || '未命名') === detail.name;
+      case 'single': return item.id === detail.id;
+    }
+  });
+  return (
+    <StatisticsSheet title={title} onClose={onClose}>
+      <div className="stats-between stats-detail-total">
+        <span>{selected.length} 笔支出</span>
+        <strong>{yuan(selected.reduce((sum, row) => sum + row.cents, 0))}</strong>
+      </div>
+      {selected.slice(0, limit).map(({ item, cents }) => (
+        <div className="stats-between stats-detail-row" key={item.id}>
+          <div>
+            <strong>{item.title}</strong>
+            <small>{formatChineseFullDate(item.date)}{partner && ' · ' + (item.isMine === false ? partner.username : '我')}</small>
+          </div>
+          <div>
+            <strong>{yuan(cents)}</strong>
+            {item.currency === 'AUD' && <small>A${money.format(item.amount)}</small>}
+          </div>
+        </div>
+      ))}
+      {selected.length > limit && <button className="stats-expand" onClick={() => setLimit(limit + 40)}>加载更多</button>}
+    </StatisticsSheet>
+  );
+}
+
+export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerChange, period, onPeriodChange, partner }: PageProps) {
+  const [picking, setPicking] = useState(false);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const stats = useMemo(() => getStatistics(expenses, owner, period, today, rate),
+    [expenses, owner, period, today, rate]);
+  const { range, rows, total, mine, days, spendingDays, noSpendDays, peak } = stats;
+  const label = periodLabel(period.mode, range);
+  const next = stepPeriod(period, today, 1);
+  const current = range.end === today && period.mode !== 'custom';
+  const hasRows = rows.length > 0;
+  const hasAud = rows.some(row => row.item.currency === 'AUD');
+  const major = money.format(total / 100).split('.');
+  const onApply = (next: Period) => {
+    onPeriodChange(next);
+    setPicking(false);
+  };
+
+  return (
+    <div className="stats-page" aria-busy={pending}>
+      <div className="stats-between stats-heading">
+        <h1>支出统计</h1>
+        {partner && <StatisticsSegment label="统计对象" value={owner} onChange={onOwnerChange}
+          options={[['mine', '我的'], ['partner', partner.username], ['both', '双人']]} />}
+      </div>
+      <div className="stats-between stats-controls">
+        <div className="stats-period">
+          <button aria-label="上一时段" disabled={stats.previous.start.length !== 10}
+            onClick={() => onPeriodChange(stepPeriod(period, today, -1))}><ChevronLeft size={18} /></button>
+          <button aria-label={'选择时间段，' + label} onClick={() => setPicking(true)}>
+            {period.mode === 'custom' || period.mode === 'week' ? <CalendarDays size={15} /> : null}
+            <span>{label}</span>
+          </button>
+          <button aria-label="下一时段" disabled={range.end >= today || next === period}
+            onClick={() => onPeriodChange(next)}><ChevronRight size={18} /></button>
+        </div>
+        <StatisticsSegment label="统计周期" value={period.mode} options={periodOptions}
+          onChange={mode => mode === 'custom' ? setPicking(true) : onPeriodChange({ mode })} />
+      </div>
+      {pending ? <p role="status" className="stats-empty">正在同步账本…</p> : (
+        <div className="stats-grid">
+          <section className="stats-card stats-overview">
+            <div className="stats-between">
+              <div className="stats-total-label">
+                总支出
+                {current && period.mode !== 'week' && <small>截至 {formatChineseFullDate(today)}</small>}
+                {!current && <button onClick={() => onPeriodChange({ mode: period.mode === 'custom' ? 'month' : period.mode })}>
+                  回到本{period.mode === 'custom' ? '月' : modes[period.mode]}
+                </button>}
+              </div>
+              {hasRows && <button className="stats-link" onClick={() => setDetail({ type: 'all' })}>
+                全部明细<ChevronRight size={14} />
+              </button>}
+            </div>
+            <div className={major[0].length > 8 ? 'stats-amount long' : 'stats-amount'}>
+              <span>¥</span>{major[0]}<span>.{major[1]}</span>
+            </div>
+            <Comparison stats={stats} mode={period.mode} />
+            <div className="stats-metrics">
+              <div><small>日均支出</small><strong>{yuan(total / days)}</strong></div>
+              <div><small>笔均支出</small><strong>{hasRows ? yuan(total / rows.length) : '—'}</strong></div>
+              <div><small>支出笔数</small><strong>{rows.length} 笔</strong></div>
+            </div>
+            {owner === 'both' && partner && total > 0 && (
+              <div className="stats-split">
+                <div><i style={{ width: (mine * 100 / total) + '%' }} /></div>
+                <div className="stats-between">
+                  <button onClick={() => setDetail({ type: 'mine' })}>
+                    <span>我 · {percent(mine, total)}</span><strong>{yuan(mine)}</strong>
+                  </button>
+                  <button onClick={() => setDetail({ type: 'partner' })}>
+                    <span><span className="truncate">{partner.username}</span> · {percent(total - mine, total)}</span>
+                    <strong>{yuan(total - mine)}</strong>
+                  </button>
+                </div>
+              </div>
+            )}
+            {hasRows ? (
+              <StatisticsChart range={range} mode={period.mode} rows={rows}
+                onSelect={selected => setDetail({ type: 'range', range: selected })} />
+            ) : (
+              <div className="stats-empty">
+                <CalendarDays size={26} />
+                {noSpendDays === days ? '这段时间没有消费' : noSpendDays ? '这段时间没有支出记录' : '这段时间暂无记录'}
+                <button onClick={() => setPicking(true)}>选择其他时间</button>
+              </div>
+            )}
+            {peak && <button className="stats-peak" onClick={() => setDetail({ type: 'range', range: { start: peak[0], end: peak[0] } })}>
+              <span>单日最高 · {formatChineseFullDate(peak[0])}</span>
+              <strong>{yuan(peak[1])}</strong><ChevronRight size={14} />
+            </button>}
+          </section>
+          {hasRows && <Ranking rows={rows} total={total} onSelect={setDetail} />}
+          <section className="stats-card stats-records">
+            <div className="stats-between"><h2>记账概览</h2><small>共 {days} 天</small></div>
+            <div className="stats-metrics">
+              <div><small>有支出</small><strong>{spendingDays} 天</strong></div>
+              <div><small>无消费</small><strong>{noSpendDays} 天</strong></div>
+              <div><small>{owner === 'both' ? '记录不全' : '未记账'}</small><strong>{days - spendingDays - noSpendDays} 天</strong></div>
+            </div>
+            <p>日均支出按所选时段的自然日计算。{owner === 'both' && '两人都打卡才计为无消费。'}</p>
+            {hasAud && <p>澳元按 A$1 ≈ ¥{rate} 折算，明细保留原币金额。</p>}
+          </section>
+        </div>
+      )}
+      {picking && <DatePicker today={today} range={range} onApply={onApply} onClose={() => setPicking(false)} />}
+      {detail && <Details detail={detail} rows={rows} partner={partner} onClose={() => setDetail(null)} />}
+    </div>
+  );
+}
