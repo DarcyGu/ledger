@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, CalendarDays, List } from 'lucide-react';
 import { IosUserIcon } from './IosIcons';
 
-export type AppActivePage = 'calendar' | 'list' | 'pet' | 'chat';
+export type AppActivePage = 'calendar' | 'list' | 'statistics' | 'pet' | 'chat';
 
 interface AppHeaderProps {
   activePage: AppActivePage;
@@ -10,10 +10,8 @@ interface AppHeaderProps {
   verifying: boolean;
   syncing: boolean;
   showPetEntry: boolean;
-  isSummaryOpen: boolean;
   avatarUrl?: string | null;
   onSelectPage: (page: AppActivePage) => void;
-  onOpenMonthSummary: () => void;
   onOpenSettings: () => void;
 }
 
@@ -55,10 +53,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   verifying,
   syncing,
   showPetEntry,
-  isSummaryOpen,
   avatarUrl,
   onSelectPage,
-  onOpenMonthSummary,
   onOpenSettings,
 }) => {
   return (
@@ -93,11 +89,12 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <button
               type="button"
               disabled={ledgerPending}
-              onClick={onOpenMonthSummary}
-              aria-label="月报"
-              title="月报"
+              aria-current={activePage === 'statistics' ? 'page' : undefined}
+              onClick={() => onSelectPage('statistics')}
+              aria-label="统计"
+              title="统计"
               className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                isSummaryOpen ? 'text-emerald-400' : 'text-slate-400'
+                activePage === 'statistics' ? 'text-emerald-400' : 'text-slate-400'
               }`}
             >
               <BarChart3 className="w-[19px] h-[19px]" />

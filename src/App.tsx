@@ -50,7 +50,8 @@ import { useChatNotifications } from './hooks/useChatNotifications';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
 import { MonthCalendar } from './components/MonthCalendar';
-import { MonthSummaryModal } from './components/MonthSummaryModal';
+import { StatisticsPage } from './components/StatisticsPage';
+import type { Period, StatisticsOwner } from './utils/statistics';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PetPage } from './components/PetPage';
 import { StreakModal } from './components/StreakModal';
@@ -231,7 +232,7 @@ export default function App({ onInitialReady }: AppProps) {
   const onInitialReadyRef = useRef(onInitialReady);
   onInitialReadyRef.current = onInitialReady;
 
-  const ledgerReturn = useRef<{ page: 'calendar' | 'list'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
+  const ledgerReturn = useRef<{ page: 'calendar' | 'list' | 'statistics'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
@@ -239,7 +240,8 @@ export default function App({ onInitialReady }: AppProps) {
   });
   const [monthDirection, setMonthDirection] = useState<number>(1);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(() => todayKey);
-  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
+  const [statsPeriod, setStatsPeriod] = useState<Period>({ mode: 'month' });
+  const [statsOwner, setStatsOwner] = useState<StatisticsOwner>('mine');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreakOpen, setIsStreakOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -513,6 +515,8 @@ export default function App({ onInitialReady }: AppProps) {
     inFlightOpsRef.current.clear();
     setActivePage(prev => prev === 'pet' || prev === 'chat' ? 'calendar' : prev);
     setOwnerFilter('mine');
+    setStatsOwner('mine');
+    setStatsPeriod({ mode: 'month' });
     setDeletedUndo(null);
     setVerifying(false);
     setSyncStatus('idle');
@@ -1876,7 +1880,7 @@ export default function App({ onInitialReady }: AppProps) {
   }, [verifying, awaitingSnapshot, activePage, authUser, partner, isCloudMode]);
 
   const openSubpage = useCallback((page: 'chat' | 'pet') => {
-    if (activePage === 'calendar' || activePage === 'list') {
+    if (activePage === 'calendar' || activePage === 'list' || activePage === 'statistics') {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
     window.scrollTo(0, 0);
@@ -1898,7 +1902,7 @@ export default function App({ onInitialReady }: AppProps) {
           ? 'fixed inset-0 overflow-hidden'
           : isFullPage
             ? 'h-dvh overflow-hidden'
-            : isCloudMode && partner
+            : isCloudMode && partner && activePage !== 'statistics'
               ? 'min-h-screen pb-24'
               : 'min-h-screen pb-[var(--safe-bottom)]'
       }`}
@@ -1910,7 +1914,6 @@ export default function App({ onInitialReady }: AppProps) {
           ledgerPending={ledgerPending}
           syncing={syncStatus === 'syncing'}
           showPetEntry={Boolean(isCloudMode && partner)}
-          isSummaryOpen={isSummaryOpen}
           avatarUrl={authUser?.avatar ?? null}
           onSelectPage={page => {
             if (page === 'pet') {
@@ -1921,9 +1924,9 @@ export default function App({ onInitialReady }: AppProps) {
               if (activePage !== 'chat') openSubpage('chat');
               return;
             }
+            if (page === 'statistics' || activePage === 'statistics') window.scrollTo(0, 0);
             setActivePage(page);
           }}
-          onOpenMonthSummary={() => setIsSummaryOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
         />
       )}
@@ -1973,6 +1976,18 @@ export default function App({ onInitialReady }: AppProps) {
             onSendMessage={handleSendChatMessageOptimistic}
             onRetryMessage={handleRetryChatMessage}
           />
+        ) : activePage === 'statistics' ? (
+          <StatisticsPage
+            expenses={activeExpenses}
+            pending={ledgerPending}
+            today={todayKey}
+            rate={audRateInfo.rate}
+            owner={partner ? statsOwner : 'mine'}
+            onOwnerChange={setStatsOwner}
+            period={statsPeriod}
+            onPeriodChange={setStatsPeriod}
+            partner={partner}
+          />
         ) : (
           <MonthCalendar
             ledgerPending={ledgerPending}
@@ -2020,18 +2035,6 @@ export default function App({ onInitialReady }: AppProps) {
         )}
       </main>
 
-      <MonthSummaryModal
-        isOpen={isSummaryOpen}
-        year={activeYm.year}
-        monthIndex={activeYm.monthIndex}
-        expenses={filteredExpenses}
-        audToCnyRate={audRateInfo.rate}
-        ownerFilter={ownerFilter}
-        myUserId={authUser?.id}
-        partnerId={partner?.id}
-        onClose={() => setIsSummaryOpen(false)}
-      />
-
       <StreakModal
         isOpen={isStreakOpen}
         streak={partnerStreak}
@@ -2063,7 +2066,7 @@ export default function App({ onInitialReady }: AppProps) {
       />
 
       {/* Floating Two-Person Chat Launcher (Apple Liquid Glass Gray) */}
-      {!isFullPage && isCloudMode && partner && (
+      {!isFullPage && activePage !== 'statistics' && isCloudMode && partner && (
         <button
           type="button"
           onClick={openChatPage}
