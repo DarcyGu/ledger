@@ -309,7 +309,24 @@ test('admin user management enforces auth, redacts hashes, manages disable/pair/
       const matched = Array.from(kv.keys()).filter((k) => re.test(k));
       return ['0', matched];
     }
-    if (op === 'EVAL') return 1;
+    if (op === 'EVAL') {
+      const key = String(cmd[3]);
+      if (key.startsWith('ledger:user:id:')) {
+        const user = JSON.parse(kv.get(key)!);
+        if (String(cmd[1]).includes('u.normalizedUsername')) {
+          const name = String(cmd[4]) + user.normalizedUsername;
+          if (kv.get(name) === user.id) kv.delete(name);
+          kv.delete(key);
+        } else {
+          for (const [field, value] of Object.entries(JSON.parse(String(cmd[4])))) {
+            if (value === null) delete user[field];
+            else user[field] = value;
+          }
+          kv.set(key, JSON.stringify(user));
+        }
+      }
+      return 1;
+    }
     return null;
   }
 
@@ -492,6 +509,8 @@ test('admin user management enforces auth, redacts hashes, manages disable/pair/
       params: { id: alice.id },
     });
     assert.equal(delRes.status, 200);
+    assert.equal(kv.has(`ledger:user:id:${alice.id}`), false);
+    assert.equal(kv.has('ledger:user:name:alice'), false);
     assert.equal(hashes.has(`ledger:expenses:${alice.id}`), true);
     const bobAfter = JSON.parse(kv.get(`ledger:user:id:${bob.id}`)!) as { partnerId?: string };
     assert.equal(bobAfter.partnerId, undefined);

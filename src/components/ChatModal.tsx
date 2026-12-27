@@ -354,9 +354,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const notices = React.useMemo(() => petExitNotices(messages, now), [messages, now]);
   const start = draftText.slice(0, caret);
   const partial = picking && /(?:^|[\s，,。!！])[@＠]([^\s@＠]*)$/u.exec(start);
-  const candidates = partial ? [petName, partner.username].filter((name): name is string =>
+  const partnerName = partner.nickname || partner.username;
+  const candidates = partial ? [petName, partnerName].filter((name): name is string =>
     !!name && name.toLowerCase().startsWith(partial[1].toLowerCase())) : [];
-  const address = addressPet(draftText, petName ?? '', partner.username);
+  const address = addressPet(draftText, petName ?? '', partnerName);
   const booking = !quote && !address.mentioned && !address.other
     ? parsePetBooking(address.body, false, audMode)
     : undefined;
@@ -375,7 +376,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     const alreadyMentioned = name === petName ? address.mentioned : address.other;
     let value = button && alreadyMentioned && !partial ? draftText : head + after;
     let cursor = value === draftText ? value.length : head.length;
-    if (name === partner.username && autoMention.current && value.includes(autoMention.current)) {
+    if (name === partnerName && autoMention.current && value.includes(autoMention.current)) {
       const offset = value.indexOf(autoMention.current);
       if (offset < cursor) cursor -= autoMention.current.length;
       value = value.replace(autoMention.current, '');
@@ -401,7 +402,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const beginQuote = (message: ChatMessage) => {
     const next = makeChatQuote(message);
     const draft = withoutAutoMention();
-    const target = addressPet(draft, petName ?? '', partner.username);
+    const target = addressPet(draft, petName ?? '', partnerName);
     const needsMention = next.kind === 'pet' && petName && (!until || until <= Date.now()) &&
       !target.mentioned && !target.other;
     const prefix = needsMention ? '@' + petName + ' ' : '';
@@ -1473,7 +1474,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
       ref={sectionRef}
       className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-clip select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
       data-private="chat"
-      aria-label={`与 ${partner.username} 聊天`}
+      aria-label={`与 ${partnerName} 聊天`}
     >
           {/* Full-screen Page Header */}
           <header onClick={dismissMediaPanel} className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
@@ -1491,7 +1492,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 {partner.avatar ? (
                   <img
                     src={partner.avatar}
-                    alt={partner.username}
+                    alt={partnerName}
                     referrerPolicy="no-referrer"
                     className="w-8 h-8 rounded-full object-cover ring-1 ring-white/20 shrink-0"
                   />
@@ -1499,7 +1500,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   <IosUserIcon className="w-8 h-8 text-slate-400 shrink-0" />
                 )}
                 <div className="text-[16px] font-semibold text-[#fbfbfa] truncate">
-                  {partner.username}
+                  {partnerName}
                 </div>
               </div>
 
@@ -1569,7 +1570,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     const receipt = isLedgerReceipt(msg);
                     const isPet = !receipt && msg.senderId.startsWith('pet:');
                     const avatarSrc = msg.isMine ? myAvatar : (partner.avatar ?? msg.senderAvatar);
-                    const mentionName = isPet ? petName : !receipt && !msg.isMine ? partner.username : undefined;
+                    const mentionName = isPet ? petName : !receipt && !msg.isMine ? partnerName : undefined;
                     const avatar = isPet ? <PetFace /> : avatarSrc ? (
                       <img src={avatarSrc} alt={msg.senderName} draggable={false} referrerPolicy="no-referrer"
                         className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5" />

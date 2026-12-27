@@ -210,7 +210,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               <div
                 role="tablist"
                 aria-label="账单归属"
-                className="flex items-center gap-3 shrink-0"
+                className="flex items-center gap-3 min-w-0"
               >
                 <button
                   type="button"
@@ -230,7 +230,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                   role="tab"
                   aria-selected={ownerFilter === 'partner'}
                   onClick={() => onChangeOwnerFilter('partner')}
-                  className={`min-h-[36px] px-1 text-sm whitespace-nowrap shrink-0 transition-colors active:opacity-70 ${
+                  className={`min-h-[36px] px-1 text-sm truncate transition-colors active:opacity-70 ${
                     ownerFilter === 'partner'
                       ? 'text-emerald-400 font-semibold'
                       : 'text-slate-400 font-medium'
@@ -265,10 +265,11 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
             </div>
           )}
 
-          <div className="text-right shrink-0">
+          <div className="text-right shrink-0 max-w-[50%]">
             {partnerName && (
-              <div className="text-[11px] text-slate-400 leading-tight">
-                {ownerFilter === 'partner' ? `${partnerName} · 本月` : '我的 · 本月'}
+              <div className="flex justify-end gap-1 text-[11px] text-slate-400 leading-tight">
+                <span className="truncate">{ownerFilter === 'partner' ? partnerName : '我的'}</span>
+                <span className="shrink-0">· {monthLabel}</span>
               </div>
             )}
             <div className="font-num text-lg sm:text-2xl font-bold tracking-tight text-[#fbfbfa] leading-tight">
@@ -486,6 +487,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         <div className="space-y-1">
                           {monthDayGroups.map((day) => {
                             const isToday = day.dateKey === todayKey;
+                            const isNoSpendDay = noSpendDates.has(day.dateKey);
 
                             return (
                               <div key={day.dateKey} className="w-full text-left">
@@ -503,16 +505,11 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                     )}
                                   </div>
                                   <div className="font-semibold font-num text-slate-800">
-                                    ¥{formatMemoAmount(day.total)}
+                                    {isNoSpendDay ? '无消费' : `¥${formatMemoAmount(day.total)}`}
                                   </div>
                                 </div>
 
-                                {/* Items / No-spend (No category icons, read-only) */}
-                                {day.items.every(isNoSpendExpense) ? (
-                                  <div className="px-4 sm:px-5 py-2.5 text-xs text-slate-400 bg-[#fbfbfa]">
-                                    无消费
-                                  </div>
-                                ) : (
+                                {!isNoSpendDay && (
                                   <div className="px-4 sm:px-5 py-2 font-num text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1.5 bg-[#fbfbfa]">
                                     {day.items
                                       .filter((item) => !isNoSpendExpense(item))

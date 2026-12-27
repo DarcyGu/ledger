@@ -8,6 +8,7 @@ import {
   redisPipeline,
   registerUpstashUser,
   unpairUser,
+  userPatchCommand,
   userKeyById,
   type StoredUserRecord,
   type UpstashConfig,
@@ -249,8 +250,7 @@ export async function resetAdminUserPassword(
   if (!user) return { ok: false, status: 404, error: '未找到该用户' };
 
   const passwordHash = await hashPasswordPbkdf2(newPassword);
-  const updated: StoredUserRecord = { ...user, passwordHash };
-  await redisCmd(cfg, 'SET', userKeyById(user.id), JSON.stringify(updated));
+  await redisCmd(cfg, ...userPatchCommand(user.id, { passwordHash }));
   const revokedSessions = revokeSessions ? await revokeAllUserSessions(cfg, user.id) : 0;
   return { ok: true, revokedSessions };
 }
@@ -263,13 +263,7 @@ export async function setAdminUserDisabled(
   const user = await getUserById(cfg, userId);
   if (!user) return { ok: false, status: 404, error: '未找到该用户' };
 
-  const updated: StoredUserRecord = { ...user };
-  if (disabled) {
-    updated.disabled = true;
-  } else {
-    delete updated.disabled;
-  }
-  await redisCmd(cfg, 'SET', userKeyById(user.id), JSON.stringify(updated));
+  await redisCmd(cfg, ...userPatchCommand(user.id, { disabled }));
   const revokedSessions = disabled ? await revokeAllUserSessions(cfg, user.id) : 0;
   return { ok: true, disabled, revokedSessions };
 }
@@ -282,8 +276,7 @@ export async function setAdminUserDailyDigest(
   const user = await getUserById(cfg, userId);
   if (!user) return { ok: false, status: 404, error: '未找到该用户' };
 
-  const updated: StoredUserRecord = { ...user, dailyDigestEnabled: enabled };
-  await redisCmd(cfg, 'SET', userKeyById(user.id), JSON.stringify(updated));
+  await redisCmd(cfg, ...userPatchCommand(user.id, { dailyDigestEnabled: enabled }));
   return { ok: true, dailyDigestEnabled: enabled };
 }
 
@@ -298,10 +291,10 @@ export async function setAdminPairDailyDigest(
   const isMutual = Boolean(partner && partner.partnerId === user.id);
 
   const commands: Array<Array<string | number>> = [
-    ['SET', userKeyById(user.id), JSON.stringify({ ...user, dailyDigestEnabled: enabled })],
+    userPatchCommand(user.id, { dailyDigestEnabled: enabled }),
   ];
   if (isMutual && partner) {
-    commands.push(['SET', userKeyById(partner.id), JSON.stringify({ ...partner, dailyDigestEnabled: enabled })]);
+    commands.push(userPatchCommand(partner.id, { dailyDigestEnabled: enabled }));
   }
   await redisPipeline(cfg, commands);
   return { ok: true, dailyDigestEnabled: enabled, updatedCount: commands.length };
@@ -340,8 +333,8 @@ export async function pairAdminUsers(
   }
 
   await redisPipeline(cfg, [
-    ['SET', userKeyById(user.id), JSON.stringify({ ...user, partnerId: partner.id })],
-    ['SET', userKeyById(partner.id), JSON.stringify({ ...partner, partnerId: user.id })],
+    userPatchCommand(user.id, { partnerId: partner.id }),
+    userPatchCommand(partner.id, { partnerId: user.id }),
   ]);
   return { ok: true, partnerUsername: partner.username };
 }
@@ -361,8 +354,14 @@ export async function deleteAdminUser(
 
   const norm = user.normalizedUsername || normalizeUsername(user.username);
   const commands: Array<Array<string | number>> = [
-    ['DEL', userKeyById(user.id)],
-    ['DEL', userNameKey(norm)],
+    ['EVAL', `
+      local raw = redis.call('GET', KEYS[1])
+      if not raw then return 0 end
+      local u = cjson.decode(raw)
+      local key = ARGV[1] .. (u.normalizedUsername or ARGV[2])
+      if redis.call('GET', key) == u.id then redis.call('DEL', key) end
+      return redis.call('DEL', KEYS[1])
+    `, 1, userKeyById(user.id), userNameKey(''), norm],
     ['DEL', lastVerifiedKey(user.id)],
   ];
   if (deleteExpenses) {

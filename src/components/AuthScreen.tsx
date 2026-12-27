@@ -1,217 +1,96 @@
-import React, { useState } from 'react';
+import { useState, type InputHTMLAttributes } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { loginAccount, registerAccount, type AuthResponse } from '../api/client';
-import { PWAInstallButton } from './PWAInstallButton';
+import { validateProfileChange } from '../types/profile';
+
+type Credentials = (username: string, password: string, syncLocal: boolean) => Promise<void>;
 
 interface AuthScreenProps {
-  onAuthenticated: (auth: AuthResponse) => void;
+  localExpenseCount: number;
+  onLogin: Credentials;
+  onRegister: Credentials;
+  busy: boolean;
+  submit: (action: () => Promise<void>, success?: string) => Promise<void>;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-
-    const trimmedUser = username.trim();
-    if (!trimmedUser) {
-      setErrorMsg('请输入账号');
-      return;
-    }
-    if (password.length < 6) {
-      setErrorMsg('密码至少需要 6 位');
-      return;
-    }
-    if (mode === 'register' && password !== confirmPassword) {
-      setErrorMsg('两次输入的密码不一致');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const result =
-        mode === 'login'
-          ? await loginAccount(trimmedUser, password)
-          : await registerAccount(trimmedUser, password);
-      onAuthenticated(result);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '操作失败，请重试');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
+export function PasswordRow({ label, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+  const [visible, setVisible] = useState(false);
   return (
-    <div className="min-h-screen w-full bg-[#1a1a22] flex flex-col items-center justify-center px-4 py-8 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <div className="w-full max-w-sm bg-[#fbfbfa] border border-slate-200 rounded-2xl p-6 sm:p-7">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center text-center">
-          <img
-            src="/icon.svg"
-            alt="达西记账图标"
-            className="w-12 h-12 rounded-xl"
-            referrerPolicy="no-referrer"
-          />
-          <h1 className="mt-3 text-xl font-bold tracking-tight text-slate-900">
-            达西记账
-          </h1>
-          <p className="mt-1 text-xs text-slate-500">
-            {mode === 'login' ? '登录后账单同步至云端存储' : '注册账号以同步云端账单'}
-          </p>
-        </div>
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <div>
-            <label
-              htmlFor="auth-username"
-              className="block text-xs font-medium text-slate-600 mb-1.5"
-            >
-              账号
-            </label>
-            <input
-              id="auth-username"
-              type="text"
-              autoComplete="username"
-              maxLength={32}
-              value={username}
-              onChange={(e) => {
-                setUsername(e.target.value);
-                setErrorMsg('');
-              }}
-              placeholder="输入 2-32 位账号名称"
-              className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-[#fbfbfa] focus:border-emerald-500"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="auth-password"
-              className="block text-xs font-medium text-slate-600 mb-1.5"
-            >
-              密码
-            </label>
-            <div className="relative">
-              <input
-                id="auth-password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete={
-                  mode === 'login' ? 'current-password' : 'new-password'
-                }
-                maxLength={128}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setErrorMsg('');
-                }}
-                placeholder="至少 6 位密码"
-                className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-[#fbfbfa] focus:border-emerald-500"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400"
-              >
-                {showPassword ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          {mode === 'register' && (
-            <div>
-              <label
-                htmlFor="auth-confirm-password"
-                className="block text-xs font-medium text-slate-600 mb-1.5"
-              >
-                确认密码
-              </label>
-              <input
-                id="auth-confirm-password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                maxLength={128}
-                value={confirmPassword}
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  setErrorMsg('');
-                }}
-                placeholder="再次输入密码"
-                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-[#fbfbfa] focus:border-emerald-500"
-              />
-            </div>
-          )}
-
-          {errorMsg && (
-            <p role="alert" className="text-xs font-medium text-rose-600">
-              {errorMsg}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full min-h-[44px] rounded-xl bg-emerald-500 text-white text-sm font-semibold disabled:opacity-50"
-          >
-            {submitting
-              ? mode === 'login'
-                ? '登录中...'
-                : '注册中...'
-              : mode === 'login'
-                ? '登录'
-                : '注册并进入'}
-          </button>
-        </form>
-
-        <p className="mt-4 flex items-center justify-center gap-1 text-xs text-slate-500">
-          {mode === 'login' ? (
-            <>
-              <span>还没有账号？</span>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setMode('register');
-                  setErrorMsg('');
-                }}
-                className="font-semibold text-emerald-600 py-1 px-1"
-              >
-                去注册
-              </button>
-            </>
-          ) : (
-            <>
-              <span>已有账号？</span>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  setMode('login');
-                  setErrorMsg('');
-                }}
-                className="font-semibold text-emerald-600 py-1 px-1"
-              >
-                去登录
-              </button>
-            </>
-          )}
-        </p>
-
-        <div className="mt-4 flex justify-center">
-          <PWAInstallButton />
-        </div>
-      </div>
+    <div className="settings-row settings-password">
+      <label htmlFor={props.id}>{label}</label>
+      <input {...props} type={visible ? 'text' : 'password'} maxLength={128} autoCapitalize="none" spellCheck={false} />
+      <button type="button" aria-label={(visible ? '隐藏' : '显示') + label}
+        onMouseDown={e => e.preventDefault()} onClick={() => setVisible(!visible)}>
+        {visible ? <EyeOff /> : <Eye />}
+      </button>
     </div>
   );
-};
+}
+
+export function AuthScreen({ localExpenseCount, onLogin, onRegister, busy, submit }: AuthScreenProps) {
+  const [register, setRegister] = useState(false);
+  const [username, setUsername] = useState('');
+  const [sync, setSync] = useState(true);
+  const [error, setError] = useState('');
+
+  async function authenticate(form: HTMLFormElement) {
+    if (busy) return;
+    const name = username.trim();
+    const fields = new FormData(form);
+    const password = String(fields.get('password') ?? '');
+    if (!name || !password) return setError('请输入用户名和密码');
+    if (register) {
+      const check = validateProfileChange({ username: name, password });
+      if ('error' in check) return setError(check.error);
+      if (password.length < 6) return setError('密码至少需要 6 位');
+      if (password !== fields.get('confirm')) return setError('两次输入的密码不一致');
+    }
+    setError('');
+    const upload = register && localExpenseCount > 0 && sync;
+    try {
+      if (register) {
+        await submit(() => onRegister(name, password, upload), upload ? '已同步本机账单' : '注册成功');
+      } else {
+        await submit(() => onLogin(name, password, false));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '操作失败，请稍后重试');
+    }
+  }
+
+  return (
+    <form onSubmit={event => { event.preventDefault(); void authenticate(event.currentTarget); }}
+      onInput={() => setError('')} aria-busy={busy}>
+      <header className="settings-welcome">
+        <h2>{register ? '创建账号' : '欢迎回来'}</h2>
+        <p>{register ? '注册后，可以邀请搭档一起记账。' : '登录后，在所有设备上同步账单。'}</p>
+      </header>
+      <fieldset disabled={busy} className="settings-group settings-fields" key={String(register)}>
+        <label className="settings-row">用户名
+          <input name="username" autoComplete="username" maxLength={32} spellCheck={false} autoCapitalize="none"
+            value={username} onChange={e => setUsername(e.target.value)} enterKeyHint="next"
+            placeholder={register ? '2–32 位字符' : '请输入用户名'} />
+        </label>
+        <PasswordRow label="密码" name="password" id="settings-password"
+          autoComplete={register ? 'new-password' : 'current-password'} enterKeyHint={register ? 'next' : 'go'}
+          placeholder={register ? '至少 6 位' : '请输入密码'} />
+        {register && <PasswordRow label="确认密码" name="confirm" id="settings-confirm"
+          autoComplete="new-password" placeholder="再次输入密码" enterKeyHint="go" />}
+        {register && localExpenseCount > 0 && (
+          <button type="button" role="switch" aria-checked={sync} className="settings-row"
+            onClick={() => setSync(!sync)}>
+            <span className="settings-grow">同步本机的 {localExpenseCount} 笔账单</span>
+            <span className="settings-switch" />
+          </button>
+        )}
+      </fieldset>
+      {error && <p role="alert" className="settings-note">{error}</p>}
+      <button className="settings-wide settings-primary" type="submit" disabled={busy}>
+        {busy ? (register ? '正在注册…' : '正在登录…') : register ? '注册' : '登录'}
+      </button>
+      <button type="button" className="settings-alt" disabled={busy}
+        onClick={() => { setRegister(!register); setError(''); }}>
+        {register ? '已有账号？' : '还没有账号？'}<strong>{register ? '登录' : '注册'}</strong>
+      </button>
+    </form>
+  );
+}

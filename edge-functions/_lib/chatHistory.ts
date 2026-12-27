@@ -44,7 +44,7 @@ const readPage = authorizePair + `
   end
   local rows = {}
   if start < finish then rows = redis.call('LRANGE', KEYS[4], start, finish - 1) end
-  return {'ok', me.username, partner.username, seen, start, finish, total, previous, rows}
+  return {'ok', me.username, partner.username, seen, start, finish, total, previous, rows, me.nickname or '', partner.nickname or ''}
 `;
 
 function integer(value: string | null) {
@@ -75,15 +75,15 @@ export async function readChatPage(cfg: UpstashConfig, request: Request, query: 
   }
   const { before, after, readAt } = params;
   const room = chatRoomKey(uid, pid);
-  const [status, username, partnerName, lastReadAt, start, end, total, previous, rows] =
-    await redisCmd<[string, string, string, number, number, number, number, string, string[]]>(
+  const [status, username, partnerName, lastReadAt, start, end, total, previous, rows, nickname, partnerNickname] =
+    await redisCmd<[string, string, string, number, number, number, number, string, string[], string, string]>(
       cfg, 'EVAL', readPage, 5, sessionKey(lookup.tokenHash), userKeyById(uid), userKeyById(pid),
       room, chatReadKey(uid, pid), uid, pid, CHAT_PAGE_SIZE,
       before ?? '', after ?? '', readAt ?? '', readAt === undefined ? '' : new Date(readAt).toISOString(),
     );
   if (status === 'unauthorized') return jsonResponse({ error: '请先登录' }, 401);
   if (status !== 'ok') return jsonResponse({ error: '请先绑定双人共享账号' }, 400);
-  const partner = { id: pid, username: partnerName };
+  const partner = { id: pid, username: partnerName, ...(partnerNickname ? { nickname: partnerNickname } : {}) };
   const page: ChatCursor = {
     before: start > 0 ? start : null,
     after: end,
@@ -91,7 +91,7 @@ export async function readChatPage(cfg: UpstashConfig, request: Request, query: 
     moreUnread: readAt !== undefined && start > 0 && Date.parse(previous) > Math.max(lastReadAt, readAt),
   };
   return jsonResponse({
-    messages: decodeChatMessages(rows, { id: uid, username }, partner, start),
+    messages: decodeChatMessages(rows, { id: uid, username, nickname }, partner, start),
     partner, page, lastReadAt, canPreviewDigest: canPreviewDaily(request, username, partnerName),
   }, 200);
 }

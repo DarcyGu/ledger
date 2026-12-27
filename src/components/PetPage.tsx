@@ -124,6 +124,8 @@ export const PetPage: React.FC<PetPageProps> = ({
   onUpdatePet,
   onGoToDate,
 }) => {
+  const partnerName = partner.nickname || partner.username;
+  const petName = pet?.name ?? '暹罗';
   const rules = usePetConfig(studio?.config);
   const { catalog, feedGainExp: FEED_GAIN_EXP, feedCostCoins: FEED_COST_COINS,
     maxPetNameLength: MAX_PET_NAME_LENGTH, minDailyBudgetCny: MIN_DAILY_BUDGET_CNY,
@@ -266,7 +268,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     if (!sheet) opener.current = document.activeElement as HTMLElement | null;
     setFormError('');
     clearToast();
-    if (next === 'adopt' || next === 'rename') setName(pet?.name ?? '');
+    if (next === 'adopt' || next === 'rename') setName(petName);
     if (next === 'budget' || next === 'firstBudget' || next === 'adopt') {
       setBudget(partnerBudget?.toString() ?? '');
     }
@@ -321,7 +323,7 @@ export const PetPage: React.FC<PetPageProps> = ({
         showSuccess(`欢迎「${nickname}」回家`);
       } else {
         await onSetPartnerBudget(amount);
-        showSuccess(`已为 ${partner.username} 设定每日预算 ¥${amount}`);
+        showSuccess(`已为 ${partnerName} 设定每日预算 ¥${amount}`);
       }
       if (sheet !== 'budget') setHappyPulseKey(k => k + 1);
       closeSheet();
@@ -477,11 +479,11 @@ export const PetPage: React.FC<PetPageProps> = ({
             </button>
           ) : (
             <div className="pet-title">
-              <h1 className="pet-name truncate">{loading ? '正在回家…' : pet?.name ?? '海豹重点色暹罗猫'}</h1>
-              {!loading && <span className="w-full truncate text-sm">与{partner.username}共同养育</span>}
+              <h1 className="pet-name truncate">{loading ? '正在回家…' : petName}</h1>
+              {!loading && <span className="w-full truncate text-sm">与{partnerName}共同养育</span>}
             </div>
           ))}
-          <SiameseCatScene petName={pet?.name} items={sceneItems}
+          <SiameseCatScene petName={petName} items={sceneItems}
             placements={rules.placements} interactive={!loading} externalHappyKey={happyPulseKey} onPet={handleTouch} />
           {!shopOpen && (ready ? (
             <div className="pet-controls">
@@ -489,8 +491,8 @@ export const PetPage: React.FC<PetPageProps> = ({
                 onClick={() => openSheet('history')} aria-label={sheetTitles.history}>
                 <span className="truncate">
                   {latest
-                    ? `${latest.actorId === myUserId ? '我' : latest.actorName}${shortAction(latest.summary)}`
-                    : `与${partner.username}共同养育`}
+                    ? `${latest.actorId === myUserId ? '我' : latest.actorId === partner.id ? partnerName : latest.actorName}${shortAction(latest.summary)}`
+                    : `与${partnerName}共同养育`}
                 </span>
                 <CoinChange amount={latest?.coinDelta} bonus={latest?.taskBonus} />
                 {latest && <span className="pet-when">{formatRelativeActionTime(latest.createdAt)}</span>}
@@ -546,7 +548,7 @@ export const PetPage: React.FC<PetPageProps> = ({
               {sheet !== 'rename' && (
                 <>
                   <label className="pet-field">
-                    为 {partner.username} 设定每日预算（元）
+                    为 {partnerName} 设定每日预算（元）
                     <input type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" readOnly={busy}
                       placeholder={`输入 ${MIN_DAILY_BUDGET_CNY}–${MAX_DAILY_BUDGET_CNY} 之间的整数`}
                       value={budget} onChange={e => setBudget(e.target.value)} />
@@ -582,14 +584,14 @@ export const PetPage: React.FC<PetPageProps> = ({
           )}
           {sheet === 'history' && (
             <>
-              <p className="pet-caption">与{partner.username}共同养育 · 最近 {actionHistory.length} 条动态</p>
+              <p className="pet-caption">与{partnerName}共同养育 · 最近 {actionHistory.length} 条动态</p>
               {['今天', '昨天', '更早'].map(label => {
                 const entries = actionHistory.filter(a => historyGroup(a.createdAt, todayKey, yesterdayKey) === label);
                 return entries.length > 0 && <section key={label} className="pet-history">
                   <h3>{label}</h3>
                   <ol>{entries.map((entry, index) => (
                     <li key={entry.createdAt + index}>
-                      <p>{entry.actorId === myUserId ? '我' : entry.actorName}{entry.summary.replace(/^将 (.+) 的每日预算设为/, '将$1的每日预算设为')}</p>
+                      <p>{entry.actorId === myUserId ? '我' : entry.actorId === partner.id ? partnerName : entry.actorName}{entry.summary.replace(/^将 (.+) 的每日预算设为/, '将$1的每日预算设为')}</p>
                       <CoinChange amount={entry.coinDelta} bonus={entry.taskBonus} />
                       <time className="pet-caption" dateTime={entry.createdAt}>{formatRelativeActionTime(entry.createdAt)}</time>
                     </li>
@@ -647,10 +649,10 @@ export const PetPage: React.FC<PetPageProps> = ({
                   <strong>{ledgerPending && !lastClaimForYesterday ? '—' : lastClaimForYesterday?.coins ?? (canClaim ? potentialClaimCoins : 0)} 金币</strong></div>
               </div>
               <div className="pet-group">
-                <div className="pet-row"><span>{partner.username} 为我设的每日预算</span><span>{myBudget === null ? '待设定' : `¥${myBudget}`}</span></div>
+                <div className="pet-row"><span>{partnerName} 为我设的每日预算</span><span>{myBudget === null ? '待设定' : `¥${myBudget}`}</span></div>
                 <div className="pet-row"><span>我今日已花</span><span>{ledgerPending ? '—' : formatCurrency(todaySpentCny)}</span></div>
                 <button type="button" className="pet-row w-full" onClick={() => openSheet('budget')}>
-                  <span>我给 {partner.username} 的每日预算</span>
+                  <span>我给 {partnerName} 的每日预算</span>
                   <span className="pet-link">¥{partnerBudget} <Pencil size={15} /></span>
                 </button>
               </div>
@@ -660,7 +662,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                 </button>
               ) : (
                 <p className="pet-caption text-center">{claimedYesterday ? '今天已领取昨日结余' : ledgerPending ? '账单同步中…' : myBudget === null
-                  ? `等待 ${partner.username} 为你设定每日预算` : '昨日结余不足 1 元，暂无可领取的金币'}</p>
+                  ? `等待 ${partnerName} 为你设定每日预算` : '昨日结余不足 1 元，暂无可领取的金币'}</p>
               )}
             </>
           )}

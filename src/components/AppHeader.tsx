@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart3, CalendarDays, List } from 'lucide-react';
-import { IosUserIcon } from './IosIcons';
+import { GuestIcon, InitialAvatar } from './IosIcons';
 
 export type AppActivePage = 'calendar' | 'list' | 'statistics' | 'pet' | 'chat';
 
@@ -9,6 +9,7 @@ interface AppHeaderProps {
   ledgerPending: boolean;
   verifying: boolean;
   syncing: boolean;
+  accountName?: string;
   showPetEntry: boolean;
   avatarUrl?: string | null;
   onSelectPage: (page: AppActivePage) => void;
@@ -52,6 +53,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   ledgerPending,
   verifying,
   syncing,
+  accountName,
   showPetEntry,
   avatarUrl,
   onSelectPage,
@@ -129,9 +131,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                   alt="用户头像"
                   className="w-8 h-8 rounded-full object-cover ring-2 ring-[#fbfbfa] shadow-xs"
                 />
-              ) : (
-                <IosUserIcon className="w-8 h-8 text-slate-400" />
-              )}
+              ) : accountName ? <InitialAvatar name={accountName} /> : <GuestIcon />}
             </button>
             {syncing && <SyncIndicator />}
           </div>

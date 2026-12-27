@@ -1,3 +1,4 @@
+import { publicProfile } from '../../../src/types/profile.ts';
 import {
   buildSetSessionCookie,
   createUpstashSession,
@@ -47,11 +48,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     recordVerifiedVisit(context, cfg, created.user.id);
     return jsonResponse(
       {
-        user: {
-          id: created.user.id,
-          username: created.user.username,
-          avatar: created.user.avatar ?? null,
-        },
+        user: publicProfile(created.user),
         partner: null,
       },
       201,

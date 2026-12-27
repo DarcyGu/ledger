@@ -1,3 +1,4 @@
+import { publicProfile, type ProfileChange, type PublicProfile } from '../src/types/profile.ts';
 import crypto from 'node:crypto';
 import type { ChatQuote, ChatSharePayload } from '../src/types/expense.ts';
 import { makeChatQuote } from '../src/utils/chatQuote.ts';
@@ -25,6 +26,7 @@ import {
 export type DbBackendMode = 'cloudbase-pg-api' | 'cloudbase-postgresql' | 'memory';
 
 export interface StoredUser {
+  nickname?: string;
   id: string;
   username: string;
   normalizedUsername: string;
@@ -40,11 +42,7 @@ export interface SessionRecord {
   expiresAt: Date;
 }
 
-export interface PartnerInfo {
-  id: string;
-  username: string;
-  avatar?: string | null;
-}
+export type PartnerInfo = PublicProfile;
 
 export type ExpenseCurrency = 'CNY' | 'AUD';
 
@@ -70,6 +68,7 @@ export interface LedgerDatabase {
   }): Promise<boolean>;
   findUserByNormalizedUsername(normalizedUsername: string): Promise<StoredUser | null>;
   findUserById(userId: string): Promise<StoredUser | null>;
+  updateUserProfile?(userId: string, change: ProfileChange): Promise<StoredUser | null>;
   updateUserAvatar(userId: string, avatar: string | null): Promise<StoredUser | null>;
   createSession(params: {
     tokenHash: string;
@@ -318,6 +317,26 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     return this.usersById.get(userId) ?? null;
   }
 
+  async updateUserProfile(id: string, change: ProfileChange) {
+    const user = this.usersById.get(id);
+    if (!user) return null;
+    if ('username' in change) {
+      const normalized = change.username.toLowerCase();
+      if (this.users.has(normalized) && this.users.get(normalized)?.id !== id) return null;
+      this.users.delete(user.normalizedUsername);
+      user.nickname ??= user.username;
+      user.username = change.username;
+      user.normalizedUsername = normalized;
+      this.users.set(normalized, user);
+    } else {
+      user.nickname = change.nickname;
+    }
+    for (const session of this.sessions.values()) {
+      if (session.userId === id) session.username = user.nickname;
+    }
+    return user;
+  }
+
   async updateUserAvatar(
     userId: string,
     avatar: string | null,
@@ -369,11 +388,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     if (!user?.partnerId) return null;
     const partner = this.usersById.get(user.partnerId);
     if (!partner) return null;
-    return {
-      id: partner.id,
-      username: partner.username,
-      avatar: partner.avatar ?? null,
-    };
+    return publicProfile(partner);
   }
 
   async createPairCode(user: {
@@ -435,11 +450,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     this.pairCodes.delete(code);
     return {
       ok: true,
-      partner: {
-        id: creator.id,
-        username: creator.username,
-        avatar: creator.avatar ?? null,
-      },
+      partner: publicProfile(creator),
     };
   }
 
@@ -475,7 +486,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       ? (this.expenses.get(partner.id) ?? []).map((item) => ({
           ...item,
           userId: partner.id,
-          ownerName: partner.username,
+          ownerName: partner.nickname || partner.username,
           isMine: false,
         }))
       : [];
@@ -533,7 +544,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
       amount: params.amount,
       currency,
       userId: params.userId,
-      ownerName: user?.username,
+      ownerName: user?.nickname || user?.username,
       isMine: true,
     };
     list.push({
@@ -574,7 +585,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     return {
       ...updatedBase,
       userId: params.userId,
-      ownerName: user?.username,
+      ownerName: user?.nickname || user?.username,
       isMine: true,
     };
   }
@@ -588,7 +599,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     return {
       ...deleted,
       userId,
-      ownerName: user?.username,
+      ownerName: user?.nickname || user?.username,
       isMine: true,
     };
   }
@@ -625,7 +636,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
         return {
           id: msg.id,
           senderId: msg.senderId,
-          senderName: isMine ? user.username : partner.username,
+          senderName: isMine ? user.username : partner.nickname || partner.username,
           senderAvatar: query ? null : isMine ? (meRecord?.avatar ?? null) : (partner.avatar ?? null),
           isMine,
           text: msg.text,
@@ -651,7 +662,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     const source = params.quoteId && list.find(m => m.id === params.quoteId);
     if (params.quoteId && !source) throw new Error('找不到引用的消息');
     const quote = source ? makeChatQuote({
-      ...source, senderName: this.usersById.get(source.senderId)?.username ?? '',
+      ...source, senderName: this.usersById.get(source.senderId)?.nickname ?? this.usersById.get(source.senderId)?.username ?? '',
       isMine: source.senderId === params.senderId,
     }) : undefined;
     const nowMs = Date.now();
@@ -672,7 +683,7 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
     return {
       id: entry.id,
       senderId: entry.senderId,
-      senderName: sender?.username ?? '',
+      senderName: sender?.nickname ?? sender?.username ?? '',
       senderAvatar: sender?.avatar ?? null,
       isMine: true,
       text: entry.text,
