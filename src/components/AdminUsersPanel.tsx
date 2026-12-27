@@ -379,7 +379,7 @@ export const AdminUsersPanel: React.FC<AdminUsersPanelProps> = ({
                       className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap ${
                         bothOn
                           ? 'border-[#2b2b3a] text-slate-300 hover:text-white'
-                          : 'border-transparent bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                          : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
                       }`}
                     >
                       {bothOn ? '整对关闭日报' : '整对开启日报'}
