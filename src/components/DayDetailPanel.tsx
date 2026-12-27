@@ -276,7 +276,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
             }
           }}
           aria-label={`编辑 ${expense.title || '未命名'}，${isAud ? 'A$' : '¥'}${expense.amount.toFixed(2)}`}
-          className="relative z-10 bg-[#fbfbfa] touch-pan-y cursor-pointer active:bg-slate-100/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"
+          className="relative z-10 bg-[#fbfbfa] touch-pan-y cursor-pointer active:bg-slate-100/70 transition-colors"
         >
           <div className="px-4 py-2.5">
             {/* Line 1: Name + Amount + Three-dot Menu Trigger (All Midline-Aligned) */}
@@ -307,7 +307,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
                   }}
                   aria-label={`更多操作 ${expense.title || `第 ${index + 1} 项`}`}
                   aria-expanded={isMenuOpen}
-                  className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-slate-700"
                 >
                   <MoreHorizontal className="w-4 h-4" />
                 </button>
@@ -406,7 +406,7 @@ const ReadOnlyRow: React.FC<{
               type="button"
               onClick={() => onShareRow(expense)}
               aria-label={`转发 ${expense.title || `第 ${index + 1} 项`} 到聊天`}
-              className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+              className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-emerald-600"
             >
               <Forward className="w-4 h-4" />
             </button>

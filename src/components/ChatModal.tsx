@@ -1726,7 +1726,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                         onMouseDown={e => e.preventDefault()}
                         onClick={jump}
                         aria-label={`${above ? '上方' : '下方'}有 ${count} 条新消息，跳到第一条`}
-                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 min-h-9 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
+                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 min-h-9 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-transparent shadow-xl backdrop-blur-md"
                       >
                         <span>{count} 条新消息</span>
                         <Icon className="w-3.5 h-3.5 text-emerald-400" />

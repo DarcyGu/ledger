@@ -11,7 +11,6 @@
 .stats-page button { cursor: pointer; transition: background-color .16s, color .16s; }
 .stats-page button:disabled { cursor: default; opacity: .35; }
 .stats-page button:active:not(:disabled) { opacity: .65; }
-.stats-page button:focus-visible { outline: 2px solid #00b782; outline-offset: 2px; }
 .stats-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .stats-page h1 { font-size: 23px; font-weight: 700; letter-spacing: -.04em; }
 .stats-page h2 { font-size: 16px; font-weight: 650; }
@@ -162,6 +161,7 @@
 .stats-sheet-inner { display: flex; flex-direction: column; max-height: 90dvh; }
 .stats-sheet header { position: relative; flex: none; padding: 20px 54px 15px; text-align: center; }
 .stats-sheet header button { position: absolute; right: 16px; top: 14px; display: grid; place-items: center; border-radius: 50%; width: 34px; height: 34px; background: #edf0f3; color: #607083; }
+.stats-sheet header button:focus-visible { outline: none; background: #d5dbe3; }
 .stats-sheet-body { padding: 4px 20px var(--safe-bottom-compact); overflow-y: auto; overscroll-behavior: contain; }
 .stats-detail-total { background: #e3f5ee; color: var(--stats-green); padding: 14px; border-radius: 14px; margin-bottom: 10px; }
 .stats-detail-row { padding-block: 13px; gap: 12px; font-size: 15px; }
