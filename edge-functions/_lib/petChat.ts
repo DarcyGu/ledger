@@ -1,3 +1,4 @@
+import { writeBills } from './ledgerMonths.ts';
 import { makeChatQuote } from '../../src/utils/chatQuote.ts';
 import type { ChatQuote } from '../../src/types/expense.ts';
 import { assetKey, chatStore, modelMedia, stickersKey, validMediaId, type StoredAsset } from './chatMedia.ts';
@@ -106,7 +107,7 @@ export async function getPetReply(cfg: UpstashConfig, request: Request, query: U
 
 // The room session is extended by human messages only. The same Redis
 // transaction stores the message, optional expense, receipt and retry token.
-const send = authorizeRoom + queueChatPush + `
+const send = authorizeRoom + queueChatPush + writeBills + `
   local prior = redis.call('GET', KEYS[8])
   if prior then return {'replay', prior} end
   if room ~= '' and cjson.decode(room).name ~= ARGV[3] then return {'changed'} end
@@ -163,7 +164,7 @@ const send = authorizeRoom + queueChatPush + `
   if data.bookingReceipt then
     if data.expenses then
       local date = data.expenses[1].date
-      local fields = {}
+      local fields, deletes = {}, {}
       for _, expense in ipairs(data.expenses) do
         table.insert(fields, expense.id)
         table.insert(fields, cjson.encode(expense))
@@ -172,11 +173,11 @@ const send = authorizeRoom + queueChatPush + `
         if string.find(raw, date, 1, true) then
           local ok, entry = pcall(cjson.decode, raw)
           if ok and entry.date == date and entry.title == '无消费' and entry.amount == 0 then
-            redis.call('HDEL', KEYS[9], entry.id)
+            table.insert(deletes, entry.id)
           end
         end
       end
-      redis.call('HSET', KEYS[9], unpack(fields))
+      writeBills(KEYS[9], fields, deletes, item.id)
       res.expenses = data.expenses
     end
     res.reply = data.bookingReceipt

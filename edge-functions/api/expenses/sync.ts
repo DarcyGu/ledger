@@ -42,7 +42,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
     }
 
     const { syncedCount } = await syncUpstashLocalExpenses(cfg, auth.user, obj.expenses);
-    const { expenses, partner } = await listExpensesWithPartner(cfg, auth.user);
+    const { expenses, partner, page } = await listExpensesWithPartner(cfg, auth.user, context);
     if (syncedCount > 0) {
       broadcastSupabaseEventsInBackground(context, {
         userId: auth.user.id,
@@ -52,7 +52,7 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
         reason: 'expense:sync',
       });
     }
-    return jsonResponse({ syncedCount, expenses, partner }, 200);
+    return jsonResponse({ syncedCount, expenses, partner, page }, 200);
   } catch (err) {
     console.error('[Edge Expenses Sync] Error:', err);
     const msg = err instanceof Error ? err.message : '同步本地账单失败，请稍后重试';

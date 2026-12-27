@@ -50,6 +50,7 @@ interface PetPageProps {
   onTask: (input: PetTaskInput) => Promise<number>;
   todayExpenseId?: string;
   syncingTask?: boolean;
+  ledgerPending?: boolean;
   onSetPartnerBudget: (dailyBudget: number) => Promise<void>;
   onUpdatePet: (payload: { name?: string; itemId?: string; equip?: boolean; expectedPrice?: number }) => Promise<void>;
   onGoToDate: (dateKey: string) => void;
@@ -118,6 +119,7 @@ export const PetPage: React.FC<PetPageProps> = ({
   onTask,
   todayExpenseId,
   syncingTask,
+  ledgerPending = false,
   onSetPartnerBudget,
   onUpdatePet,
   onGoToDate,
@@ -327,8 +329,8 @@ export const PetPage: React.FC<PetPageProps> = ({
   }
 
   const loading = !pet && isLoading;
-  const canClaim = myBudget !== null && !claimedYesterday && hasYesterdayRecord && potentialClaimCoins > 0;
-  const needsRecord = myBudget !== null && !claimedYesterday && !hasYesterdayRecord;
+  const canClaim = !ledgerPending && myBudget !== null && !claimedYesterday && hasYesterdayRecord && potentialClaimCoins > 0;
+  const needsRecord = !ledgerPending && myBudget !== null && !claimedYesterday && !hasYesterdayRecord;
   const busy = busyAction !== null;
   const { level, stageLabel, expInLevel, expForNextLevel } = levelInfo;
   const remainingFeeds = Math.ceil((expForNextLevel - expInLevel) / FEED_GAIN_EXP);
@@ -606,14 +608,14 @@ export const PetPage: React.FC<PetPageProps> = ({
                 <div>
                   {DAILY_TASKS.map(id => {
                     const label = { touch: '摸摸' + pet.name, feed: '喂一次小鱼干', record: '记账或无消费打卡' }[id];
-                    const cta = { touch: '去摸摸', feed: '去投喂', record: syncingTask ? '同步中' : todayExpenseId ? '重试' : '去记账' }[id];
+                    const cta = { touch: '去摸摸', feed: '去投喂', record: syncingTask || ledgerPending ? '同步中' : todayExpenseId ? '重试' : '去记账' }[id];
                     const claimed = tasks[id] === 'claimed';
                     const done = tasks[id] === 'done';
                     return <div key={id} className="pet-row pet-task">
                       <span className="flex-1 truncate">{label}</span>
                       <CoinChange amount={TASK_REWARDS[id]} />
                       <button type="button" className="pet-task-action" data-ready={done}
-                        disabled={busy || claimed || (id === 'record' && syncingTask)} onClick={() => performTask(id)}>
+                        disabled={busy || claimed || (id === 'record' && !done && (syncingTask || ledgerPending))} onClick={() => performTask(id)}>
                         {claimed ? '已领取' : done ? '领取' : cta}
                       </button>
                     </div>;
@@ -623,8 +625,8 @@ export const PetPage: React.FC<PetPageProps> = ({
                   <span className="flex-1">昨日结算</span>
                   <CoinChange amount={canClaim ? potentialClaimCoins : lastClaimForYesterday?.coins} />
                   <button type="button" className="pet-task-action" data-ready={canClaim}
-                    disabled={busy || claimedYesterday} onClick={() => performTask('yesterday')}>
-                    {claimedYesterday ? '已领取' : needsRecord ? '去补记' : canClaim ? '领取' : '看预算'}
+                    disabled={busy || claimedYesterday || ledgerPending} onClick={() => performTask('yesterday')}>
+                    {claimedYesterday ? '已领取' : ledgerPending ? '同步中' : needsRecord ? '去补记' : canClaim ? '领取' : '看预算'}
                   </button>
                 </div>
                 <p className="pet-caption">当地时间零点刷新，奖励各自领取，金币共享。</p>
@@ -640,13 +642,13 @@ export const PetPage: React.FC<PetPageProps> = ({
               <div className="pet-group">
                 <div className="pet-row"><span>昨日预算 · {formatChineseShortDate(yesterdayKey)}</span>
                   <span>{myBudget === null && !lastClaimForYesterday ? '待设定' : `¥${lastClaimForYesterday?.budget ?? myBudget}`}</span></div>
-                <div className="pet-row"><span>昨日消费</span><span>{lastClaimForYesterday || hasYesterdayRecord ? formatCurrency(lastClaimForYesterday?.spent ?? yesterdaySpentCny) : '暂无记录'}</span></div>
+                <div className="pet-row"><span>昨日消费</span><span>{ledgerPending && !lastClaimForYesterday ? '—' : lastClaimForYesterday || hasYesterdayRecord ? formatCurrency(lastClaimForYesterday?.spent ?? yesterdaySpentCny) : '暂无记录'}</span></div>
                 <div className="pet-row"><span>{claimedYesterday ? '昨日已结算' : '可领取'}</span>
-                  <strong>{lastClaimForYesterday?.coins ?? (canClaim ? potentialClaimCoins : 0)} 金币</strong></div>
+                  <strong>{ledgerPending && !lastClaimForYesterday ? '—' : lastClaimForYesterday?.coins ?? (canClaim ? potentialClaimCoins : 0)} 金币</strong></div>
               </div>
               <div className="pet-group">
                 <div className="pet-row"><span>{partner.username} 为我设的每日预算</span><span>{myBudget === null ? '待设定' : `¥${myBudget}`}</span></div>
-                <div className="pet-row"><span>我今日已花</span><span>{formatCurrency(todaySpentCny)}</span></div>
+                <div className="pet-row"><span>我今日已花</span><span>{ledgerPending ? '—' : formatCurrency(todaySpentCny)}</span></div>
                 <button type="button" className="pet-row w-full" onClick={() => openSheet('budget')}>
                   <span>我给 {partner.username} 的每日预算</span>
                   <span className="pet-link">¥{partnerBudget} <Pencil size={15} /></span>
@@ -657,7 +659,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                   {busy ? '处理中…' : needsRecord ? '昨日无记录，去补记' : `领取昨日 ${potentialClaimCoins} 金币`}
                 </button>
               ) : (
-                <p className="pet-caption text-center">{claimedYesterday ? '今天已领取昨日结余' : myBudget === null
+                <p className="pet-caption text-center">{claimedYesterday ? '今天已领取昨日结余' : ledgerPending ? '账单同步中…' : myBudget === null
                   ? `等待 ${partner.username} 为你设定每日预算` : '昨日结余不足 1 元，暂无可领取的金币'}</p>
               )}
             </>

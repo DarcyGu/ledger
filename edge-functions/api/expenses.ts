@@ -26,8 +26,8 @@ export async function onRequestGet(context: EdgeRequestContext): Promise<Respons
       return jsonResponse({ error: '请先登录' }, 401);
     }
 
-    const { expenses, partner } = await listExpensesWithPartner(cfg, auth.user);
-    return jsonResponse({ expenses, partner }, 200);
+    const { expenses, partner, page } = await listExpensesWithPartner(cfg, auth.user, context);
+    return jsonResponse({ expenses, partner, page }, 200);
   } catch (err) {
     console.error('[Edge Expenses GET] Error:', err);
     return jsonResponse({ error: '读取账单失败，请稍后重试' }, 500);

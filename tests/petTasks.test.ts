@@ -1,3 +1,4 @@
+import { expenseMutation } from '../edge-functions/_lib/ledgerMonths.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
@@ -129,7 +130,7 @@ test('Redis verifies own expense and atomically appends one receipt per reward o
   const record = { ...clock(), op: 'record', expenseId: 'day' };
   assert.equal((await petRequest('tasks', record)).status, 400);
   assert.equal((await petRequest('tasks', { ...record, expenseId: 'old' })).status, 400);
-  db('HSET', expensesHashKey(a.id), 'day', bill);
+  db(...expenseMutation(expensesHashKey(a.id), ['day', bill]));
   assert.ok((await petRequest('tasks', record)).ok);
   assert.ok((await petRequest('tasks', { op: 'touch', ...clock() })).ok);
   assert.ok((await petRequest('feed', clock())).ok);

@@ -1,3 +1,4 @@
+import { indexKeys } from './ledgerMonths.ts';
 import {
   expensesHashKey,
   getUserById,
@@ -365,7 +366,7 @@ export async function deleteAdminUser(
     ['DEL', lastVerifiedKey(user.id)],
   ];
   if (deleteExpenses) {
-    commands.push(['DEL', expensesHashKey(user.id)]);
+    commands.push(['DEL', expensesHashKey(user.id), ...indexKeys(expensesHashKey(user.id))]);
   }
   await redisPipeline(cfg, commands);
   return { ok: true, revokedSessions };
