@@ -1814,6 +1814,7 @@ export default function App({ onInitialReady }: AppProps) {
               selectedDateKey ? (
                 <DayDetailPanel
                   ledgerPending={ledgerPending}
+                  sync={writes.sync}
                   dateKey={selectedDateKey}
                   todayKey={todayKey}
                   expenses={filteredExpenses}
@@ -1897,7 +1898,7 @@ export default function App({ onInitialReady }: AppProps) {
         <BottomToast message={`已保存「${savedNotice.title || '未命名'}」`} truncate />
       )}
       {cloudNotice}
-      {(writes.problem || writes.volatile) && (
+      {(writes.problem?.message || writes.volatile) && (
         <ToastSlot>
           <div role="alert" className="flex max-w-full items-center gap-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 px-4 py-2 text-xs text-slate-900 shadow-xl">
             <span>{writes.volatile ? '本机存储不可用，同步前请勿关闭页面' : writes.problem?.message}</span>
