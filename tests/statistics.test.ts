@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Expense } from '../src/types/expense.ts';
 import {
-  comparisonRange, daysInRange, getStatistics, groupByTitle, makeTrend, periodRange, stepPeriod, type Period,
+  comparisonRange, coverageDates, daysInRange, getStatistics, groupByTitle, makeTrend, periodRange, stepPeriod, type Period,
 } from '../src/utils/statistics.ts';
 
 const month = { mode: 'month' } as const;
@@ -55,10 +55,35 @@ test('AUD rounds per item, preserve the original amount, separate people, no-spe
   assert.equal(mine.noSpendDays, 2);
   assert.equal(both.noSpendDays, 1);
   assert.equal(both.spendingDays, 2);
+  assert.deepEqual(both.coverage, { both: 2, one: 2, neither: 11 });
+  assert.deepEqual(coverageDates(both, 'both', 40), ['2026-03-02', '2026-03-01']);
+  assert.deepEqual(coverageDates(both, 'one', 40), [today, '2026-03-03']);
+  assert.deepEqual(coverageDates(both, 'neither', 2), ['2026-03-14', '2026-03-13']);
   assert.equal(both.rows.length, 3);
   assert.equal(both.rows.find(r => r.item.id === 'a')?.item.amount, 5.57);
   assert.deepEqual(both.peak, [today, 10089]);
   assert.equal(groupByTitle(both.rows).find(g => g.name === '咖啡')?.rows.length, 2);
+});
+
+test('28 spending days can still include six days where only one partner recorded', () => {
+  const expenses: Expense[] = [];
+  for (let d = 1; d <= 28; d++) {
+    const date = '2026-12-' + String(d).padStart(2, '0');
+    const row = { date, title: '午饭', amount: 10, isMine: d % 2 === 0 };
+    expenses.push({ ...row, id: date }, { ...row, id: date + 'b' });
+    if (![2, 3, 12, 13, 22, 23].includes(d)) {
+      expenses.push({ ...row, id: date + 'c', isMine: !row.isMine, title: '无消费', amount: 0 });
+    }
+  }
+  const stats = getStatistics(expenses, 'both', month, '2026-12-28', 4.7);
+  assert.deepEqual(stats.coverage, { both: 22, one: 6, neither: 0 });
+  assert.equal(stats.total, 56000);
+  assert.equal(stats.spendingDays, 28);
+  assert.equal(stats.noSpendDays, 0);
+  assert.equal(stats.recorded.get('2026-12-22'), 'mine');
+  assert.equal(stats.recorded.get('2026-12-23'), 'partner');
+  assert.deepEqual(coverageDates(stats, 'one', 2), ['2026-12-23', '2026-12-22']);
+  assert.deepEqual(coverageDates(stats, 'neither', 40), []);
 });
 
 test('custom ranges include both bounds and compare to the preceding equal-length span', () => {
