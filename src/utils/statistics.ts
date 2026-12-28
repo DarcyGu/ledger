@@ -4,6 +4,7 @@ import { addDaysToKey, formatDateKey, parseDateKey } from './date';
 import { isNoSpendExpense } from './streak';
 
 export type StatisticsOwner = OwnerFilter | 'both';
+export type Coverage = 'both' | 'one' | 'neither';
 export type DateRange = { start: string; end: string };
 export type Period =
   | { mode: 'week' | 'month' | 'year'; anchor?: string }
@@ -98,7 +99,7 @@ export function getStatistics(
   let previousRecorded = false;
   const rows: StatRow[] = [];
   const daily = new Map<string, number>();
-  const zeroDays = new Map<string, Set<boolean>>();
+  const recorded = new Map<string, StatisticsOwner>();
   for (const item of expenses) {
     const myExpense = item.isMine !== false;
     if (owner !== 'both' && (owner === 'mine') !== myExpense) continue;
@@ -112,24 +113,43 @@ export function getStatistics(
       }
       continue;
     }
-    if (isNoSpendExpense(item)) {
-      if (!zeroDays.has(date)) zeroDays.set(date, new Set());
-      zeroDays.get(date)!.add(myExpense);
-      continue;
-    }
+    const person = myExpense ? 'mine' : 'partner';
+    const prior = recorded.get(date);
+    recorded.set(date, prior && prior !== person ? 'both' : person);
+    if (isNoSpendExpense(item)) continue;
     total += cents;
     if (myExpense) mine += cents;
     daily.set(date, (daily.get(date) ?? 0) + cents);
     rows.push({ item, cents });
   }
-  const noSpendDays = [...zeroDays].filter(([date, people]) =>
-    !daily.has(date) && (owner !== 'both' || people.size === 2)).length;
+  let noSpendDays = 0;
+  let both = 0;
+  for (const [date, people] of recorded) {
+    if (people === 'both') both++;
+    if (!daily.has(date) && (owner !== 'both' || people === 'both')) noSpendDays++;
+  }
+  const coverage = { both, one: recorded.size - both, neither: days - recorded.size };
   rows.sort((a, b) => b.item.date.localeCompare(a.item.date));
   const peak = [...daily].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   return {
     range, previous, previousTotal, previousRecorded, days, total, mine, rows, peak,
-    spendingDays: daily.size, noSpendDays,
+    spendingDays: daily.size, noSpendDays, recorded, coverage,
   };
+}
+
+// Only enumerate absent dates when their detail sheet is opened. A custom
+// period may span many years even when hardly any expenses were recorded.
+export function coverageDates({ recorded, range }: ReturnType<typeof getStatistics>, group: Coverage, limit: number) {
+  if (group !== 'neither') {
+    return [...recorded.keys()].filter(date => (recorded.get(date) === 'both') === (group === 'both'))
+      .sort().reverse().slice(0, limit);
+  }
+  const dates: string[] = [];
+  for (let date = range.end; date >= range.start && dates.length < limit; date = addDaysToKey(date, -1)) {
+    if (!recorded.has(date)) dates.push(date);
+    if (date === range.start) break;
+  }
+  return dates;
 }
 
 export function makeTrend(range: DateRange, rows: StatRow[], mode: Period['mode']) {

@@ -37,6 +37,7 @@ import { SESSION_TTL_SECONDS, RENEW_BELOW_SECONDS } from './edge-functions/_lib/
 import { onRequestGet as edgeAuthMe } from './edge-functions/api/auth/me.ts';
 import { onRequestPost as edgeAuthLogout } from './edge-functions/api/auth/logout.ts';
 import { publicProfile, validateProfileChange } from './src/types/profile.ts';
+import { isExpenseWrite } from './src/types/expenseWrite.ts';
 import { onRequestPost as edgeAuthProfile } from './edge-functions/api/auth/profile.ts';
 import { onRequestPost as edgeAuthAvatar } from './edge-functions/api/auth/avatar.ts';
 import { onRequestPost as edgePairCreate } from './edge-functions/api/pair/create.ts';
@@ -1430,6 +1431,32 @@ async function startServer() {
       return;
     }
     try {
+      // Standalone development databases do not run the EdgeOne Redis script.
+      if (req.body?.write !== undefined) {
+        const op = req.body.write;
+        if (!isExpenseWrite(op)) return void res.status(400).json({ error: '账单内容无效' });
+        const userId = req.authUser!.id;
+        const rows = await db.listExpensesByUser(userId);
+        const prior = rows.find(row => row.id === op.id);
+        const replace = op.kind === 'create' ? rows.filter(row => op.replaceIds.includes(row.id)) : [];
+        if ((prior && prior.date !== op.date) || (op.kind === 'update' && !prior) ||
+            replace.some(row => row.date !== op.date || (op.kind === 'create' &&
+              !(op.item.title === '无消费' && op.item.amount === 0) &&
+              !(row.title === '无消费' && row.amount === 0)))) {
+          return void res.status(409).json({ error: '原记录已变更或删除' });
+        }
+        let expense = null;
+        if (op.kind === 'delete') {
+          if (prior) await db.deleteExpense(op.id, userId);
+        } else {
+          const { title, amount, currency } = op.item;
+          const entry = { id: op.id, userId, date: op.date, title: title.trim(), amount: Math.round(amount * 100) / 100, currency };
+          expense = op.kind === 'create' ? prior ?? await db.createExpense(entry) : await db.updateExpense(entry);
+          for (const row of replace) await db.deleteExpense(row.id, userId);
+        }
+        notifyLocalRealtime(req, userId, 'ledger:changed', 'expense:' + op.kind);
+        return void res.json({ operationId: op.operationId, expense: expense && { ...expense, userId, isMine: true } });
+      }
       const parsed = parseExpensePayload(req.body);
       if (!parsed.ok) {
         res.status(400).json({ error: parsed.error });

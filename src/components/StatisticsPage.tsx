@@ -3,7 +3,7 @@ import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-rea
 import type { Expense, PartnerInfo } from '../types/expense';
 import { addDaysToKey, formatChineseFullDate, parseDateKey } from '../utils/date';
 import {
-  getStatistics, groupByTitle, periodRange, stepPeriod, type DateRange, type Period,
+  coverageDates, getStatistics, groupByTitle, periodRange, stepPeriod, type Coverage, type DateRange, type Period,
   type StatisticsOwner, type StatRow,
 } from '../utils/statistics';
 import { StatisticsChart } from './StatisticsChart';
@@ -176,6 +176,37 @@ function Details({ detail, rows, partner, onClose }: {
   );
 }
 
+const coverageLabels = { both: '双方已记录', one: '仅一人记录', neither: '均未记录' };
+
+function PairCoverage({ stats, partnerName }: { stats: Stats; partnerName: string }) {
+  const [group, setGroup] = useState<Coverage | null>(null);
+  const [limit, setLimit] = useState(40);
+  return (
+    <>
+      <div className="stats-metrics stats-coverage">
+        {(['both', 'one', 'neither'] as const).map(key => (
+          <button key={key} disabled={!stats.coverage[key]} onClick={() => { setLimit(40); setGroup(key); }}>
+            <small>{coverageLabels[key]}</small>
+            <strong>{stats.coverage[key]} 天{!!stats.coverage[key] && <ChevronRight size={14} />}</strong>
+          </button>
+        ))}
+      </div>
+      {group && <StatisticsSheet title={coverageLabels[group] + ' · ' + stats.coverage[group] + ' 天'}
+        onClose={() => setGroup(null)}>
+        {coverageDates(stats, group, limit).map(date => (
+          <div className="stats-between stats-detail-row" key={date}>
+            <span className="shrink-0">{formatChineseFullDate(date)}</span>
+            <div className="wrap-anywhere">{group === 'one'
+              ? (stats.recorded.get(date) === 'mine' ? partnerName : '我') + '未记录'
+              : coverageLabels[group]}</div>
+          </div>
+        ))}
+        {stats.coverage[group] > limit && <button className="stats-expand" onClick={() => setLimit(limit + 40)}>加载更多</button>}
+      </StatisticsSheet>}
+    </>
+  );
+}
+
 export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerChange, period, onPeriodChange, partner }: PageProps) {
   const partnerName = partner?.nickname || partner?.username || '搭档';
   const [picking, setPicking] = useState(false);
@@ -259,7 +290,7 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
             ) : (
               <div className="stats-empty">
                 <CalendarDays size={26} />
-                {noSpendDays === days ? '这段时间没有消费' : noSpendDays ? '这段时间没有支出记录' : '这段时间暂无记录'}
+                {noSpendDays === days ? '这段时间没有消费' : stats.recorded.size ? '这段时间没有支出记录' : '这段时间暂无记录'}
                 <button onClick={() => setPicking(true)}>选择其他时间</button>
               </div>
             )}
@@ -271,12 +302,14 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
           {hasRows && <Ranking rows={rows} total={total} onSelect={setDetail} />}
           <section className="stats-card stats-records">
             <div className="stats-between"><h2>记账概览</h2><small>共 {days} 天</small></div>
-            <div className="stats-metrics">
-              <div><small>有支出</small><strong>{spendingDays} 天</strong></div>
-              <div><small>无消费</small><strong>{noSpendDays} 天</strong></div>
-              <div><small>{owner === 'both' ? '记录不全' : '未记账'}</small><strong>{days - spendingDays - noSpendDays} 天</strong></div>
-            </div>
-            <p>日均支出按所选时段的自然日计算。{owner === 'both' && '两人都打卡才计为无消费。'}</p>
+            {owner === 'both' ? <PairCoverage stats={stats} partnerName={partnerName} /> : (
+              <div className="stats-metrics">
+                <div><small>有支出</small><strong>{spendingDays} 天</strong></div>
+                <div><small>无消费</small><strong>{noSpendDays} 天</strong></div>
+                <div><small>未记账</small><strong>{days - spendingDays - noSpendDays} 天</strong></div>
+              </div>
+            )}
+            <p>日均支出按所选时段的自然日计算。{owner === 'both' && '记账或打卡无消费均算已记录。'}</p>
             {hasAud && <p>澳元按 A$1 ≈ ¥{rate} 折算，明细保留原币金额。</p>}
           </section>
         </div>

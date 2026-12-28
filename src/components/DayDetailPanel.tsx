@@ -98,7 +98,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
   const rowCurrency = normalizeCurrency(expense.currency);
   const isAud = rowCurrency === 'AUD';
   const cnyAmount = getExpenseCnyAmount(expense, audToCnyRate);
-  const showShareOption = Boolean(canShare && onShareRow && !expense.id.startsWith('temp-'));
+  const showShareOption = Boolean(canShare && onShareRow && !expense.pendingSync);
 
   useEffect(() => {
     if (!isSwipeOpen) {
@@ -281,8 +281,9 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
           <div className="px-4 py-2.5">
             {/* Line 1: Name + Amount + Three-dot Menu Trigger (All Midline-Aligned) */}
             <div className="flex items-center gap-2.5 min-h-[38px]">
-              <div className="flex-1 min-w-0 text-[14px] leading-5 font-medium text-slate-900 truncate">
-                {expense.title || '未命名'}
+              <div className="flex-1 min-w-0 text-[14px] leading-5 font-medium text-slate-900 flex items-center gap-1.5">
+                <span className="truncate">{expense.title || '未命名'}</span>
+                {expense.pendingSync && <span className="shrink-0 text-[11px] text-slate-500">待同步</span>}
               </div>
 
               <div className="w-24 sm:w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] leading-5 font-semibold text-slate-900">
@@ -533,7 +534,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
   const handleOpenShareExpense = (expense: Expense) => {
     if (!canShare || !myUserId || !partnerId || !partnerName) return;
-    if (expense.id.startsWith('temp-')) return;
+    if (expense.pendingSync) return;
     const isMine = expense.isMine !== false;
     const currency = normalizeCurrency(expense.currency);
     const cnyAmount =
@@ -654,7 +655,11 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       {/* Compact No-Spend Toggle Strip (Own View Only) */}
       {!isReadOnlyView && (
         <div className="px-4 sm:px-5 pt-3 pb-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
-          <span className="text-xs sm:text-[13px] font-medium text-slate-600">无消费</span>
+          <span className="text-xs sm:text-[13px] font-medium text-slate-600">
+            无消费
+            {isNoSpendDay && dayExpenses.some(item => item.pendingSync) &&
+              <span className="ml-1.5 text-[11px] text-slate-500">待同步</span>}
+          </span>
           <button
             type="button"
             role="switch"

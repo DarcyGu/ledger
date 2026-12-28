@@ -1,4 +1,5 @@
 import type { LedgerRequest, LedgerWindow } from '../types/ledgerWindow';
+import type { ExpenseReceipt, ExpenseWrite } from '../types/expenseWrite';
 import type { ProfileChange, PublicProfile } from '../types/profile';
 import type { ChatMedia } from '../types/chatMedia';
 import type { ChatCursor, ChatQuery } from '../types/chatHistory';
@@ -7,7 +8,6 @@ import type {
   ChatSharePayload,
   ExchangeRateInfo,
   Expense,
-  ExpenseCurrency,
   PartnerInfo,
 } from '../types/expense';
 import type {
@@ -106,7 +106,8 @@ async function requestJson<T>(
 
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
-  const bounded = pet || url.startsWith('/api/chat/') || !options.method || url.startsWith('/api/auth/');
+  const bounded = pet || url.startsWith('/api/chat/') || !options.method || url.startsWith('/api/auth/') ||
+    url === '/api/expenses';
   const timeoutMs = url === '/api/chat/media' ? 40000 : url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
@@ -213,56 +214,16 @@ export function syncLocalExpensesApi(
   );
 }
 
-export function createExpenseApi(
-  payload: {
-    date: string;
-    title: string;
-    amount: number;
-    currency?: ExpenseCurrency;
-  },
-  token?: string | null,
-): Promise<{ expense: Expense }> {
-  return requestJson<{ expense: Expense }>(
-    '/api/expenses',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    token,
-  );
-}
-
-export function updateExpenseApi(
-  id: string,
-  patch: {
-    date?: string;
-    title?: string;
-    amount?: number;
-    currency?: ExpenseCurrency;
-  },
-  token?: string | null,
-): Promise<{ expense: Expense }> {
-  return requestJson<{ expense: Expense }>(
-    `/api/expenses/${encodeURIComponent(id)}`,
-    {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    },
-    token,
-  );
-}
-
-export function deleteExpenseApi(
-  id: string,
-  token?: string | null,
-): Promise<{ deleted: Expense }> {
-  return requestJson<{ deleted: Expense }>(
-    `/api/expenses/${encodeURIComponent(id)}`,
-    {
-      method: 'DELETE',
-    },
-    token,
-  );
+export async function writeExpenseApi(write: ExpenseWrite, uid: string, token?: string | null) {
+  const receipt = await requestJson<ExpenseReceipt>('/api/expenses', {
+    method: 'POST', headers: { 'X-Ledger-User': uid }, body: JSON.stringify({ write }),
+  }, token);
+  const row = receipt.expense;
+  if (receipt.operationId !== write.operationId || (row !== null &&
+      (!row || row.id !== write.id || row.userId !== uid || row.isMine !== true))) {
+    throw new ApiError('账单结果待确认', 0);
+  }
+  return row;
 }
 
 export function createPairCodeApi(
