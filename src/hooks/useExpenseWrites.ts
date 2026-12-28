@@ -15,7 +15,14 @@ type Options = {
   restoreSession: () => void;
 };
 
-type Problem = { write: ExpenseWrite; message: string; canDiscard: boolean };
+type Problem = { write: ExpenseWrite; message?: string; canDiscard: boolean };
+
+export type ExpenseSyncStatus = {
+  since: number;
+  date: string;
+  noSpend: boolean;
+  onRetry?: () => void;
+};
 
 export function useExpenseWrites({ userId, token, ready, confirmed, commit, saved, restoreSession }: Options) {
   // Do not access persisted bills until the account has been verified.
@@ -46,10 +53,25 @@ export function useExpenseWrites({ userId, token, ready, confirmed, commit, save
     restoreSession();
   }, [queue, problem, restoreSession]);
 
-  const retryWrite = () => {
-    if (problem?.canDiscard) queue?.setConflict(problem.write);
+  const retryWrite = (write: ExpenseWrite) => {
+    if (failure?.write === write) setFailure(null);
+    else queue?.setConflict(write);
     retry();
   };
+
+  // Keep the first operation's status through edits of the same pending row.
+  // A delete has no projected row, so retain its date and marker type for the UI.
+  const sync = new Map<string, ExpenseSyncStatus>();
+  for (const { write, order, conflict } of pending ?? []) {
+    if (sync.has(write.id)) continue;
+    const item = write.kind === 'delete'
+      ? confirmed.find(row => row.isMine !== false && row.id === write.id)
+      : write.item;
+    sync.set(write.id, {
+      since: order, date: write.date, noSpend: !!item && isNoSpendExpense(item),
+      onRetry: conflict || (write === head && failure?.write === write) ? () => retryWrite(write) : undefined,
+    });
+  }
 
   // Only the first ready operation can run. Edits made before a create is
   // acknowledged keep the same row ID and survive a reload in their original order.
@@ -72,13 +94,14 @@ export function useExpenseWrites({ userId, token, ready, confirmed, commit, save
         const transient = !status || status === 408 || status === 429 || status >= 500;
         busy = false;
         if (!transient && status !== 401) {
+          setFailure(null);
           queue.setConflict(head, (err as Error).message);
           redraw();
           return;
         }
         setFailure({
           write: head, canDiscard: false,
-          message: transient ? '账单待同步，网络恢复后自动重试' : (err as Error).message,
+          message: transient ? undefined : (err as Error).message,
         });
         if (status === 401) restoreSession();
         if (transient) timer = window.setTimeout(send, Math.min(30000, 1500 * 2 ** failures++));
@@ -104,5 +127,6 @@ export function useExpenseWrites({ userId, token, ready, confirmed, commit, save
   }, [ready, queue, head, token, attempt, commit, saved, restoreSession]);
 
   const deleting = (id: string) => pending?.some(({ write }) => write.kind === 'delete' && write.id === id);
-  return { rows, enqueue, problem, retry: retryWrite, discard, deleting, volatile: pending?.some(entry => entry.volatile) };
+  return { rows, enqueue, sync, problem, retry: () => problem && retryWrite(problem.write),
+    discard, deleting, volatile: pending?.some(entry => entry.volatile) };
 }
