@@ -58,6 +58,17 @@ export function useMonthlyLedger({
     publish(null);
   }, [publish]);
 
+  // A read already in flight may predate an acknowledged write. Fence it
+  // out just like an older read, including any outstanding month prefetch.
+  const commitWrite = useCallback((merge: (rows: Expense[]) => Expense[]) => {
+    committed.current = ++clock.current;
+    if (inFlight.current.size) {
+      inFlight.current = new Set();
+      retry(n => n + 1);
+    }
+    applyRows(merge);
+  }, [applyRows]);
+
   // Kept stable so changing the displayed month never restarts session restore
   // or resubscribes the pair's realtime channels.
   const begin = useCallback((incremental = false, affectedDate?: string): Ticket => {
@@ -130,7 +141,7 @@ export function useMonthlyLedger({
           readMonthCache(book, months),
           new Promise<Map<string, Expense[]>>(resolve => window.setTimeout(() => resolve(new Map()), 30)),
         ]);
-        if (current.current !== book) return;
+        if (inFlight.current !== pending || current.current !== book) return;
         const absent = months.filter(m => !hits.has(m));
         let base = book;
         if (hits.size) {
@@ -189,6 +200,6 @@ export function useMonthlyLedger({
     return () => { window.clearTimeout(timer); window.removeEventListener('online', resume); };
   }, [failed]);
 
-  return { begin, accept, hydrate, reset, page: book?.page, pending: !!missing.length,
+  return { begin, accept, hydrate, reset, commitWrite, page: book?.page, pending: !!missing.length,
     tasksPending: missing.some(m => tasks.includes(m)), blocked, retry: () => setFailed([]) };
 }

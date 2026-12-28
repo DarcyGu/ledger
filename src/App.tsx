@@ -10,9 +10,7 @@ import {
   TAB_CLIENT_ID,
   adoptPetApi,
   claimYesterdayCoinsApi,
-  createExpenseApi,
   createPairCodeApi,
-  deleteExpenseApi,
   feedPetApi,
   petTasksApi,
   fetchAudCnyRateApi,
@@ -36,7 +34,6 @@ import {
   unpairPartnerApi,
   updateAvatarApi,
   updateProfileApi,
-  updateExpenseApi,
   updatePetApi,
   type AuthResponse,
   type AuthUser,
@@ -68,6 +65,8 @@ import type {
 import { ledgerSenderId, PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
 import { petSenderId, type PetTaskInput } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
+import { useExpenseWrites } from './hooks/useExpenseWrites';
+import { newExpense, operationId } from './utils/expenseOutbox';
 import { useMonthlyLedger } from './hooks/useMonthlyLedger';
 import { streakDay } from './utils/monthlyLedger';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
@@ -214,7 +213,7 @@ export default function App({ onInitialReady }: AppProps) {
   const [partner, setPartner] = useState<PartnerInfo | null>(null);
   const myName = authUser?.nickname || authUser?.username;
   const partnerName = partner?.nickname || partner?.username;
-  const [cloudExpenses, setCloudExpenses] = useState<Expense[]>([]);
+  const [confirmedExpenses, setCloudExpenses] = useState<Expense[]>([]);
   const [verifying, setVerifying] = useState(true);
   const [syncStatus, setSyncStatus] = useState<'syncing' | 'idle' | 'retrying'>('syncing');
   const syncStatusRef = useRef(syncStatus);
@@ -261,17 +260,6 @@ export default function App({ onInitialReady }: AppProps) {
     showError(message);
   }, [showError]);
 
-  const pendingPatchRef = useRef<
-    Map<
-      string,
-      {
-        timer: number;
-        patch: { title?: string; amount?: number; currency?: ExpenseCurrency };
-      }
-    >
-  >(new Map());
-  const tempIdMapRef = useRef<Map<string, string>>(new Map());
-  const cancelledTempIdsRef = useRef<Set<string>>(new Set());
   const supabaseClientRef = useRef<{ key: string; client: SupabaseClient } | null>(null);
   const lastVerifiedAtRef = useRef<number>(0);
   const inChatPage = activePage === 'chat' && !!authUser && !!partner;
@@ -370,8 +358,8 @@ export default function App({ onInitialReady }: AppProps) {
   const hasAudExpense = useMemo(
     () =>
       localExpenses.some((item) => item.currency === 'AUD') ||
-      cloudExpenses.some((item) => item.currency === 'AUD'),
-    [cloudExpenses, localExpenses],
+      confirmedExpenses.some((item) => item.currency === 'AUD'),
+    [confirmedExpenses, localExpenses],
   );
 
   const refreshAudRateIfStale = useCallback(() => {
@@ -449,36 +437,23 @@ export default function App({ onInitialReady }: AppProps) {
     };
   }, []);
 
-  const applyRemoteExpensesSnapshot = useCallback((merge: (prior: Expense[]) => Expense[]) => {
-    setCloudExpenses((prev) => {
-      const remoteExpenses = merge(prev.filter(item => !item.id.startsWith('temp-')));
-      const pendingMap = pendingPatchRef.current;
-      const mergedRemote = remoteExpenses.map((item) => {
-        const pending = item.isMine === false ? undefined : pendingMap.get(item.id);
-        return pending ? { ...item, ...pending.patch } : item;
-      });
-      const remoteIds = new Set(mergedRemote.map((item) => item.id));
-      const inFlightTemps = prev.filter((item) => {
-        if (!item.id.startsWith('temp-')) return false;
-        const mappedId = tempIdMapRef.current.get(item.id);
-        return !mappedId || !remoteIds.has(mappedId);
-      });
-      return [...mergedRemote, ...inFlightTemps];
-    });
-  }, []);
-
   const restoreSession = useCallback(() => setBootAttempt(attempt => attempt + 1), []);
   const activeMonth = getMonthKey(activeYm.year, activeYm.monthIndex);
   const {
-    begin: beginRead, accept: acceptLedger, reset: resetLedger, hydrate: hydrateLedger,
+    begin: beginRead, accept: acceptLedger, reset: resetLedger, hydrate: hydrateLedger, commitWrite,
     page: ledgerPage, pending: monthPending, tasksPending, blocked, retry: retryLedger,
   } = useMonthlyLedger({
     user: authUser, partner, token: authToken, today: todayKey, active: activeMonth, screen: activePage,
     period: statsPeriod, ready: !verifying && !loadingLedger && !awaitingSnapshot,
-    applyRows: applyRemoteExpensesSnapshot, restoreSession,
+    applyRows: setCloudExpenses, restoreSession,
   });
 
   const sessionPending = verifying || loadingLedger;
+  const writes = useExpenseWrites({
+    userId: authUser?.id, token: authToken, ready: !sessionPending && !awaitingSnapshot,
+    confirmed: confirmedExpenses, commit: commitWrite, saved: setSavedNotice, restoreSession,
+  });
+  const cloudExpenses = writes.rows;
   const ledgerPending = sessionPending || monthPending;
   const activeExpenses = sessionPending ? [] : isCloudMode ? cloudExpenses : localExpenses;
   const byMonth = useMemo(() => {
@@ -505,10 +480,7 @@ export default function App({ onInitialReady }: AppProps) {
     sessionEpoch.current++;
     resetLedger();
     setChatImageCacheAccount(null);
-    for (const entry of pendingPatchRef.current.values()) window.clearTimeout(entry.timer);
-    pendingPatchRef.current.clear();
-    tempIdMapRef.current.clear();
-    cancelledTempIdsRef.current.clear();
+    setSavedNotice(null);
     if (supabaseClientRef.current) {
       void supabaseClientRef.current.client.removeAllChannels();
       supabaseClientRef.current = null;
@@ -1431,7 +1403,7 @@ export default function App({ onInitialReady }: AppProps) {
   // Calendar, chat and synced records all converge here. Never count a pending
   // optimistic row. The server looks up this one ID in the signed-in user's hash.
   const todayExpenseId = useMemo(() => cloudExpenses.find(item =>
-    item.date === todayKey && item.isMine !== false && !item.id.startsWith('temp-'))?.id,
+    item.date === todayKey && item.isMine !== false && !item.pendingSync)?.id,
   [cloudExpenses, todayKey]);
   const recordSync = useRef({ key: '', attempts: 0, pending: false });
   const [syncingTask, setSyncingTask] = useState(false);
@@ -1538,67 +1510,11 @@ export default function App({ onInitialReady }: AppProps) {
       const existingNoSpends = cloudExpenses.filter(
         (item) => item.date === dateKey && item.isMine !== false && isNoSpendExpense(item),
       );
-      const noSpendIdsToRemove = new Set<string>();
-      for (const ns of existingNoSpends) {
-        const resolvedNsId = tempIdMapRef.current.get(ns.id) ?? ns.id;
-        noSpendIdsToRemove.add(ns.id);
-        noSpendIdsToRemove.add(resolvedNsId);
-        if (resolvedNsId.startsWith('temp-')) {
-          cancelledTempIdsRef.current.add(resolvedNsId);
-        } else {
-          void deleteExpenseApi(resolvedNsId, authToken).catch(() => null);
-        }
-      }
-
-      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const optimistic: Expense = {
-        id: tempId,
-        date: dateKey,
-        title,
-        amount,
-        currency: resolvedCurrency,
-        userId: authUser?.id,
-        ownerName: myName,
-        isMine: true,
-      };
-      setCloudExpenses((prev) => [
-        ...prev.filter((item) => !noSpendIdsToRemove.has(item.id)),
-        optimistic,
-      ]);
       setDeletedUndo(null);
-      setSavedNotice({ title });
-
-      void createExpenseApi(
-        { date: dateKey, title, amount, currency: resolvedCurrency },
-        authToken,
-      )
-        .then(({ expense }) => {
-          tempIdMapRef.current.set(tempId, expense.id);
-          if (cancelledTempIdsRef.current.has(tempId)) {
-            cancelledTempIdsRef.current.delete(tempId);
-            void deleteExpenseApi(expense.id, authToken).catch(() => null);
-            setCloudExpenses((prev) => prev.filter((item) => item.id !== tempId));
-            return;
-          }
-          setCloudExpenses((prev) =>
-            prev.map((item) => (item.id === tempId ? { ...expense, isMine: true } : item)),
-          );
-        })
-        .catch((err) => {
-          setCloudExpenses((prev) => prev.filter((item) => item.id !== tempId));
-          showCloudNotice(err instanceof Error ? err.message : '云端保存失败，请重试');
-        });
+      writes.enqueue(newExpense({ date: dateKey, title, amount, currency: resolvedCurrency },
+        existingNoSpends.map(item => item.id)));
     },
-    [
-      audMode,
-      authToken,
-      authUser,
-      cloudExpenses,
-      isCloudMode,
-      ownerFilter,
-      partner,
-      showCloudNotice,
-    ],
+    [audMode, cloudExpenses, isCloudMode, ownerFilter, partner, writes.enqueue],
   );
 
   const handleSetNoSpendDay = useCallback(
@@ -1629,76 +1545,10 @@ export default function App({ onInitialReady }: AppProps) {
         return;
       }
 
-      const removeIdSet = new Set<string>();
-      const serverDeleteIds: string[] = [];
-      for (const item of existingMine) {
-        const resolvedId = tempIdMapRef.current.get(item.id) ?? item.id;
-        removeIdSet.add(item.id);
-        removeIdSet.add(resolvedId);
-        const pending = pendingPatchRef.current.get(resolvedId);
-        if (pending) {
-          window.clearTimeout(pending.timer);
-          pendingPatchRef.current.delete(resolvedId);
-        }
-        if (resolvedId.startsWith('temp-')) {
-          cancelledTempIdsRef.current.add(resolvedId);
-        } else {
-          serverDeleteIds.push(resolvedId);
-        }
-      }
-
-      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const optimistic: Expense = {
-        id: tempId,
-        date: dateKey,
-        title: NO_SPEND_TITLE,
-        amount: 0,
-        currency: 'CNY',
-        userId: authUser?.id,
-        ownerName: myName,
-        isMine: true,
-      };
-
-      setCloudExpenses((prev) => [
-        ...prev.filter((item) => !removeIdSet.has(item.id)),
-        optimistic,
-      ]);
-
-      void (async () => {
-        if (serverDeleteIds.length > 0) {
-          await Promise.all(
-            serverDeleteIds.map((id) => deleteExpenseApi(id, authToken)),
-          );
-        }
-        const { expense } = await createExpenseApi(
-          { date: dateKey, title: NO_SPEND_TITLE, amount: 0, currency: 'CNY' },
-          authToken,
-        );
-        tempIdMapRef.current.set(tempId, expense.id);
-        if (cancelledTempIdsRef.current.has(tempId)) {
-          cancelledTempIdsRef.current.delete(tempId);
-          await deleteExpenseApi(expense.id, authToken).catch(() => null);
-          setCloudExpenses((prev) => prev.filter((item) => item.id !== tempId));
-          return;
-        }
-        setCloudExpenses((prev) =>
-          prev.map((item) => (item.id === tempId ? { ...expense, isMine: true } : item)),
-        );
-      })().catch((err) => {
-        showCloudNotice(err instanceof Error ? err.message : '设置无消费失败，请重试');
-        void refreshCloudExpenses(undefined, false, dateKey).catch(() => {});
-      });
+      writes.enqueue(newExpense({ date: dateKey, title: NO_SPEND_TITLE, amount: 0, currency: 'CNY' },
+        existingMine.map(item => item.id)));
     },
-    [
-      authToken,
-      authUser,
-      cloudExpenses,
-      isCloudMode,
-      ownerFilter,
-      partner,
-      refreshCloudExpenses,
-      showCloudNotice,
-    ],
+    [cloudExpenses, isCloudMode, ownerFilter, partner, writes.enqueue],
   );
 
   const handleClearNoSpendDay = useCallback(
@@ -1717,41 +1567,11 @@ export default function App({ onInitialReady }: AppProps) {
       const existingNoSpends = cloudExpenses.filter(
         (item) => item.date === dateKey && item.isMine !== false && isNoSpendExpense(item),
       );
-      if (existingNoSpends.length === 0) return;
-
-      const removeIdSet = new Set<string>();
-      const serverDeleteIds: string[] = [];
       for (const item of existingNoSpends) {
-        const resolvedId = tempIdMapRef.current.get(item.id) ?? item.id;
-        removeIdSet.add(item.id);
-        removeIdSet.add(resolvedId);
-        if (resolvedId.startsWith('temp-')) {
-          cancelledTempIdsRef.current.add(resolvedId);
-        } else {
-          serverDeleteIds.push(resolvedId);
-        }
-      }
-
-      setCloudExpenses((prev) => prev.filter((item) => !removeIdSet.has(item.id)));
-
-      if (serverDeleteIds.length > 0) {
-        void Promise.all(
-          serverDeleteIds.map((id) => deleteExpenseApi(id, authToken)),
-        ).catch((err) => {
-          showCloudNotice(err instanceof Error ? err.message : '取消无消费失败，请重试');
-          void refreshCloudExpenses(undefined, false, dateKey).catch(() => {});
-        });
+        writes.enqueue({ kind: 'delete', id: item.id, date: dateKey, operationId: operationId() });
       }
     },
-    [
-      authToken,
-      cloudExpenses,
-      isCloudMode,
-      ownerFilter,
-      partner,
-      refreshCloudExpenses,
-      showCloudNotice,
-    ],
+    [cloudExpenses, isCloudMode, ownerFilter, partner, writes.enqueue],
   );
 
   const handleUpdateRow = useCallback(
@@ -1776,44 +1596,16 @@ export default function App({ onInitialReady }: AppProps) {
         return;
       }
 
-      const resolvedId = tempIdMapRef.current.get(id) ?? id;
-      const target = cloudExpenses.find(item => item.id === id || item.id === resolvedId);
-      const targetTitle = patch.title ?? target?.title ?? '未命名';
-      setCloudExpenses((prev) =>
-        prev.map((item) =>
-          item.id === id || item.id === resolvedId ? { ...item, ...patch } : item,
-        ),
-      );
+      const target = cloudExpenses.find(item => item.id === id && item.isMine !== false);
+      if (!target) return;
       setDeletedUndo(null);
-      setSavedNotice({ title: targetTitle });
-
-      const existing = pendingPatchRef.current.get(resolvedId);
-      if (existing) {
-        window.clearTimeout(existing.timer);
-      }
-      const mergedPatch = { ...(existing?.patch ?? {}), ...patch };
-      const timer = window.setTimeout(() => {
-        pendingPatchRef.current.delete(resolvedId);
-        const finalId = tempIdMapRef.current.get(resolvedId) ?? resolvedId;
-        if (finalId.startsWith('temp-')) return;
-        void updateExpenseApi(finalId, mergedPatch, authToken).catch((err) => {
-          showCloudNotice(err instanceof Error ? err.message : '云端更新失败');
-          void refreshCloudExpenses(undefined, false, target?.date).catch(() => {});
-        });
-      }, 360);
-
-      pendingPatchRef.current.set(resolvedId, { timer, patch: mergedPatch });
+      writes.enqueue({
+        kind: 'update', operationId: operationId(), id, date: target.date,
+        item: { date: target.date, title: patch.title ?? target.title, amount: patch.amount ?? target.amount,
+          currency: patch.currency ?? target.currency ?? 'CNY' },
+      });
     },
-    [
-      authToken,
-      cloudExpenses,
-      isCloudMode,
-      localExpenses,
-      ownerFilter,
-      partner,
-      refreshCloudExpenses,
-      showCloudNotice,
-    ],
+    [cloudExpenses, isCloudMode, localExpenses, ownerFilter, partner, writes.enqueue],
   );
 
   const handleDeleteRow = useCallback(
@@ -1828,29 +1620,10 @@ export default function App({ onInitialReady }: AppProps) {
         return;
       }
 
-      const resolvedId = tempIdMapRef.current.get(expense.id) ?? expense.id;
-      const pending = pendingPatchRef.current.get(resolvedId);
-      if (pending) {
-        window.clearTimeout(pending.timer);
-        pendingPatchRef.current.delete(resolvedId);
-      }
-
-      setCloudExpenses((prev) =>
-        prev.filter((item) => item.id !== expense.id && item.id !== resolvedId),
-      );
-      setSavedNotice(null);
+      writes.enqueue({ kind: 'delete', id: expense.id, date: expense.date, operationId: operationId() });
       setDeletedUndo(expense);
-
-      if (resolvedId.startsWith('temp-')) {
-        cancelledTempIdsRef.current.add(resolvedId);
-      } else {
-        void deleteExpenseApi(resolvedId, authToken).catch((err) => {
-          showCloudNotice(err instanceof Error ? err.message : '云端删除失败');
-          void refreshCloudExpenses(undefined, false, expense.date).catch(() => {});
-        });
-      }
     },
-    [authToken, isCloudMode, ownerFilter, partner, refreshCloudExpenses, showCloudNotice],
+    [isCloudMode, ownerFilter, partner, writes.enqueue],
   );
 
   const handleUndoDelete = useCallback(() => {
@@ -2041,6 +1814,7 @@ export default function App({ onInitialReady }: AppProps) {
               selectedDateKey ? (
                 <DayDetailPanel
                   ledgerPending={ledgerPending}
+                  sync={writes.sync}
                   dateKey={selectedDateKey}
                   todayKey={todayKey}
                   expenses={filteredExpenses}
@@ -2118,12 +1892,23 @@ export default function App({ onInitialReady }: AppProps) {
       )}
 
       {deletedUndo && (
-        <BottomToast message={`已删除「${deletedUndo.title || '未命名'}」`} onUndo={handleUndoDelete} />
+        <BottomToast message={`${writes.deleting(deletedUndo.id) ? '正在删除' : '已删除'}「${deletedUndo.title || '未命名'}」`} onUndo={handleUndoDelete} />
       )}
       {!deletedUndo && savedNotice && (
         <BottomToast message={`已保存「${savedNotice.title || '未命名'}」`} truncate />
       )}
       {cloudNotice}
+      {(writes.problem?.message || writes.volatile) && (
+        <ToastSlot>
+          <div role="alert" className="flex max-w-full items-center gap-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 px-4 py-2 text-xs text-slate-900 shadow-xl">
+            <span>{writes.volatile ? '本机存储不可用，同步前请勿关闭页面' : writes.problem?.message}</span>
+            {writes.problem?.canDiscard && <button type="button" onClick={writes.discard}
+              className="pointer-events-auto min-h-10 shrink-0 text-slate-600">放弃修改</button>}
+            {writes.problem && <button type="button" onClick={writes.retry}
+              className="pointer-events-auto min-h-10 shrink-0 font-semibold text-emerald-700">重试</button>}
+          </div>
+        </ToastSlot>
+      )}
       {syncStatus === 'retrying' ? (
         <ToastSlot>
           <div role="alert" className="flex items-center gap-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 px-4 py-1 text-xs text-slate-900 shadow-xl">
@@ -2139,7 +1924,7 @@ export default function App({ onInitialReady }: AppProps) {
             )}
           </div>
         </ToastSlot>
-      ) : !verifying && <OfflineIndicator />}
+      ) : !verifying && !writes.problem && !writes.volatile && <OfflineIndicator />}
     </div>
   );
 }

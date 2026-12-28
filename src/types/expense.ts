@@ -2,6 +2,7 @@ export type ExpenseCurrency = 'CNY' | 'AUD';
 
 export interface Expense {
   id: string;
+  pendingSync?: boolean;
   createdAt?: string;
   date: string; // YYYY-MM-DD
   title: string;

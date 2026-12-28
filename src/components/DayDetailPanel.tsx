@@ -7,7 +7,7 @@ import {
   useReducedMotion,
   useTransform,
 } from 'motion/react';
-import { Forward, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
+import { CircleAlert, Forward, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import type {
   ChatSharePayload,
   Expense,
@@ -26,9 +26,54 @@ import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 import { ExpenseEditorModal } from './ExpenseEditorModal';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import type { ExpenseSyncStatus } from '../hooks/useExpenseWrites';
+
+function SyncIndicator({ status, label }: { status?: ExpenseSyncStatus; label: string }) {
+  const since = status?.since;
+  const retry = status?.onRetry;
+  const reduced = useReducedMotion();
+  const [visibleSince, setVisibleSince] = useState<number>();
+  useEffect(() => {
+    if (since === undefined || retry) return;
+    // Use queue time so reopening the day doesn't restart the one-second grace period.
+    const delay = Math.min(1000, since + 1000 - Date.now());
+    if (delay <= 0) { setVisibleSince(since); return; }
+    const timer = window.setTimeout(() => setVisibleSince(since), delay);
+    return () => window.clearTimeout(timer);
+  }, [since, retry]);
+
+  return (
+    <span className="relative flex h-6 w-8 shrink-0 items-center justify-center">
+      <AnimatePresence>
+        {retry ? (
+          <motion.button key="retry" type="button" aria-label={`${label}同步失败，点击重试`}
+            className="absolute grid size-9 place-items-center rounded-full text-red-500 active:bg-red-50"
+            exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: reduced ? 0 : 0.12 }}
+            onKeyDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); retry(); }}>
+            <CircleAlert aria-hidden size={17} fill="currentColor" stroke="white" strokeWidth={2.5} />
+          </motion.button>
+        ) : since !== undefined && visibleSince === since && (
+          <motion.span key="loading" role="status" aria-label={`${label}同步中`} className="absolute text-slate-400"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            transition={{ duration: reduced ? 0 : 0.14 }}>
+            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden
+              className="motion-safe:animate-spin" style={{ animationTimingFunction: 'steps(8)' }}>
+              {Array.from({ length: 8 }, (_, i) => (
+                <path key={i} d="M8 1v3" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+                  opacity={(i + 1) / 8} transform={`rotate(${i * 45} 8 8)`} />
+              ))}
+            </svg>
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
+  );
+}
 
 interface DayDetailPanelProps {
   ledgerPending: boolean;
+  sync: ReadonlyMap<string, ExpenseSyncStatus>;
   dateKey: string;
   todayKey: string;
   expenses: Expense[];
@@ -63,6 +108,7 @@ interface DayDetailPanelProps {
 interface SwipeableRowProps {
   index: number;
   expense: Expense;
+  sync?: ExpenseSyncStatus;
   audToCnyRate: number;
   canShare: boolean;
   isMenuOpen: boolean;
@@ -78,6 +124,7 @@ interface SwipeableRowProps {
 const SwipeableRow: React.FC<SwipeableRowProps> = ({
   index,
   expense,
+  sync,
   audToCnyRate,
   canShare,
   isMenuOpen,
@@ -98,7 +145,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
   const rowCurrency = normalizeCurrency(expense.currency);
   const isAud = rowCurrency === 'AUD';
   const cnyAmount = getExpenseCnyAmount(expense, audToCnyRate);
-  const showShareOption = Boolean(canShare && onShareRow && !expense.id.startsWith('temp-'));
+  const showShareOption = Boolean(canShare && onShareRow && !expense.pendingSync);
 
   useEffect(() => {
     if (!isSwipeOpen) {
@@ -143,6 +190,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
 
   const handleRowPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
 
     swipeCleanupRef.current?.();
     const pointerId = e.pointerId;
@@ -285,7 +333,8 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
                 {expense.title || '未命名'}
               </div>
 
-              <div className="w-24 sm:w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] leading-5 font-semibold text-slate-900">
+              <div className="min-w-24 sm:min-w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] leading-5 font-semibold text-slate-900">
+                <SyncIndicator status={sync} label={expense.title || '账单'} />
                 <span
                   className={`text-xs ${
                     isAud ? 'text-emerald-600 font-semibold' : 'text-slate-400 font-normal'
@@ -429,6 +478,7 @@ const ReadOnlyRow: React.FC<{
 
 export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   ledgerPending,
+  sync,
   dateKey,
   todayKey,
   expenses,
@@ -494,6 +544,9 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   );
 
   const isReadOnlyView = Boolean(partnerName) && ownerFilter === 'partner';
+  const daySync = isReadOnlyView ? [] : [...sync].filter(([, status]) => status.date === dateKey);
+  const markerSync = daySync.find(([, status]) => status.noSpend)?.[1];
+  const removedSync = daySync.find(([id, status]) => !status.noSpend && !dayExpenses.some(row => row.id === id))?.[1];
 
   useEffect(() => {
     setEditorState(null);
@@ -533,7 +586,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
   const handleOpenShareExpense = (expense: Expense) => {
     if (!canShare || !myUserId || !partnerId || !partnerName) return;
-    if (expense.id.startsWith('temp-')) return;
+    if (expense.pendingSync) return;
     const isMine = expense.isMine !== false;
     const currency = normalizeCurrency(expense.currency);
     const cnyAmount =
@@ -635,6 +688,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 <span className="font-num">{regularExpenses.length} 笔</span>
               </>
             )}
+            {removedSync && <SyncIndicator status={removedSync} label="账单删除" />}
           </div>
         </div>
 
@@ -654,7 +708,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       {/* Compact No-Spend Toggle Strip (Own View Only) */}
       {!isReadOnlyView && (
         <div className="px-4 sm:px-5 pt-3 pb-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
-          <span className="text-xs sm:text-[13px] font-medium text-slate-600">无消费</span>
+          <span className="mr-auto text-xs sm:text-[13px] font-medium text-slate-600">无消费</span>
+          <SyncIndicator status={markerSync} label="无消费" />
           <button
             type="button"
             role="switch"
@@ -703,6 +758,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     key={item.id}
                     index={idx}
                     expense={item}
+                    sync={sync.get(item.id)}
                     audToCnyRate={audToCnyRate}
                     canShare={canShare}
                     isMenuOpen={openMenuId === item.id}
