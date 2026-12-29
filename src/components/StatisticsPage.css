@@ -169,8 +169,29 @@
 .stats-detail-row strong { font-weight: 550; }
 .stats-detail-row small { display: block; margin-top: 3px; }
 .stats-dates, .stats-presets { display: flex; gap: 8px; margin-block: 8px 20px; }
-.stats-dates label { flex: 1; min-width: 0; color: var(--stats-muted); font-size: 13px; }
-.stats-dates input { display: block; width: 100%; min-width: 0; border-radius: 12px; margin-top: 6px; padding: 9px 6px; background: #edf0f3; color: var(--stats-ink); height: 46px; font-size: 16px; }
+.stats-dates { flex-wrap: wrap; gap: 12px; }
+.stats-dates label { flex: 1 1 148px; min-width: 0; color: var(--stats-muted); font-size: 13px; }
+.stats-dates input {
+  /* Keep the native iOS date control and its padding inside its column. */
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 46px;
+  margin-top: 6px;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: #edf0f3;
+  color-scheme: light;
+  color: var(--stats-ink);
+  font-size: 16px;
+  text-align: left;
+}
+.stats-dates input::-webkit-date-and-time-value { margin: 0; }
 .stats-presets button { flex: 1; background: #edf0f3; color: #43516a; font-size: 13px; min-height: 38px; border-radius: 11px; }
 .stats-presets button[aria-pressed=true] { color: var(--stats-green); background: #dff5eb; }
 .stats-sheet [role=alert] { font-size: 13px; color: #c55343; margin-bottom: 12px; }
