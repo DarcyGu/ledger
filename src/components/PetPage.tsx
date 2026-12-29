@@ -21,11 +21,10 @@ import {
   type PetTaskInput,
   type SharedPetState,
 } from '../types/pet';
-import { getExpenseCnyAmount } from '../utils/currency';
+import { getPetRewards } from '../utils/petRewards';
 import { petActivity } from '../utils/petActivity';
-import { addDaysToKey, formatChineseShortDate, formatCurrency, formatDateKey } from '../utils/date';
-import { isNoSpendExpense } from '../utils/streak';
-import { STORED_PET_RULES, templateOf } from '../../edge-functions/_lib/petConfig';
+import { formatChineseShortDate, formatCurrency, formatDateKey } from '../utils/date';
+import { templateOf } from '../../edge-functions/_lib/petConfig';
 import type { RuntimeConfig } from '../../edge-functions/_lib/runtimeConfig';
 import { usePetConfig, refreshPetConfig } from '../hooks/usePetPlacements';
 import { useToast } from './BottomToast';
@@ -130,7 +129,6 @@ export const PetPage: React.FC<PetPageProps> = ({
   const { catalog, feedGainExp: FEED_GAIN_EXP, feedCostCoins: FEED_COST_COINS,
     maxPetNameLength: MAX_PET_NAME_LENGTH, minDailyBudgetCny: MIN_DAILY_BUDGET_CNY,
     maxDailyBudgetCny: MAX_DAILY_BUDGET_CNY } = rules;
-  const yesterdayKey = useMemo(() => addDaysToKey(todayKey, -1), [todayKey]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [name, setName] = useState('');
@@ -144,52 +142,13 @@ export const PetPage: React.FC<PetPageProps> = ({
   const { toast, showSuccess, showError, clearToast } = useToast(2800);
   const [, setTimeTick] = useState(0);
 
-  const partnerBudget = useMemo(
-    () => parsePetBudget(pet?.budgetsByUser?.[partner.id], STORED_PET_RULES),
-    [partner.id, pet?.budgetsByUser],
-  );
-
-  const myBudget = useMemo(
-    () => parsePetBudget(pet?.budgetsByUser?.[myUserId], STORED_PET_RULES),
-    [myUserId, pet?.budgetsByUser],
-  );
-
-  const { hasYesterdayRecord, yesterdaySpentCny, todaySpentCny } = useMemo(() => {
-    let yHasRecord = false;
-    let ySpent = 0;
-    let tSpent = 0;
-    for (const item of expenses) {
-      if (item.isMine === false) continue;
-      if (item.date === yesterdayKey) {
-        yHasRecord = true;
-        if (!isNoSpendExpense(item)) {
-          ySpent += getExpenseCnyAmount(item, audToCnyRate);
-        }
-      } else if (item.date === todayKey) {
-        if (!isNoSpendExpense(item)) {
-          tSpent += getExpenseCnyAmount(item, audToCnyRate);
-        }
-      }
-    }
-    return {
-      hasYesterdayRecord: yHasRecord,
-      yesterdaySpentCny: Math.round(ySpent * 100) / 100,
-      todaySpentCny: Math.round(tSpent * 100) / 100,
-    };
-  }, [audToCnyRate, expenses, todayKey, yesterdayKey]);
-
-  const claimedYesterday = useMemo(
-    () => Boolean(pet?.claimedDaysByUser?.[myUserId]?.includes(yesterdayKey)),
-    [myUserId, pet?.claimedDaysByUser, yesterdayKey],
-  );
-
-  const lastClaimForYesterday = useMemo(() => {
-    const receipt = pet?.lastClaimByUser?.[myUserId];
-    return receipt && receipt.date === yesterdayKey ? receipt : null;
-  }, [myUserId, pet?.lastClaimByUser, yesterdayKey]);
-
-  const potentialClaimCoins =
-    myBudget !== null ? Math.max(0, Math.floor(myBudget - yesterdaySpentCny)) : 0;
+  const {
+    partnerBudget, myBudget, yesterdayKey, hasYesterdayRecord, yesterdaySpentCny, todaySpentCny,
+    lastClaimForYesterday, claimedYesterday, potentialClaimCoins, canClaim, needsRecord,
+    tasks, available, availableCoins,
+  } = useMemo(() => getPetRewards({
+    pet, myUserId, partnerId: partner.id, expenses, todayKey, audToCnyRate, ledgerPending,
+  }), [pet, myUserId, partner.id, expenses, todayKey, audToCnyRate, ledgerPending]);
 
   const levelInfo = useMemo(
     () => computePetLevel(pet?.exp ?? 0, rules),
@@ -331,17 +290,10 @@ export const PetPage: React.FC<PetPageProps> = ({
   }
 
   const loading = !pet && isLoading;
-  const canClaim = !ledgerPending && myBudget !== null && !claimedYesterday && hasYesterdayRecord && potentialClaimCoins > 0;
-  const needsRecord = !ledgerPending && myBudget !== null && !claimedYesterday && !hasYesterdayRecord;
   const busy = busyAction !== null;
   const { level, stageLabel, expInLevel, expForNextLevel } = levelInfo;
   const remainingFeeds = Math.ceil((expForNextLevel - expInLevel) / FEED_GAIN_EXP);
   const canFeed = (pet?.coins ?? 0) >= FEED_COST_COINS;
-  const tasks = pet?.dailyTasksByUser?.[myUserId]?.[todayKey] ?? {};
-  const available: PetReward[] = DAILY_TASKS.filter(id => tasks[id] === 'done');
-  if (canClaim) available.push('yesterday');
-  const availableCoins = available.reduce((sum, id) =>
-    sum + (id === 'yesterday' ? potentialClaimCoins : TASK_REWARDS[id]), 0);
   const latest = actionHistory[0];
   const progress = (
     <span className="pet-progress" role="progressbar" aria-label="成长值" aria-valuenow={expInLevel}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
   animate,
@@ -25,7 +25,8 @@ import { isNoSpendExpense } from '../utils/streak';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 import { ExpenseEditorModal } from './ExpenseEditorModal';
-import { DayDetailSheet } from './DayDetailSheet';
+import { SwipeableSheet } from './SwipeableSheet';
+import { ModalToastStack } from './BottomToast';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type { ExpenseSyncStatus } from '../hooks/useExpenseWrites';
 
@@ -107,6 +108,62 @@ interface DayDetailPanelProps {
   onOpenChat?: () => void;
 }
 
+// Keep the menu above the scroll viewport. The native backdrop owns the
+// entire outside tap, including when the menu is inside the day dialog.
+function ExpenseActions({ anchor, onClose, children }: {
+  anchor: HTMLButtonElement;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const reduced = useReducedMotion();
+  useBodyScrollLock(true, true);
+
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = dialog;
+      const viewport = anchor.closest('[data-day-scroll]')?.getBoundingClientRect();
+      const below = rect.bottom + 4;
+      const above = rect.top - height - 4;
+      const top = below + height > (viewport?.bottom ?? window.innerHeight - 8) && above >= 8
+        ? above : below;
+      dialog.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+      dialog.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
+    };
+    dialog.showModal();
+    place();
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      dialog.close();
+    };
+  }, [anchor]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-label="账单操作"
+      className="fixed inset-auto m-0 overflow-visible border-0 bg-transparent p-0 outline-none backdrop:bg-transparent backdrop:touch-none"
+      onCancel={e => { e.preventDefault(); e.stopPropagation(); onClose(); }}
+      onClick={e => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <motion.div
+        initial={reduced ? false : { opacity: 0, scale: 0.94 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.14 }}
+        className="min-w-[118px] bg-[#fbfbfa] rounded-2xl border border-slate-200/90 shadow-xl py-1"
+      >
+        {children}
+      </motion.div>
+    </dialog>
+  );
+}
+
 interface SwipeableRowProps {
   index: number;
   expense: Expense;
@@ -114,10 +171,7 @@ interface SwipeableRowProps {
   sync?: ExpenseSyncStatus;
   audToCnyRate: number;
   canShare: boolean;
-  isMenuOpen: boolean;
-  openMenuUpward: boolean;
   isSwipeOpen: boolean;
-  onToggleMenu: (id: string | null) => void;
   onSwipeOpenChange: (id: string | null) => void;
   onEditRow: (expense: Expense) => void;
   onDeleteRow: (expense: Expense) => void;
@@ -131,16 +185,14 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
   sync,
   audToCnyRate,
   canShare,
-  isMenuOpen,
-  openMenuUpward,
   isSwipeOpen,
-  onToggleMenu,
   onSwipeOpenChange,
   onEditRow,
   onDeleteRow,
   onShareRow,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const justSwipedRef = useRef(false);
   const swipeCleanupRef = useRef<(() => void) | null>(null);
@@ -227,7 +279,6 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
         }
         phase = 'horizontal';
         justSwipedRef.current = true;
-        if (isMenuOpen) onToggleMenu(null);
         window.getSelection()?.removeAllRanges();
       }
 
@@ -283,10 +334,6 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
       snapSwipe(false);
       return;
     }
-    if (isMenuOpen) {
-      onToggleMenu(null);
-      return;
-    }
     onEditRow(expense);
   };
 
@@ -322,7 +369,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
               handleRowClick();
             }
@@ -356,10 +403,11 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
                   onClick={(e) => {
                     e.stopPropagation();
                     onSwipeOpenChange(null);
-                    onToggleMenu(isMenuOpen ? null : expense.id);
+                    setMenuAnchor(e.currentTarget);
                   }}
                   aria-label={`更多操作 ${expense.title || `第 ${index + 1} 项`}`}
-                  aria-expanded={isMenuOpen}
+                  aria-haspopup="dialog"
+                  aria-expanded={!!menuAnchor}
                   className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-slate-700"
                 >
                   <MoreHorizontal className="w-4 h-4" />
@@ -381,46 +429,34 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
         </motion.div>
       </div>
 
-      {/* Three-Dot Overflow Menu */}
-      <AnimatePresence>
-        {isMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: openMenuUpward ? 4 : -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: openMenuUpward ? 4 : -4 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.14 }}
-            onPointerDown={(e) => e.stopPropagation()}
-            className={`absolute right-4 z-30 min-w-[118px] bg-[#fbfbfa] rounded-2xl border border-slate-200/90 shadow-xl py-1 ${
-              openMenuUpward ? 'bottom-full mb-1' : 'top-12'
-            }`}
-          >
-            {showShareOption && onShareRow && (
-              <button
-                type="button"
-                onClick={() => {
-                  onToggleMenu(null);
-                  onShareRow(expense);
-                }}
-                className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-slate-800 active:bg-slate-50"
-              >
-                <Forward className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>转发</span>
-              </button>
-            )}
+      {menuAnchor && (
+        <ExpenseActions anchor={menuAnchor} onClose={() => setMenuAnchor(null)}>
+          {showShareOption && onShareRow && (
             <button
               type="button"
               onClick={() => {
-                onToggleMenu(null);
-                onDeleteRow(expense);
+                setMenuAnchor(null);
+                onShareRow(expense);
               }}
-              className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-rose-600 active:bg-rose-50"
+              className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-slate-800 active:bg-slate-50"
             >
-              <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
-              <span>删除</span>
+              <Forward className="w-4 h-4 text-slate-500 shrink-0" />
+              <span>转发</span>
             </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setMenuAnchor(null);
+              onDeleteRow(expense);
+            }}
+            className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-rose-600 active:bg-rose-50"
+          >
+            <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+            <span>删除</span>
+          </button>
+        </ExpenseActions>
+      )}
     </div>
   );
 };
@@ -513,11 +549,18 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   const [shareNote, setShareNote] = useState('');
   const [isSendingShare, setIsSendingShare] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
-  const [confirmNoSpendOpen, setConfirmNoSpendOpen] = useState(false);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  useBodyScrollLock(Boolean(shareDraft || confirmNoSpendOpen));
+  useBodyScrollLock(Boolean(shareDraft));
+
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current;
+    const row = viewport?.querySelector<HTMLElement>('[data-day-highlight]');
+    if (!viewport || !row) return;
+    // Center the search hit without moving the list behind the sheet.
+    viewport.scrollTop = row.offsetTop - (viewport.clientHeight - row.offsetHeight) / 2;
+  }, [sheet?.highlightId]);
 
   const canShare = Boolean(onShareToChat && partnerName && partnerId && myUserId);
 
@@ -559,37 +602,21 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
     setShareDraft(null);
     setShareNote('');
     setShareError(null);
-    setConfirmNoSpendOpen(false);
-    setOpenMenuId(null);
     setOpenSwipeId(null);
   }, [dateKey, ownerFilter]);
 
   useEffect(() => {
-    if (!openMenuId) return;
-    const handlePointerDown = () => {
-      setOpenMenuId(null);
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [openMenuId]);
-
-  useEffect(() => {
+    if (!shareDraft) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (confirmNoSpendOpen || shareDraft || openMenuId) e.preventDefault();
-        if (confirmNoSpendOpen) {
-          setConfirmNoSpendOpen(false);
-        } else if (shareDraft) {
-          setShareDraft(null);
-          setShareNote('');
-        } else if (openMenuId) {
-          setOpenMenuId(null);
-        }
+        e.preventDefault();
+        setShareDraft(null);
+        setShareNote('');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [confirmNoSpendOpen, openMenuId, shareDraft]);
+  }, [shareDraft]);
 
   const handleOpenShareExpense = (expense: Expense) => {
     if (!canShare || !myUserId || !partnerId || !partnerName) return;
@@ -711,8 +738,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
 
   const content = (
     <>
-      {/* Compact No-Spend Toggle Strip (Own View Only) */}
-      {!isReadOnlyView && (
+      {!isReadOnlyView && regularExpenses.length === 0 && (
         <div className="px-4 sm:px-5 pt-3 pb-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
           <span className="mr-auto text-xs sm:text-[13px] font-medium text-slate-600">无消费</span>
           <SyncIndicator status={markerSync} label="无消费" />
@@ -722,15 +748,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             aria-label="无消费"
             disabled={ledgerPending}
             aria-checked={isNoSpendDay}
-            onClick={() => {
-              if (isNoSpendDay) {
-                onClearNoSpendDay(dateKey);
-              } else if (regularExpenses.length > 0) {
-                setConfirmNoSpendOpen(true);
-              } else {
-                onSetNoSpendDay(dateKey);
-              }
-            }}
+            onClick={() => isNoSpendDay ? onClearNoSpendDay(dateKey) : onSetNoSpendDay(dateKey)}
             className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
               isNoSpendDay ? 'bg-emerald-500' : 'bg-slate-200'
             }`}
@@ -745,80 +763,42 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       )}
 
       {!isNoSpendDay && (
-        <>
-          {/* Expense Item Feed */}
-          <div className="border-t border-slate-100/90 divide-y divide-slate-100/90">
-            {regularExpenses.length > 0 ? (
-              regularExpenses.map((item, idx) =>
-                isReadOnlyView || item.isMine === false ? (
-                  <ReadOnlyRow
-                    key={item.id}
-                    highlighted={sheet?.highlightId === item.id}
-                    index={idx}
-                    expense={item}
-                    audToCnyRate={audToCnyRate}
-                    canShare={canShare}
-                    onShareRow={handleOpenShareExpense}
-                  />
-                ) : (
-                  <SwipeableRow
-                    key={item.id}
-                    highlighted={sheet?.highlightId === item.id}
-                    index={idx}
-                    expense={item}
-                    sync={sync.get(item.id)}
-                    audToCnyRate={audToCnyRate}
-                    canShare={canShare}
-                    isMenuOpen={openMenuId === item.id}
-                    openMenuUpward={
-                      regularExpenses.length > 1 && idx === regularExpenses.length - 1
-                    }
-                    isSwipeOpen={openSwipeId === item.id}
-                    onToggleMenu={setOpenMenuId}
-                    onSwipeOpenChange={setOpenSwipeId}
-                    onEditRow={(exp) => setEditorState({ mode: 'edit', expense: exp })}
-                    onDeleteRow={onDeleteRow}
-                    onShareRow={handleOpenShareExpense}
-                  />
-                ),
-              )
-            ) : (
-              <div className="py-8 px-4 text-center text-xs text-slate-400">
-                {ledgerPending ? null : isReadOnlyView ? '无记录' : '暂无记录'}
-              </div>
-            )}
-          </div>
-
-          {/* Card Footer: Total + Forward */}
-          <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-baseline gap-2">
-                <span className="text-xs font-medium text-slate-400">合计</span>
-                <span className="font-num text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-                  {ledgerPending ? '—' : formatCurrencyExact(savedTotal)}
-                </span>
-              </div>
-              {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (
-                <div className="mt-0.5 flex items-center gap-2 text-[11px]">
-                  <span className="font-num text-slate-400 truncate">
-                    1 AUD ≈ ¥{audToCnyRate.toFixed(2)}
-                  </span>
-                </div>
-              )}
+        <div className="border-t border-slate-100/90 divide-y divide-slate-100/90">
+          {regularExpenses.length > 0 ? (
+            regularExpenses.map((item, idx) =>
+              isReadOnlyView || item.isMine === false ? (
+                <ReadOnlyRow
+                  key={item.id}
+                  highlighted={sheet?.highlightId === item.id}
+                  index={idx}
+                  expense={item}
+                  audToCnyRate={audToCnyRate}
+                  canShare={canShare}
+                  onShareRow={handleOpenShareExpense}
+                />
+              ) : (
+                <SwipeableRow
+                  key={item.id}
+                  highlighted={sheet?.highlightId === item.id}
+                  index={idx}
+                  expense={item}
+                  sync={sync.get(item.id)}
+                  audToCnyRate={audToCnyRate}
+                  canShare={canShare}
+                  isSwipeOpen={openSwipeId === item.id}
+                  onSwipeOpenChange={setOpenSwipeId}
+                  onEditRow={(exp) => setEditorState({ mode: 'edit', expense: exp })}
+                  onDeleteRow={onDeleteRow}
+                  onShareRow={handleOpenShareExpense}
+                />
+              ),
+            )
+          ) : (
+            <div className="py-8 px-4 text-center text-xs text-slate-400">
+              {ledgerPending ? null : isReadOnlyView ? '无记录' : '暂无记录'}
             </div>
-
-            {canShare && regularExpenses.length > 0 && (
-              <button
-                type="button"
-                onClick={handleOpenShareDayTotal}
-                aria-label="转发当日总额到聊天"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 text-slate-600 active:bg-slate-200 active:text-emerald-600 shrink-0"
-              >
-                <Forward className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </>
+          )}
+        </div>
       )}
     </>
   );
@@ -831,10 +811,40 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
     >
       {heading}
       {sheet ? (
-        <div data-day-scroll className="relative min-h-0 overflow-y-auto overscroll-contain no-scrollbar">
+        <div ref={scrollRef} data-day-scroll className="relative min-h-0 overflow-y-auto overscroll-contain no-scrollbar">
           {content}
         </div>
       ) : content}
+      {!isNoSpendDay && (
+        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2">
+              <span className="text-xs font-medium text-slate-400">合计</span>
+              <span className="font-num text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                {ledgerPending ? '—' : formatCurrencyExact(savedTotal)}
+              </span>
+            </div>
+            {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (
+              <div className="mt-0.5 flex items-center gap-2 text-[11px]">
+                <span className="font-num text-slate-400 truncate">
+                  1 AUD ≈ ¥{audToCnyRate.toFixed(2)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {canShare && regularExpenses.length > 0 && (
+            <button
+              type="button"
+              onClick={handleOpenShareDayTotal}
+              aria-label="转发当日总额到聊天"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 text-slate-600 active:bg-slate-200 active:text-emerald-600 shrink-0"
+            >
+              <Forward className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
       {sheet && addButton && <div className="shrink-0 px-4 pt-2">{addButton}</div>}
     </section>
   );
@@ -870,58 +880,6 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             : undefined
         }
       />
-
-      {/* Confirm Clear Records for No-Spend Day */}
-      <AnimatePresence>
-        {confirmNoSpendOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
-            onClick={() => setConfirmNoSpendOpen(false)}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4 touch-none"
-          >
-            <motion.div
-              initial={{ y: prefersReducedMotion ? 0 : 28, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: prefersReducedMotion ? 0 : 28, opacity: 0 }}
-              transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-sm bg-[#fbfbfa] rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl p-5 pb-[var(--safe-bottom-compact)] sm:pb-5 space-y-4"
-            >
-              <div className="space-y-1.5">
-                <h3 className="text-base font-semibold text-slate-900">
-                  设为当日无消费？
-                </h3>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  当日已有 {regularExpenses.length} 条消费记录，选择「无消费」将会清空当日已记录的账目。
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setConfirmNoSpendOpen(false)}
-                  className="flex-1 min-h-[44px] rounded-xl bg-slate-100 text-slate-700 text-sm font-medium active:bg-slate-200"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmNoSpendOpen(false);
-                    onSetNoSpendDay(dateKey);
-                  }}
-                  className="flex-1 min-h-[44px] rounded-xl bg-rose-600 text-white text-sm font-semibold active:opacity-85"
-                >
-                  清空并设为无消费
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Forward Confirm Sheet (#1a1a22 Theme Gray + #fbfbfa Card & Input) */}
       <AnimatePresence>
@@ -1011,9 +969,10 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   );
 
   return sheet ? (
-    <DayDetailSheet {...sheet} title={title} overlays={overlays}
-      overlayOpen={Boolean(editorState || shareDraft || confirmNoSpendOpen)}>
+    <SwipeableSheet title={title} closeLabel="关闭账单详情" onClose={sheet.onClose} preserveSticky
+      overlays={<>{overlays}<ModalToastStack /></>}
+      overlayOpen={Boolean(editorState || shareDraft)}>
       {panel}
-    </DayDetailSheet>
+    </SwipeableSheet>
   ) : <>{panel}{overlays}</>;
 };

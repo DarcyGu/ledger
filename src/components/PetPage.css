@@ -314,7 +314,6 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   color: var(--color-slate-500);
 }
 .pet-sheet-heading button:first-child { left: 12px; background: none; }
-.pet-sheet-heading button:focus-visible { outline: none; background: var(--color-slate-200); border-radius: 50%; }
 .pet-sheet-body {
   overflow-y: auto;
   overscroll-behavior: contain;

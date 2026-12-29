@@ -72,7 +72,7 @@
 .stats-period button:nth-child(2):has(svg) { font-size: 12px; }
 .stats-controls .stats-segment { margin-left: auto; }
 .stats-grid { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 12px; }
-.stats-card, .stats-sheet {
+.stats-card, .stats-sheet-inner {
   color-scheme: light;
   color: var(--stats-ink);
   background: #fbfbfa;
@@ -157,17 +157,9 @@
 .stats-records p { color: var(--stats-muted); font-size: 12px; }
 .stats-empty { display: grid; place-items: center; gap: 12px; padding-block: 42px; color: #7c8899; font-size: 14px; border-top: 1px solid var(--stats-line); }
 .stats-empty button { color: var(--stats-green); padding: 6px 12px; background: #dff5eb; border-radius: 12px; }
-.stats-sheet {
-  width: min(100%, 480px); max-width: none;
-  max-height: 90dvh; margin: auto auto 0;
-  border-radius: 24px 24px 0 0;
-  overscroll-behavior: contain;
-}
 .stats-sheet::backdrop { background: #0008; }
-.stats-sheet-inner { display: flex; flex-direction: column; max-height: 90dvh; }
-.stats-sheet header { position: relative; flex: none; padding: 20px 54px 15px; text-align: center; }
-.stats-sheet header button { position: absolute; right: 16px; top: 14px; display: grid; place-items: center; border-radius: 50%; width: 34px; height: 34px; background: #edf0f3; color: #607083; }
-.stats-sheet header button:focus-visible { outline: none; background: #d5dbe3; }
+.stats-sheet-inner { display: flex; flex-direction: column; max-height: 90dvh; border-radius: inherit; }
+.stats-sheet header { flex: none; padding: 26px 54px 12px; text-align: center; }
 .stats-sheet-body { padding: 4px 20px var(--safe-bottom-compact); overflow-y: auto; overscroll-behavior: contain; }
 .stats-detail-total { background: #e3f5ee; color: var(--stats-green); padding: 14px; border-radius: 14px; margin-bottom: 10px; }
 .stats-detail-row { padding-block: 13px; gap: 12px; font-size: 15px; }
@@ -185,7 +177,8 @@
 .stats-apply { background: #00ae7b; color: white; font-size: 15px; font-weight: 600; width: 100%; border-radius: 16px; min-height: 48px; }
 @media (min-width: 640px) {
   .stats-page { padding-inline: 24px; }
-  .stats-sheet { margin: auto; border-radius: 24px; }
+  .stats-sheet { top: 0; margin: auto; }
+  .stats-sheet > div { border-radius: 24px; }
   .stats-sheet-body { padding-bottom: 24px; }
 }
 @media (min-width: 880px) {
@@ -207,8 +200,6 @@
     transition: transform .23s cubic-bezier(.22, 1, .36, 1), width .23s cubic-bezier(.22, 1, .36, 1);
   }
   .stats-segment button { transition: color .15s ease; }
-  .stats-sheet[open] { animation: stats-sheet-in .18s ease-out; }
-  @keyframes stats-sheet-in { from { transform: translateY(32px); opacity: 0; } }
 }
 .stats-cursor { font-size: 13px; color: var(--stats-muted); }
 .stats-cursor strong { color: var(--stats-green); }
