@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ApiError, feedPetApi, fetchBootstrap, fetchExpenses, setRequestAccount, updatePetApi,
+  ApiError, feedPetApi, fetchBootstrap, fetchExpenses, petTasksApi, setRequestAccount, updatePetApi,
 } from '../src/api/client.ts';
 
 test('a lost pet response keeps the operation ID until confirmed, even on a manual retry', async t => {
@@ -40,6 +40,52 @@ test('a stale room returns the latest confirmed state without replaying the writ
   await assert.rejects(feedPetApi({ mode: 'once', expectedCost: 10 }, { userId: 'a', partnerId: 'b', revision: 2 }),
     (err: ApiError) => err.status === 409 && err.data?.pet?.coins === 310);
   assert.equal(calls, 1);
+});
+
+test('claim-all waits for a manual retry and reuses the original operation after a network failure', async t => {
+  const sent: Array<{ id: string | null; body: string }> = [];
+  const ctx = { userId: 'claimant', partnerId: 'partner', revision: 4 };
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    sent.push({ id: new Headers(init.headers).get('x-pet-operation'), body: String(init.body) });
+    if (sent.length === 1) throw new TypeError('connection lost before delivery');
+    return Response.json({ pet: { revision: 5 }, partner: { id: ctx.partnerId }, earnedCoins: 245 });
+  });
+  const claim = () => petTasksApi({
+    op: 'claim', rewards: ['touch', 'feed', 'record', 'yesterday'], todayKey: '2026-12-28', audToCnyRate: 4.7,
+  }, ctx);
+  await assert.rejects(claim, { message: '网络连接不稳定，请稍后重试' });
+  assert.equal(sent.length, 1);
+  const result = await claim();
+  assert.equal(result.earnedCoins, 245);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].id);
+  assert.deepEqual(sent[1], sent[0]);
+});
+
+test('single reward claims distinguish timeouts, server failures and business errors without resubmitting', async t => {
+  const responses = [
+    new DOMException('aborted', 'AbortError'),
+    new Response('Request Timeout', { status: 408 }),
+    new Response('Gateway Timeout', { status: 504 }),
+    Response.json({ error: 'failed' }, { status: 503 }),
+    new Response('<html>Bad Gateway</html>', { status: 502 }),
+    new Response('<html>Invalid response</html>'),
+    Response.json({ error: '任务尚未完成或奖励已领取' }, { status: 409 }),
+  ];
+  const ids: (string | null)[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    ids.push(new Headers(init.headers).get('x-pet-operation'));
+    const response = responses.shift();
+    if (response instanceof DOMException) throw response;
+    return response;
+  });
+  const ctx = { userId: 'claim-limit', partnerId: 'partner', revision: 5 };
+  const claim = () => petTasksApi({ op: 'claim', rewards: ['record'], todayKey: '2026-12-28' }, ctx);
+  for (const status of [0, 408, 504]) await assert.rejects(claim, { status, message: '请求超时，请稍后重试' });
+  for (const status of [503, 502, 0]) await assert.rejects(claim, { status, message: '服务器异常，请稍后重试' });
+  await assert.rejects(claim, { status: 409, message: '任务尚未完成或奖励已领取' });
+  assert.equal(ids.length, 7);
+  assert.equal(new Set(ids).size, 1);
 });
 
 test('only verified bootstrap headers can unlock a matching cached account', async t => {

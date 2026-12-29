@@ -9,6 +9,8 @@ import {
 import { applyFeedPet, applyPetTasks, assertPetCoinChange } from '../edge-functions/_lib/petLogic.ts';
 import { expensesHashKey, petCoinLedgerKey, petRoomKey, sessionKey, sha256Hex, userKeyById } from '../edge-functions/_lib/upstashLedger.ts';
 import { petRequest } from './petRequestFixture.ts';
+import { handlePetRequest } from '../edge-functions/_lib/petRequest.ts';
+import { petTasksApi } from '../src/api/client.ts';
 import { petActivity } from '../src/utils/petActivity.ts';
 
 const a = { id: 'a', username: '阿青' };
@@ -112,9 +114,49 @@ test('local midnight in Sydney and China, feed merging and stale dates', t => {
 });
 
 const socket = process.env.TEST_REDIS_SOCKET;
+const db = (...args: (string | number)[]) => JSON.parse(execFileSync('redis-cli',
+  ['-2', '-n', '12', '--json', '-s', socket!, ...args.map(String)], { encoding: 'utf8' }));
+
+test('manual retry after a gateway timeout replays the record reward receipt without paying twice', { skip: !socket }, async t => {
+  const ctx = { userId: 'one', partnerId: 'two', revision: 7 };
+  const token = 'r'.repeat(43);
+  const day = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const progress = { touch: 'claimed', feed: 'claimed', record: 'done' };
+  const key = petRoomKey(ctx.userId, ctx.partnerId);
+  const ledger = petCoinLedgerKey(ctx.userId, ctx.partnerId);
+  db('SET', sessionKey(await sha256Hex(token)), JSON.stringify({ userId: ctx.userId }));
+  for (const [id, partnerId] of [['one', 'two'], ['two', 'one']]) {
+    db('SET', userKeyById(id), JSON.stringify({ id, username: id, partnerId }));
+  }
+  db('SET', key, JSON.stringify({ ...room(), revision: 7, coins: 614, dailyTasksByUser: { one: { [day]: progress } } }));
+  const before = db('LLEN', ledger);
+  const env = { UPSTASH_REDIS_REST_URL: 'https://redis.invalid', UPSTASH_REDIS_REST_TOKEN: 'local' };
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === env.UPSTASH_REDIS_REST_URL) return Response.json({ result: db(...JSON.parse(String(init.body))) });
+    assert.equal(url, '/api/pet/tasks');
+    const headers = new Headers(init.headers);
+    headers.set('cookie', 'daxi_session=one.' + token);
+    const request = new Request('https://example.invalid' + url, { ...init, headers });
+    const response = await handlePetRequest({ request, env }, 'tasks');
+    assert.equal(response.status, 200);
+    if (++attempts === 1) return new Response('Gateway Timeout', { status: 504 });
+    return response;
+  });
+  const claim = () => petTasksApi({ op: 'claim', rewards: ['record'], todayKey: day }, ctx);
+  await assert.rejects(claim, { status: 504, message: '请求超时，请稍后重试' });
+  assert.equal(attempts, 1);
+  const result = await claim();
+  assert.equal(attempts, 2);
+  assert.equal(result.earnedCoins, 20);
+  assert.equal(result.pet?.dailyTasksByUser?.one[day].record, 'claimed');
+  assert.equal(result.pet?.coins, 634);
+  assert.equal(JSON.parse(db('GET', key)).revision, 8);
+  assert.equal(db('LLEN', ledger), before + 1);
+  assert.equal(JSON.parse(db('LINDEX', ledger, 0)).taskId, 'record');
+});
+
 test('Redis verifies own expense and atomically appends one receipt per reward on concurrent collection', { skip: !socket }, async t => {
-  const db = (...args: (string | number)[]) => JSON.parse(execFileSync('redis-cli',
-    ['-2', '-n', '12', '--json', '-s', socket!, ...args.map(String)], { encoding: 'utf8' }));
   const key = petRoomKey(a.id, b.id);
   const coins = petCoinLedgerKey(a.id, b.id);
   db('SET', sessionKey(await sha256Hex('x'.repeat(43))), JSON.stringify({ userId: a.id }));
