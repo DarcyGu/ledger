@@ -3,17 +3,25 @@ import { createPortal } from 'react-dom';
 import { CheckCircle2, CircleAlert, RotateCcw } from 'lucide-react';
 
 const ToastTarget = createContext<HTMLDivElement | null>(null);
+const ModalTarget = createContext<((node: HTMLDivElement | null) => void) | null>(null);
 const stackClass = 'pointer-events-none fixed inset-x-4 bottom-[var(--toast-bottom,var(--safe-bottom))] z-[60] flex flex-col items-center gap-2';
 
 // Keep notices in one stack, outside scrolling pages and transformed drawers.
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const [modal, setModal] = useState<HTMLDivElement | null>(null);
   return (
-    <ToastTarget.Provider value={target}>
-      {children}
+    <ToastTarget.Provider value={modal ?? target}>
+      <ModalTarget.Provider value={setModal}>{children}</ModalTarget.Provider>
       <div ref={setTarget} className={stackClass} />
     </ToastTarget.Provider>
   );
+}
+
+// Native modal dialogs make the normal toast stack inert, including Undo.
+export function ModalToastStack() {
+  const ref = useContext(ModalTarget);
+  return <div ref={ref} className={stackClass} />;
 }
 
 export function ToastSlot({ children }: { children: ReactNode }) {

@@ -63,6 +63,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+[data-day-highlight] { position: relative; }
+[data-day-highlight]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  background: #10b9811c;
+  animation: day-highlight 1.65s ease-out forwards;
+}
+@keyframes day-highlight {
+  0%, 45% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-day-highlight]::after { animation-timing-function: step-end; }
+}
+
 /* Hide scrollbars cleanly */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
