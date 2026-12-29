@@ -516,7 +516,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                     </>
                                   ) : (
                                     isNoSpend && (
-                                      <span className="text-[9.5px] font-medium text-slate-100/70">无消费</span>
+                                      <span className="text-[9.5px] font-medium text-slate-400">无消费</span>
                                     )
                                   ))}
                               </div>
