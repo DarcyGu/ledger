@@ -336,7 +336,8 @@ const claimTurns = authorizeRoom + `
     local raw = redis.call('HGET', KEYS[7], id)
     local turn = raw and cjson.decode(raw)
     local auth = turn and redis.call('GET', turn.sessionKey)
-    if not auth or cjson.decode(auth).userId ~= turn.senderId or turn.petName ~= cjson.decode(room).name then
+    local sender = turn and (turn.senderId == me.id and me or partner)
+    if not validSession(auth, sender) or sender.id ~= turn.senderId or turn.petName ~= cjson.decode(room).name then
       if #turns > 0 then break end
       redis.call('LPOP', KEYS[6])
       redis.call('HDEL', KEYS[7], id)
@@ -367,7 +368,8 @@ const commitReply = authorizeRoom + queueChatPush + `
     if redis.call('LINDEX', KEYS[10], i-1) ~= answer.id then return {'stale'} end
     local turn = cjson.decode(redis.call('HGET', KEYS[11], answer.id))
     local auth = redis.call('GET', turn.sessionKey)
-    if not auth or cjson.decode(auth).userId ~= turn.senderId then return {'stale'} end
+    local sender = turn.senderId == me.id and me or partner
+    if sender.id ~= turn.senderId or not validSession(auth, sender) then return {'stale'} end
   end
   local function archive(target)
     if target == 'partner' then return KEYS[8] end

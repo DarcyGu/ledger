@@ -12,6 +12,22 @@ export function publicProfile({ id, username, nickname, avatar }: PublicProfile)
 
 export type ProfileChange = { nickname: string } | { username: string; password: string };
 
+export interface PasswordChange {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export function validatePasswordChange(input: unknown): PasswordChange | { error: string } {
+  const { currentPassword, newPassword } = (input ?? {}) as Partial<PasswordChange>;
+  if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128) {
+    return { error: '请输入当前密码' };
+  }
+  if (typeof newPassword !== 'string' || !newPassword.trim()) return { error: '请输入新密码' };
+  if (newPassword.length < 6 || newPassword.length > 128) return { error: '新密码需为 6–128 位' };
+  if (currentPassword === newPassword) return { error: '新密码不能与当前密码相同' };
+  return { currentPassword, newPassword };
+}
+
 export function validateProfileChange(input: unknown): ProfileChange | { error: string } {
   if (!input || typeof input !== 'object') return { error: '请填写个人资料' };
   const data = input as Record<string, unknown>;

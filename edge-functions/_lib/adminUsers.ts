@@ -80,9 +80,9 @@ async function scanAllKeys(cfg: UpstashConfig, pattern: string): Promise<string[
   return Array.from(keys);
 }
 
-async function findSessionKeysByUser(cfg: UpstashConfig): Promise<Map<string, string[]>> {
+async function findSessionKeysByUser(cfg: UpstashConfig) {
   const sessionKeys = await scanAllKeys(cfg, 'ledger:session:*');
-  const map = new Map<string, string[]>();
+  const map = new Map<string, { key: string; version?: string }[]>();
   if (sessionKeys.length === 0) return map;
 
   const replies = await redisPipeline(
@@ -93,11 +93,12 @@ async function findSessionKeysByUser(cfg: UpstashConfig): Promise<Map<string, st
     const raw = replies[i]?.result;
     if (typeof raw !== 'string') continue;
     try {
-      const parsed = JSON.parse(raw) as { userId?: unknown };
+      const parsed = JSON.parse(raw) as { userId?: unknown; sessionVersion?: string };
       if (typeof parsed?.userId !== 'string' || !parsed.userId) continue;
+      const session = { key: sessionKeys[i], version: parsed.sessionVersion };
       const list = map.get(parsed.userId);
-      if (list) list.push(sessionKeys[i]);
-      else map.set(parsed.userId, [sessionKeys[i]]);
+      if (list) list.push(session);
+      else map.set(parsed.userId, [session]);
     } catch {
       // ignore malformed session record
     }
@@ -158,7 +159,7 @@ export async function listAdminUsers(cfg: UpstashConfig): Promise<AdminUsersList
 
     const partner = u.partnerId ? byId.get(u.partnerId) : undefined;
     const validMutualPartner = partner && partner.partnerId === u.id ? partner : null;
-    const activeSessions = sessionsByUser.get(u.id)?.length ?? 0;
+    const activeSessions = sessionsByUser.get(u.id)?.filter(s => s.version === u.sessionVersion).length ?? 0;
     const dailyDigestEnabled = u.dailyDigestEnabled !== false;
     const pairDailyDigestActive = Boolean(
       validMutualPartner
@@ -232,7 +233,7 @@ export async function revokeAllUserSessions(
   if (keys.length === 0) return 0;
   await redisPipeline(
     cfg,
-    keys.map((k) => ['DEL', k]),
+    keys.map(({ key }) => ['DEL', key]),
   );
   return keys.length;
 }

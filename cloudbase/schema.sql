@@ -37,3 +37,25 @@ ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.users, public.sessions, public.expenses FROM anon, authenticated;
+
+-- The REST backend must verify the session, change the hash and revoke other
+-- devices in one transaction. Only the server may submit password hashes.
+CREATE OR REPLACE FUNCTION public.change_ledger_password(
+  account_id TEXT, current_token_hash TEXT, previous_hash TEXT, next_hash TEXT,
+  new_token_hash TEXT, new_expiry TIMESTAMPTZ
+) RETURNS BOOLEAN LANGUAGE plpgsql SECURITY INVOKER AS $$
+BEGIN
+  UPDATE public.users SET password_hash = next_hash
+    WHERE id = account_id AND password_hash = previous_hash AND EXISTS (
+      SELECT 1 FROM public.sessions
+      WHERE token_hash = current_token_hash AND user_id = account_id AND expires_at > NOW() FOR UPDATE
+    );
+  IF NOT FOUND THEN RETURN FALSE; END IF;
+  DELETE FROM public.sessions WHERE user_id = account_id AND token_hash <> current_token_hash;
+  UPDATE public.sessions SET token_hash = new_token_hash, expires_at = new_expiry
+    WHERE user_id = account_id AND token_hash = current_token_hash;
+  RETURN TRUE;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.change_ledger_password(TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.change_ledger_password(TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) TO service_role;
