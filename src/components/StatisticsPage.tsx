@@ -22,7 +22,11 @@ interface PageProps {
   partner: PartnerInfo | null;
 }
 
-const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = new Intl.NumberFormat('zh-CN', {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const yuan = (cents: number) => '¥' + money.format(Math.round(cents) / 100);
 const percent = (value: number, total: number) => total ? +(value * 100 / total).toFixed(1) + '%' : '0%';
 const modes = { week: '周', month: '月', year: '年', custom: '自定义' };

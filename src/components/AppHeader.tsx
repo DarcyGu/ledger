@@ -11,6 +11,7 @@ interface AppHeaderProps {
   syncing: boolean;
   accountName?: string;
   showPetEntry: boolean;
+  hasPetReward: boolean;
   avatarUrl?: string | null;
   onSelectPage: (page: AppActivePage) => void;
   onOpenSettings: () => void;
@@ -55,6 +56,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   syncing,
   accountName,
   showPetEntry,
+  hasPetReward,
   avatarUrl,
   onSelectPage,
   onOpenSettings,
@@ -105,14 +107,19 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               <button
                 type="button"
                 aria-current={activePage === 'pet' ? 'page' : undefined}
-                aria-label="暹罗猫小窝"
+                aria-label={hasPetReward ? '暹罗猫小窝，有奖励可领取' : '暹罗猫小窝'}
                 title="暹罗猫小窝"
                 onClick={() => onSelectPage('pet')}
                 className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
                   activePage === 'pet' ? 'text-emerald-400' : 'text-slate-400'
                 }`}
               >
-                <PawIcon className="w-[20px] h-[20px]" />
+                <span className="relative">
+                  <PawIcon className="size-5" />
+                  {hasPetReward && (
+                    <span aria-hidden="true" className="pointer-events-none absolute -right-0.5 -top-0.5 size-[7px] rounded-full bg-[#ff453a] ring-2 ring-[#1a1a22]" />
+                  )}
+                </span>
               </button>
             )}
           </nav>

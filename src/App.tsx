@@ -69,8 +69,9 @@ import { usePetRoom } from './hooks/usePetRoom';
 import { useExpenseWrites } from './hooks/useExpenseWrites';
 import { newExpense, operationId } from './utils/expenseOutbox';
 import { useMonthlyLedger } from './hooks/useMonthlyLedger';
-import { streakDay } from './utils/monthlyLedger';
+import { needsMonth, streakDay } from './utils/monthlyLedger';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
+import { getPetRewards } from './utils/petRewards';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, getMonthKey, parseDateKey } from './utils/date';
 import { NO_SPEND_TITLE, computePartnerStreak, isNoSpendExpense } from './utils/streak';
@@ -230,6 +231,8 @@ export default function App({ onInitialReady }: AppProps) {
   const ledgerReturn = useRef<{ page: 'calendar' | 'list' | 'statistics'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [listSearch, setListSearch] = useState<ListSearch | null>(null);
+  const [listDay, setListDay] = useState<{ date: string; highlightId?: string } | null>(null);
+  useEffect(() => { setListDay(null); }, [activePage, authUser?.id, partner?.id, ownerFilter]);
   const search = activePage === 'list' ? listSearch : null;
   const searchHistory = Boolean(search?.allMonths && search.query.trim());
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
@@ -238,6 +241,7 @@ export default function App({ onInitialReady }: AppProps) {
   });
   const [monthDirection, setMonthDirection] = useState<number>(1);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(() => todayKey);
+  const detailDate = activePage === 'list' ? listDay?.date : selectedDateKey;
   const [statsPeriod, setStatsPeriod] = useState<Period>({ mode: 'month' });
   const [statsOwner, setStatsOwner] = useState<StatisticsOwner>('mine');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -1539,22 +1543,13 @@ export default function App({ onInitialReady }: AppProps) {
           amount: 0,
           currency: 'CNY',
         };
-        setLocalExpenses((prev) => [
-          ...prev.filter((item) => item.date !== dateKey),
-          newItem,
-        ]);
+        setLocalExpenses(prev => prev.some(item => item.date === dateKey) ? prev : [...prev, newItem]);
         return;
       }
 
-      const existingMine = cloudExpenses.filter(
-        (item) => item.date === dateKey && item.isMine !== false,
-      );
-      if (existingMine.length === 1 && isNoSpendExpense(existingMine[0])) {
-        return;
-      }
+      if (cloudExpenses.some(item => item.date === dateKey && item.isMine !== false)) return;
 
-      writes.enqueue(newExpense({ date: dateKey, title: NO_SPEND_TITLE, amount: 0, currency: 'CNY' },
-        existingMine.map(item => item.id)));
+      writes.enqueue(newExpense({ date: dateKey, title: NO_SPEND_TITLE, amount: 0, currency: 'CNY' }, []));
     },
     [cloudExpenses, isCloudMode, ownerFilter, partner, writes.enqueue],
   );
@@ -1670,6 +1665,14 @@ export default function App({ onInitialReady }: AppProps) {
 
   const inPetRoom = activePage === 'pet' && isCloudMode && !!authUser && !!partner;
   const isFullPage = inPetRoom || inChatPage;
+  const petLedgerPending = sessionPending || tasksPending || awaitingSnapshot;
+  const hasPetReward = useMemo(() => {
+    if (isFullPage || !authUser || !partner || !petState) return false;
+    return getPetRewards({
+      pet: petState, myUserId: authUser.id, partnerId: partner.id, expenses: cloudExpenses,
+      todayKey, audToCnyRate: audRateInfo.rate, ledgerPending: petLedgerPending,
+    }).hasReward;
+  }, [isFullPage, authUser, partner, petState, cloudExpenses, todayKey, audRateInfo.rate, petLedgerPending]);
 
   const restoreLedgerFromSubpage = useCallback(() => {
     const { page, scrollY } = ledgerReturn.current;
@@ -1720,6 +1723,7 @@ export default function App({ onInitialReady }: AppProps) {
           syncing={syncStatus === 'syncing'}
           accountName={myName}
           showPetEntry={Boolean(isCloudMode && partner)}
+          hasPetReward={hasPetReward}
           avatarUrl={authUser?.avatar ?? null}
           onSelectPage={page => {
             if (page === 'pet') {
@@ -1761,7 +1765,7 @@ export default function App({ onInitialReady }: AppProps) {
             onTask={handlePetTask}
             todayExpenseId={todayExpenseId}
             syncingTask={syncingTask}
-            ledgerPending={sessionPending || tasksPending || awaitingSnapshot}
+            ledgerPending={petLedgerPending}
             onSetPartnerBudget={handleSetPartnerBudget}
             onUpdatePet={handleUpdatePet}
             onGoToDate={handleGoToDateFromPet}
@@ -1821,12 +1825,19 @@ export default function App({ onInitialReady }: AppProps) {
             onOpenStreak={() => setIsStreakOpen(true)}
             onChangeMonth={handleChangeMonth}
             onSelectDate={handleSelectDate}
+            onOpenDay={(date, highlightId) => setListDay({ date, highlightId })}
             detailPanel={
-              selectedDateKey ? (
+              detailDate ? (
                 <DayDetailPanel
-                  ledgerPending={ledgerPending}
+                  sheet={activePage === 'list' ? {
+                    highlightId: listDay?.highlightId,
+                    onClose: () => setListDay(null),
+                  } : undefined}
+                  ledgerPending={activePage === 'list'
+                    ? sessionPending || !!(ledgerPage && needsMonth(ledgerPage, detailDate.slice(0, 7)))
+                    : ledgerPending}
                   sync={writes.sync}
-                  dateKey={selectedDateKey}
+                  dateKey={detailDate}
                   todayKey={todayKey}
                   expenses={filteredExpenses}
                   audMode={audMode}
