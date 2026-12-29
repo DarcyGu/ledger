@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import type { PartnerStreak } from '../utils/streak';
 import { IosUserIcon } from './IosIcons';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useSheetMotion } from '../hooks/useSheetMotion';
 
 interface StreakModalProps {
   isOpen: boolean;
@@ -27,47 +28,12 @@ export const StreakModal: React.FC<StreakModalProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const isLit = streak.status === 'active';
 
-  useBodyScrollLock(isOpen && streak.days > 0);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
-
   return (
     <AnimatePresence>
       {isOpen && streak.days > 0 && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="双人连续记录火花"
-        >
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/55 backdrop-blur-xs touch-none"
-          />
-
-          {/* Sliding Bottom Sheet (#1a1a22 Theme Gray + #fbfbfa Card) */}
-          <motion.div
-            initial={{ y: prefersReducedMotion ? 0 : '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: prefersReducedMotion ? 0 : '100%' }}
-            transition={
-              prefersReducedMotion
-                ? { duration: 0 }
-                : { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }
-            }
-            className="relative z-10 w-full max-w-md bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6 touch-none"
+        <StreakSheet onClose={onClose}>
+          <div role="dialog" aria-modal="true" aria-label="双人连续记录火花"
+            className="bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
           >
             {/* Mobile Sheet Handle */}
             <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
@@ -249,9 +215,36 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                 知道了
               </button>
             </div>
-          </motion.div>
-        </div>
+          </div>
+        </StreakSheet>
       )}
     </AnimatePresence>
   );
 };
+
+function StreakSheet({ onClose, children }: React.PropsWithChildren<Pick<StreakModalProps, 'onClose'>>) {
+  const { present, pan, backdropProps, panelProps } = useSheetMotion(onClose);
+  useBodyScrollLock(true);
+  useEffect(() => {
+    if (!present) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [present, onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 overflow-hidden"
+    >
+      <motion.div {...backdropProps} onClick={present ? onClose : undefined}
+        className="absolute inset-0 bg-black/55 backdrop-blur-xs touch-none" />
+      <motion.div {...panelProps} {...pan}
+        className="relative z-10 w-full max-w-md touch-none select-none"
+      >
+        {children}
+      </motion.div>
+    </div>
+  );
+}
