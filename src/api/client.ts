@@ -68,6 +68,9 @@ export class ApiError extends Error {
   }
 }
 
+const PET_TIMEOUT = '请求超时，请稍后重试';
+const PET_SERVER_ERROR = '服务器异常，请稍后重试';
+
 export interface BootstrapResponse extends MeResponse, ExpensesResponse {
   pet?: PetStateResponse['pet'];
 }
@@ -106,22 +109,31 @@ async function requestJson<T>(
 
   const controller = new AbortController();
   const pet = url.startsWith('/api/pet');
+  const petAction = pet && options.method === 'POST';
   const bounded = pet || url.startsWith('/api/chat/') || !options.method || url.startsWith('/api/auth/') ||
     url === '/api/expenses';
   const timeoutMs = url === '/api/chat/media' ? 40000 : url === '/api/chat/daily-preview' ? 90000 : url === '/api/chat' ? 15000 : bounded ? (pet ? 9000 : 15000) : 0;
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
   try {
     const res = await fetch(url, { ...options, credentials: 'include', headers, signal: controller.signal });
+    // Gateways can return HTML instead of the API's JSON error body.
+    if (petAction && (res.status === 408 || res.status === 504)) throw new ApiError(PET_TIMEOUT, res.status);
+    if (petAction && res.status >= 500) throw new ApiError(PET_SERVER_ERROR, res.status);
     const uid = res.headers.get('X-Ledger-User');
     if (res.ok && uid) onVerified?.(uid, res.headers.get('X-Ledger-Partner') || null);
     const data = await res.json();
     if (!res.ok) throw new ApiError(data?.error || `请求失败 (${res.status})`, res.status, data);
-    if (!data || typeof data !== 'object') throw new Error('Invalid response');
+    if (!data || typeof data !== 'object') throw new SyntaxError('Invalid response');
     return data as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    const message = pet && options.method === 'POST' ? '操作结果待确认，请稍后重试' : '网络连接不稳定，请稍后重试';
-    throw new ApiError(message, 0);
+    if (petAction) {
+      if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        throw new ApiError(PET_TIMEOUT, 0);
+      }
+      if (error instanceof SyntaxError) throw new ApiError(PET_SERVER_ERROR, 0);
+    }
+    throw new ApiError('网络连接不稳定，请稍后重试', 0);
   } finally {
     clearTimeout(timer);
   }
@@ -463,11 +475,11 @@ async function petWrite<T extends PetStateResponse>(action: string, ctx: PetCont
     const data = await requestJson<T>('/api/pet/' + action, {
       method: 'POST', body, headers: { ...roomHeaders(ctx), 'X-Pet-Operation': operation.id },
     }, ctx.token);
-    if (!data.pet) throw new ApiError('未能确认小窝状态，请重试', 0);
+    if (!data.pet) throw new ApiError(PET_SERVER_ERROR, 0);
     clear();
     return data;
   } catch (error) {
-    if (error instanceof ApiError && error.status >= 400 && error.status < 500) clear();
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408) clear();
     throw error;
   }
 }
