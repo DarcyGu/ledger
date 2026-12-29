@@ -28,6 +28,11 @@ export function reportMonths(page: LedgerWindow, period: Period, today: string) 
   return [...new Set(recorded)].filter(m => ranges.some(r => m >= r.start.slice(0, 7) && m <= r.end.slice(0, 7)));
 }
 
+export function searchMonths(page: LedgerWindow, ownerId: string) {
+  const days = page.owners[ownerId]?.days ?? {};
+  return Object.keys(days).filter(month => days[month]).sort().reverse();
+}
+
 export function needsMonth(page: LedgerWindow, m: string) {
   return !page.months.includes(m) && Object.values(page.owners).some(owner => owner.days[m]);
 }

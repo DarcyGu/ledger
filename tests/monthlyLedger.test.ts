@@ -8,7 +8,7 @@ import { expensesHashKey, sessionKey, sha256Hex, userKeyById } from '../edge-fun
 import type { LedgerWindow, LedgerRequest, OwnerCalendar } from '../src/types/ledgerWindow.ts';
 import type { BootstrapResponse } from '../src/api/client.ts';
 import {
-  adjacentMonths, ledgerRequest, mergeWindow, needsMonth, petMonths, reportMonths, streakDay,
+  adjacentMonths, ledgerRequest, mergeWindow, needsMonth, petMonths, reportMonths, searchMonths, streakDay,
 } from '../src/utils/monthlyLedger.ts';
 import { computePartnerStreak } from '../src/utils/streak.ts';
 
@@ -23,6 +23,9 @@ test('month planning includes yesterday at year rollover, adjacent pages and bot
     a: calendar({ '2027-01': 1, '2026-11': 1 }), b: calendar({ '2026-01': 1, '2026-12': 1, '2025-05': 1 }),
   } };
   assert.deepEqual(reportMonths(page, { mode: 'year' }, '2027-01-19').sort(), ['2026-01', '2027-01']);
+  assert.deepEqual(searchMonths(page, 'a'), ['2027-01', '2026-11']);
+  assert.deepEqual(searchMonths(page, 'b'), ['2026-12', '2026-01', '2025-05']);
+  assert.deepEqual(searchMonths(page, 'missing'), []);
   assert.deepEqual(reportMonths(page, { mode: 'custom', start: '2026-12-01', end: '2026-12-31' }, '2027-01-19').sort(),
     ['2026-11', '2026-12']);
   assert.equal(needsMonth(page, '2026-01'), true);
