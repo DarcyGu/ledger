@@ -12,6 +12,7 @@ import express, {
 import {
   createSession,
   hashPassword,
+  newSessionToken,
   normalizeUsername,
   revokeSession,
   validateCredentials,
@@ -36,9 +37,10 @@ import { onRequestGet as edgeBootstrap } from './edge-functions/api/bootstrap.ts
 import { SESSION_TTL_SECONDS, RENEW_BELOW_SECONDS } from './edge-functions/_lib/sessionPolicy.ts';
 import { onRequestGet as edgeAuthMe } from './edge-functions/api/auth/me.ts';
 import { onRequestPost as edgeAuthLogout } from './edge-functions/api/auth/logout.ts';
-import { publicProfile, validateProfileChange } from './src/types/profile.ts';
+import { publicProfile, validatePasswordChange, validateProfileChange } from './src/types/profile.ts';
 import { isExpenseWrite } from './src/types/expenseWrite.ts';
 import { onRequestPost as edgeAuthProfile } from './edge-functions/api/auth/profile.ts';
+import { onRequestPost as edgeAuthPassword } from './edge-functions/api/auth/password.ts';
 import { onRequestPost as edgeAuthAvatar } from './edge-functions/api/auth/avatar.ts';
 import { onRequestPost as edgePairCreate } from './edge-functions/api/pair/create.ts';
 import { onRequestPost as edgePairJoin } from './edge-functions/api/pair/join.ts';
@@ -579,6 +581,10 @@ async function startServer() {
       void runEdgeHandler(req, res, edgeAuthProfile);
       return;
     }
+    if (p === '/auth/password' && m === 'POST') {
+      void runEdgeHandler(req, res, edgeAuthPassword);
+      return;
+    }
     if (p === '/auth/avatar' && m === 'POST') {
       void runEdgeHandler(req, res, edgeAuthAvatar);
       return;
@@ -743,6 +749,7 @@ async function startServer() {
       }
 
       const token = await createSession(db, { id: userId, username: check.username });
+      if (!token) return res.status(401).json({ error: '请重新登录' });
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.status(201).json({
         user: { id: userId, username: check.username, avatar: null },
@@ -775,16 +782,17 @@ async function startServer() {
         return;
       }
 
-      const valid = await verifyPassword(check.password, user.passwordHash);
-      if (!valid) {
+      const verifiedHash = user.passwordHash;
+      if (!await verifyPassword(check.password, verifiedHash)) {
         res.status(401).json({ error: '账号或密码错误' });
         return;
       }
 
       const [token, partner] = await Promise.all([
-        createSession(db, { id: user.id, username: user.nickname || user.username }),
+        createSession(db, { id: user.id, username: user.nickname || user.username }, verifiedHash),
         db.getPartnerInfo(user.id),
       ]);
+      if (!token) return res.status(401).json({ error: '账号或密码错误' });
       res.setHeader('Set-Cookie', buildLocalSessionCookie(req, token));
       res.json({
         user: publicProfile(user),
@@ -840,6 +848,31 @@ async function startServer() {
     if (!updated) return res.status(409).json({ error: '这个用户名已被使用' });
     notifyLocalRealtime(req, user.id, 'profile:changed', 'profile:update', updated.partnerId ?? null);
     res.json({ user: publicProfile(updated) });
+  });
+
+  app.post('/api/auth/password', requireAuth, async (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!verifyExpressMutationOrigin(req)) return res.status(403).json({ error: '非法请求来源' });
+    const change = validatePasswordChange(req.body);
+    if ('error' in change) return res.status(400).json(change);
+    try {
+      const { id, tokenHash } = req.authUser!;
+      const user = await db.findUserById(id);
+      if (!user) return res.status(401).json({ error: '请重新登录' });
+      const previousHash = user.passwordHash;
+      if (!await verifyPassword(change.currentPassword, previousHash)) {
+        return res.status(403).json({ error: '当前密码不正确' });
+      }
+      const nextHash = await hashPassword(change.newPassword);
+      const fresh = newSessionToken();
+      const saved = await db.changePassword({ id, tokenHash, previousHash, nextHash,
+        newTokenHash: fresh.tokenHash, expiresAt: new Date(Date.now() + SESSION_TTL_SECONDS * 1000) });
+      if (!saved) return res.status(409).json({ error: '账号信息已变更，请重新登录' });
+      res.setHeader('Set-Cookie', buildLocalSessionCookie(req, fresh.token));
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: '修改密码失败，请稍后重试' });
+    }
   });
 
   // Update or clear user avatar (local fallback mode)

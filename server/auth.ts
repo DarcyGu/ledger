@@ -80,21 +80,30 @@ function hashTokenId(tokenId: string): string {
   return crypto.createHash('sha256').update(tokenId).digest('hex');
 }
 
+export function newSessionToken() {
+  const tokenId = crypto.randomBytes(32).toString('base64url');
+  return { token: `${tokenId}.${signTokenId(tokenId)}`, tokenHash: hashTokenId(tokenId) };
+}
+
 export async function createSession(
   db: LedgerDatabase,
   user: { id: string; username: string },
-): Promise<string> {
-  const tokenId = crypto.randomBytes(32).toString('base64url');
-  const signature = signTokenId(tokenId);
-  const token = `${tokenId}.${signature}`;
-
+  verifiedHash?: string,
+): Promise<string | null> {
+  const { token, tokenHash } = newSessionToken();
   await db.createSession({
-    tokenHash: hashTokenId(tokenId),
+    tokenHash,
     userId: user.id,
     username: user.username,
     ttlSeconds: SESSION_TTL_SECONDS,
   });
 
+  // SQL reads return a snapshot. A password change during scrypt might
+  // already have revoked sessions before this newly inserted one existed.
+  if (verifiedHash && (await db.findUserById(user.id))?.passwordHash !== verifiedHash) {
+    await db.deleteSession(tokenHash);
+    return null;
+  }
   return token;
 }
 

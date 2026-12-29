@@ -1,6 +1,6 @@
 import { publicProfile, validateProfileChange } from '../../../src/types/profile.ts';
 import {
-  authenticateUpstashRequest, getUpstashConfig, jsonResponse, normalizeUsername, readJsonBody,
+  authenticateUpstashRequest, checkSessionLua, getUpstashConfig, jsonResponse, normalizeUsername, readJsonBody,
   redisCmd, sessionKey, userIdKeyByName, userKeyById, verifyMutationOrigin, verifyPasswordPbkdf2,
   type EdgeRequestContext, type StoredUserRecord,
 } from '../../_lib/upstashLedger.ts';
@@ -8,12 +8,11 @@ import { broadcastSupabaseEventsInBackground, extractClientId } from '../../_lib
 
 // Never separate the uniqueness check from the two index writes. Password
 // verification may race a password reset, logout or another profile edit.
-const saveProfile = `
+const saveProfile = checkSessionLua + `
   local session = redis.call('GET', KEYS[1])
   local raw = redis.call('GET', KEYS[2])
-  if not raw or not session or cjson.decode(session).userId ~= ARGV[1] then return {'expired'} end
-  local user = cjson.decode(raw)
-  if user.disabled or user.id ~= ARGV[1] then return {'expired'} end
+  local user = raw and cjson.decode(raw)
+  if not validSession(session, user) or user.id ~= ARGV[1] then return {'expired'} end
   if ARGV[2] == 'username' then
     if user.passwordHash ~= ARGV[4] or user.username ~= ARGV[5] or redis.call('GET', KEYS[3]) ~= user.id then
       return {'changed'}

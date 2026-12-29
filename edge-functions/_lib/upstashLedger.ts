@@ -45,6 +45,8 @@ export interface StoredUserRecord {
   nickname?: string;
   normalizedUsername: string;
   passwordHash: string;
+  // Absent on accounts and sessions created before their first password change.
+  sessionVersion?: string;
   avatar?: string;
   partnerId?: string;
   disabled?: boolean;
@@ -469,20 +471,23 @@ export async function updateUpstashUserAvatar(
   return JSON.parse(await redisCmd<string>(cfg, ...userPatchCommand(user.id, { avatar })));
 }
 
+export async function newUpstashSessionToken() {
+  const rawBytes = new Uint8Array(32);
+  crypto.getRandomValues(rawBytes);
+  const token = bytesToBase64Url(rawBytes);
+  return { token, tokenHash: await sha256Hex(token) };
+}
+
 export async function createUpstashSession(
   cfg: UpstashConfig,
   user: StoredUserRecord,
 ): Promise<string> {
-  const rawBytes = new Uint8Array(32);
-  crypto.getRandomValues(rawBytes);
-  const token = bytesToBase64Url(rawBytes);
-  const tokenHash = await sha256Hex(token);
-
+  const { token, tokenHash } = await newUpstashSessionToken();
   await redisCmd(
     cfg,
     'SET',
     sessionKey(tokenHash),
-    JSON.stringify({ userId: user.id, username: user.username }),
+    JSON.stringify({ userId: user.id, username: user.username, sessionVersion: user.sessionVersion }),
     'EX',
     SESSION_TTL_SECONDS,
   );
@@ -576,7 +581,7 @@ export async function authenticateUpstashRequest(
   if (checkExpiry) commands.push(['TTL', key]);
   const replies = await checkedBatch(cfg, commands);
   if (replies[0] === null) return null;
-  const { userId } = JSON.parse(String(replies[0]));
+  const { userId, sessionVersion } = JSON.parse(String(replies[0]));
   if (!userId) throw new Error('登录记录格式异常');
   const expectedUser = request.headers.get('x-ledger-user');
   if ((hint && hint !== userId) || (expectedUser && expectedUser !== userId)) return null;
@@ -584,7 +589,7 @@ export async function authenticateUpstashRequest(
   const user: StoredUserRecord | null = hint
     ? JSON.parse(String(replies[1]))
     : await getUserById(cfg, userId);
-  if (user === null || user.disabled === true) return null;
+  if (user === null || user.disabled === true || user.sessionVersion !== sessionVersion) return null;
   if (user.id !== userId) throw new Error('账号记录格式异常');
   const renew = checkExpiry && (!hint || Number(replies.at(-1)) <= RENEW_BELOW_SECONDS);
   return { user, tokenHash, token, renew };
@@ -1032,16 +1037,26 @@ export async function deleteUpstashExpense(
   };
 }
 
+// Fast paths validate the session inside Redis instead of making a separate
+// authentication request. Keep the version check in sync with the one above.
+export const checkSessionLua = `
+  local function validSession(raw, user)
+    if not raw or not user or user.disabled then return false end
+    local s = cjson.decode(raw)
+    if s.userId ~= user.id or s.sessionVersion ~= user.sessionVersion then return false end
+    return s
+  end
+`;
+
 // IDs supplied by a tab only name Redis keys. Check the current session and
 // both sides of the relationship before reading a room AND before committing.
 // Never send password hashes or base64 avatars across the pet hot path.
-export const authorizePair = `
+export const authorizePair = checkSessionLua + `
   local session = redis.call('GET', KEYS[1])
-  if not session or cjson.decode(session).userId ~= ARGV[1] then return {'unauthorized'} end
   local me = redis.call('GET', KEYS[2])
-  if not me then return {'unauthorized'} end
-  me = cjson.decode(me)
-  if me.id ~= ARGV[1] or me.partnerId ~= ARGV[2] then return {'unpaired'} end
+  me = me and cjson.decode(me)
+  if not validSession(session, me) or me.id ~= ARGV[1] then return {'unauthorized'} end
+  if me.partnerId ~= ARGV[2] then return {'unpaired'} end
   local partner = redis.call('GET', KEYS[3])
   if not partner then return {'unpaired'} end
   partner = cjson.decode(partner)
