@@ -9,7 +9,7 @@ import type { useChatNotifications } from '../hooks/useChatNotifications';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type { ExchangeRateInfo, PartnerInfo } from '../types/expense';
-import { validateProfileChange, type ProfileChange } from '../types/profile';
+import { validatePasswordChange, validateProfileChange, type PasswordChange, type ProfileChange } from '../types/profile';
 import { compressAvatarFile } from '../utils/avatar';
 import {
   clearImageCachesForAccount, formatCacheSize, getImageCacheStats, pruneStalePetImageCache,
@@ -31,6 +31,7 @@ interface SettingsDrawerProps {
   audRateInfo: ExchangeRateInfo;
   onUpdateAvatar: (avatar: string | null) => Promise<void>;
   onUpdateProfile: (change: ProfileChange) => Promise<void>;
+  onChangePassword: (change: PasswordChange) => Promise<void>;
   onToggleAudMode: (enabled: boolean) => void;
   onLogin: (username: string, password: string, syncLocal: boolean) => Promise<void>;
   onRegister: (username: string, password: string, syncLocal: boolean) => Promise<void>;
@@ -40,7 +41,7 @@ interface SettingsDrawerProps {
   onLogout: () => Promise<void>;
 }
 
-type Screen = 'settings' | 'auth' | 'profile' | 'username' | 'partner';
+type Screen = 'settings' | 'auth' | 'profile' | 'username' | 'password' | 'partner';
 type PanelProps = SettingsDrawerProps & { pwa: ReturnType<typeof usePWAInstall> };
 type Confirmation = 'unpair' | 'logout' | 'cache';
 
@@ -169,7 +170,8 @@ function SettingsPanel(props: PanelProps) {
   const cacheSize = stats ? formatCacheSize(stats.bytes).replace(/(KB|MB)$/, ' $1') : '计算中…';
   const canInstall = !pwa.isInstalled && (pwa.isInstallable || pwa.isIOS);
   const screen = user ? (page === 'auth' ? 'settings' : page) : (page === 'auth' ? 'auth' : 'settings');
-  const titles = { settings: '设置', profile: '个人资料', username: '修改用户名',
+  const editingAccount = screen === 'username' || screen === 'password';
+  const titles = { settings: '设置', profile: '个人资料', username: '修改用户名', password: '修改密码',
     auth: '达西记账', partner: partner ? '账本搭档' : '邀请搭档' };
   useBodyScrollLock(true);
   useLayoutEffect(() => {
@@ -195,7 +197,7 @@ function SettingsPanel(props: PanelProps) {
     if (busy) return;
     clearToast();
     setFieldError('');
-    if (next === 'profile' && page !== 'username') setNickname(displayName);
+    if (next === 'profile' && !editingAccount) setNickname(displayName);
     if (next === 'username') setHandle(user!.username);
     setPage(next);
   }
@@ -204,7 +206,7 @@ function SettingsPanel(props: PanelProps) {
     if (busy) return;
     if (confirm) setConfirm(null);
     else if (screen === 'settings') onClose();
-    else navigate(screen === 'username' ? 'profile' : 'settings');
+    else navigate(editingAccount ? 'profile' : 'settings');
   }
 
   async function run(key: string, task: () => Promise<void>, success?: string) {
@@ -227,6 +229,18 @@ function SettingsPanel(props: PanelProps) {
   }
 
   function saveProfile(form: HTMLFormElement) {
+    if (screen === 'password') {
+      const fields = new FormData(form);
+      const change = validatePasswordChange({
+        currentPassword: fields.get('currentPassword'), newPassword: fields.get('newPassword'),
+      });
+      if ('error' in change) return setFieldError(change.error);
+      if (change.newPassword !== fields.get('confirm')) return setFieldError('两次输入的新密码不一致');
+      return void run('save', async () => {
+        await props.onChangePassword(change);
+        if (currentUser.current?.id === user?.id) setPage('profile');
+      }, '密码已修改');
+    }
     const rename = screen === 'username';
     if (!rename && nickname.trim() === displayName) return navigate('settings');
     if (rename && handle.trim() === user?.username) return;
@@ -304,7 +318,7 @@ function SettingsPanel(props: PanelProps) {
               <button type="button" aria-label="返回" className="settings-round" disabled={!!busy}
                 onClick={back}><ChevronLeft /></button>
               <h1>{titles[screen]}</h1>
-              {(screen === 'profile' || screen === 'username') && (
+              {(screen === 'profile' || editingAccount) && (
                 <button type="submit" form="profile-form" className="settings-link"
                   disabled={!!busy || (screen === 'username' && handle.trim() === user?.username)}>
                   {busy === 'save' ? '保存中…' : screen === 'profile' ? '完成' : '保存'}
@@ -375,7 +389,7 @@ function SettingsPanel(props: PanelProps) {
           {screen === 'auth' && <AuthScreen onLogin={props.onLogin} onRegister={props.onRegister}
             localExpenseCount={props.localExpenseCount} busy={!!busy}
             submit={(action, success) => run('auth', action, success)} />}
-          {(screen === 'profile' || screen === 'username') && user && (
+          {(screen === 'profile' || editingAccount) && user && (
             <form id="profile-form" onInput={() => setFieldError('')}
               onSubmit={e => { e.preventDefault(); saveProfile(e.currentTarget); }}>
               {screen === 'profile' ? (
@@ -390,8 +404,25 @@ function SettingsPanel(props: PanelProps) {
                       <span className="settings-grow">用户名</span>
                       <span className="settings-value">@{user.username}</span><ChevronRight />
                     </button>
+                    <button type="button" className="settings-row" onClick={() => navigate('password')}>
+                      <span className="settings-grow">修改密码</span><ChevronRight />
+                    </button>
                   </fieldset>
                   <p className="settings-note">搭档和宠物会看到你的昵称。登录时使用用户名。</p>
+                </>
+              ) : screen === 'password' ? (
+                <>
+                  <h3 className="settings-label">当前账号 @{user.username}</h3>
+                  <input readOnly hidden autoComplete="username" value={user.username} />
+                  <fieldset className="settings-group settings-fields" disabled={!!busy}>
+                    <PasswordRow label="当前密码" id="current-password" name="currentPassword"
+                      autoComplete="current-password" placeholder="用于验证身份" enterKeyHint="next" />
+                    <PasswordRow label="新密码" id="new-password" name="newPassword"
+                      autoComplete="new-password" placeholder="6–128 位" enterKeyHint="next" />
+                    <PasswordRow label="确认密码" id="confirm-password" name="confirm"
+                      autoComplete="new-password" placeholder="再次输入新密码" enterKeyHint="done" />
+                  </fieldset>
+                  <p className="settings-note">修改后，本机保持登录，其他设备需重新登录。</p>
                 </>
               ) : (
                 <>

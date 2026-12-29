@@ -1,5 +1,5 @@
 import {
-  getUpstashConfig, jsonResponse, redisCmd, sessionKey, sessionLookup,
+  checkSessionLua, getUpstashConfig, jsonResponse, redisCmd, sessionKey, sessionLookup, userKeyById,
   verifyMutationOrigin, type EdgeRequestContext,
 } from '../../_lib/upstashLedger.ts';
 import { extractClientId } from '../../_lib/supabaseRealtime.ts';
@@ -20,8 +20,11 @@ export async function onRequestPost({ request, env }: EdgeRequestContext) {
   const key = sessionKey(lookup.tokenHash);
   const active = key + ':active';
   try {
-    const valid = await redisCmd(cfg, 'EVAL', `
-      if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+    const valid = await redisCmd(cfg, 'EVAL', checkSessionLua + `
+      local session = redis.call('GET', KEYS[1])
+      if not session then return 0 end
+      local raw = redis.call('GET', ARGV[5] .. cjson.decode(session).userId)
+      if not validSession(session, raw and cjson.decode(raw)) then return 0 end
       if tonumber(redis.call('GET', KEYS[3]) or '0') >= tonumber(ARGV[2]) then return 1 end
       redis.call('SET', KEYS[3], ARGV[2], 'EX', 90)
       redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[3])
@@ -32,7 +35,7 @@ export async function onRequestPost({ request, env }: EdgeRequestContext) {
         redis.call('ZREM', KEYS[2], ARGV[1])
       end
       return 1
-    `, 3, key, active, active + ':' + tab, tab, body.seq, Date.now(), body.visible ? 1 : 0);
+    `, 3, key, active, active + ':' + tab, tab, body.seq, Date.now(), body.visible ? 1 : 0, userKeyById(''));
     return jsonResponse({ ok: !!valid }, valid ? 200 : 401);
   } catch {
     return jsonResponse({ error: '暂时无法同步前台状态' }, 503);

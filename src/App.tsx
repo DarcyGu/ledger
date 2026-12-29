@@ -33,6 +33,7 @@ import {
   syncLocalExpensesApi,
   unpairPartnerApi,
   updateAvatarApi,
+  changePasswordApi,
   updateProfileApi,
   updatePetApi,
   type AuthResponse,
@@ -1883,6 +1884,13 @@ export default function App({ onInitialReady }: AppProps) {
         audRateInfo={audRateInfo}
         onUpdateAvatar={handleUpdateAvatar}
         onUpdateProfile={handleProfileUpdate}
+        onChangePassword={async change => {
+          const epoch = sessionEpoch.current;
+          await changePasswordApi(change, authToken);
+          if (epoch !== sessionEpoch.current) return;
+          setAuthToken(null);
+          chatNotifications.rebind();
+        }}
         onToggleAudMode={handleToggleAudMode}
         onLogin={handleLogin}
         onRegister={handleRegister}

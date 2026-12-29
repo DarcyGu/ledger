@@ -42,6 +42,15 @@ export interface SessionRecord {
   expiresAt: Date;
 }
 
+interface PasswordUpdate {
+  id: string;
+  tokenHash: string;
+  newTokenHash: string;
+  expiresAt: Date;
+  previousHash: string;
+  nextHash: string;
+}
+
 export type PartnerInfo = PublicProfile;
 
 export type ExpenseCurrency = 'CNY' | 'AUD';
@@ -69,6 +78,7 @@ export interface LedgerDatabase {
   findUserByNormalizedUsername(normalizedUsername: string): Promise<StoredUser | null>;
   findUserById(userId: string): Promise<StoredUser | null>;
   updateUserProfile?(userId: string, change: ProfileChange): Promise<StoredUser | null>;
+  changePassword(update: PasswordUpdate): Promise<boolean>;
   updateUserAvatar(userId: string, avatar: string | null): Promise<StoredUser | null>;
   createSession(params: {
     tokenHash: string;
@@ -315,6 +325,19 @@ export class MemoryLedgerDatabase implements LedgerDatabase {
 
   async findUserById(userId: string): Promise<StoredUser | null> {
     return this.usersById.get(userId) ?? null;
+  }
+
+  async changePassword({ id, tokenHash, previousHash, nextHash, newTokenHash, expiresAt }: PasswordUpdate) {
+    const user = this.usersById.get(id);
+    const current = this.sessions.get(tokenHash);
+    if (!user || user.passwordHash !== previousHash || current?.userId !== id ||
+        current.expiresAt.getTime() <= Date.now()) return false;
+    user.passwordHash = nextHash;
+    for (const [key, session] of this.sessions) {
+      if (session.userId === id) this.sessions.delete(key);
+    }
+    this.sessions.set(newTokenHash, { ...current, expiresAt });
+    return true;
   }
 
   async updateUserProfile(id: string, change: ProfileChange) {
@@ -1083,6 +1106,18 @@ class CloudBasePgRestDatabase implements LedgerDatabase {
     };
   }
 
+  async changePassword({ id, tokenHash, previousHash, nextHash, newTokenHash, expiresAt }: PasswordUpdate) {
+    const response = await this.request<boolean>('rpc/change_ledger_password', {
+      method: 'POST',
+      body: {
+        account_id: id, current_token_hash: tokenHash, previous_hash: previousHash, next_hash: nextHash,
+        new_token_hash: newTokenHash, new_expiry: expiresAt.toISOString(),
+      },
+    });
+    this.assertOk(response.status, response.rawText, 'changePassword');
+    return response.data === true;
+  }
+
   async updateUserAvatar(
     userId: string,
     avatar: string | null,
@@ -1533,6 +1568,24 @@ class CloudBasePostgresDatabase implements LedgerDatabase {
       passwordHash: row.password_hash,
       createdAt: new Date(row.created_at).toISOString(),
     };
+  }
+
+  async changePassword({ id, tokenHash, previousHash, nextHash, newTokenHash, expiresAt }: PasswordUpdate) {
+    const { rows } = await this.pool.query<{ saved: boolean }>(`
+      WITH changed AS (
+        UPDATE users SET password_hash = $4 WHERE id = $1 AND password_hash = $3
+          AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = $2 AND user_id = $1 AND expires_at > NOW() FOR UPDATE)
+        RETURNING id
+      ), rotated AS (
+        UPDATE sessions SET token_hash = $5, expires_at = $6
+        WHERE user_id IN (SELECT id FROM changed) AND token_hash = $2
+        RETURNING user_id
+      ), revoked AS (
+        DELETE FROM sessions WHERE user_id IN (SELECT id FROM changed) AND token_hash <> $2
+      )
+      SELECT EXISTS (SELECT 1 FROM rotated) AS saved
+    `, [id, tokenHash, previousHash, nextHash, newTokenHash, expiresAt]);
+    return rows[0].saved;
   }
 
   async updateUserAvatar(

@@ -1,6 +1,6 @@
 import type { LedgerRequest, LedgerWindow } from '../types/ledgerWindow';
 import type { ExpenseReceipt, ExpenseWrite } from '../types/expenseWrite';
-import type { ProfileChange, PublicProfile } from '../types/profile';
+import type { PasswordChange, ProfileChange, PublicProfile } from '../types/profile';
 import type { ChatMedia } from '../types/chatMedia';
 import type { ChatCursor, ChatQuery } from '../types/chatHistory';
 import type {
@@ -179,6 +179,13 @@ export function logoutAccount(token?: string | null): Promise<{ ok: boolean }> {
 
 export function updateProfileApi(change: ProfileChange, token?: string | null) {
   return requestJson<{ user: AuthUser }>('/api/auth/profile', {
+    method: 'POST',
+    body: JSON.stringify(change),
+  }, token);
+}
+
+export function changePasswordApi(change: PasswordChange, token?: string | null) {
+  return requestJson<{ ok: boolean }>('/api/auth/password', {
     method: 'POST',
     body: JSON.stringify(change),
   }, token);

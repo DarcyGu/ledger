@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { buildPushPayload, type PushSubscription, type VapidKeys } from '@block65/webcrypto-web-push';
 import {
-  chatReadKey, chatRoomKey, redisCmd, userKeyById, type UpstashConfig,
+  chatReadKey, chatRoomKey, checkSessionLua, redisCmd, userKeyById, type UpstashConfig,
 } from '../../edge-functions/_lib/upstashLedger.ts';
 import { petSenderId } from '../../edge-functions/_lib/petConfig.ts';
 import { ledgerSenderId } from '../../edge-functions/_lib/petChatIntent.ts';
@@ -54,22 +54,25 @@ function shouldSuppressRepeatNotification(rawState: string, seen: number, nowMs:
 
 // Resolve active sessions, per-origin VAPID keys, and read cursors together.
 // Only sender IDs, dates and quiet flags are read; never message contents.
-const snapshot = `
+const snapshot = checkSessionLua + `
   local function paired(key, pid)
-    local user = redis.call('GET', key)
-    return user and cjson.decode(user).partnerId == pid
+    local raw = redis.call('GET', key)
+    local user = raw and cjson.decode(raw)
+    return user and user.partnerId == pid and user
   end
   local function validOrigin(o)
     return type(o) == 'string' and (string.sub(o, 1, 8) == 'https://' or string.sub(o, 1, 7) == 'http://')
   end
-  if not paired(KEYS[1], ARGV[2]) or not paired(KEYS[2], ARGV[1]) then return nil end
+  local a, b = paired(KEYS[1], ARGV[2]), paired(KEYS[2], ARGV[1])
+  if not a or not b then return nil end
   local devices = {}
   local cutoff = nil
   local entries = redis.call('HGETALL', KEYS[3])
   for i = 1, #entries, 2 do
     local d = cjson.decode(entries[i+1])
     local session = redis.call('GET', d.session)
-    if not session or cjson.decode(session).userId ~= d.userId then
+    local owner = d.userId == a.id and a or b
+    if owner.id ~= d.userId or not validSession(session, owner) then
       redis.call('HDEL', KEYS[3], entries[i])
       redis.call('HDEL', KEYS[7], entries[i])
     elseif (ARGV[3] == '' or d.origin == ARGV[3]) and validOrigin(d.origin) and d.userId ~= ARGV[4]

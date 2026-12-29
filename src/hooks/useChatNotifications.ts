@@ -41,6 +41,7 @@ interface ChatNotificationsOptions {
 
 export function useChatNotifications({ room, token, count, seen }: ChatNotificationsOptions) {
   const [owner, setOwner] = useState(storedRoom);
+  const [loginRevision, setLoginRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const enabled = !!room && owner === room;
   const available = supported() && import.meta.env.PROD;
@@ -77,7 +78,7 @@ export function useChatNotifications({ room, token, count, seen }: ChatNotificat
       }
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [room, token]);
+  }, [room, token, loginRevision]);
 
   useEffect(() => {
     if (!enabled || !available) return;
@@ -101,7 +102,7 @@ export function useChatNotifications({ room, token, count, seen }: ChatNotificat
       window.removeEventListener('pagehide', hide);
       hide();
     };
-  }, [enabled, available, token]);
+  }, [enabled, available, token, loginRevision]);
 
   useEffect(() => {
     if (!enabled || count === null) return;
@@ -154,5 +155,5 @@ export function useChatNotifications({ room, token, count, seen }: ChatNotificat
     }
   };
 
-  return { enabled, available, busy, toggle, acknowledge };
+  return { enabled, available, busy, toggle, acknowledge, rebind: () => setLoginRevision(n => n + 1) };
 }
