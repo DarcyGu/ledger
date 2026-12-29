@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
-import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { motion } from 'motion/react';
+import { useSheetMotion } from '../hooks/useSheetMotion';
 
 interface PetSheetProps {
   title: string;
@@ -13,8 +13,7 @@ interface PetSheetProps {
 
 export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetProps) {
   const container = useRef<HTMLDivElement>(null);
-  const reducedMotion = useReducedMotion();
-  useBodyScrollLock(true);
+  const { present, pan, backdropProps, panelProps } = useSheetMotion(onClose, busy);
 
   useLayoutEffect(() => {
     const el = container.current!;
@@ -49,11 +48,11 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
     <div
       className="pet-overlay"
       ref={container}
-      onClick={e => { if (!busy && e.target === e.currentTarget) onClose(); }}
+      onClick={e => { if (present && !busy && e.target === e.currentTarget) onClose(); }}
       onKeyDown={e => {
         if (e.key === 'Escape') {
           e.preventDefault();
-          if (!busy) onClose();
+          if (present && !busy) onClose();
         }
         if (e.key !== 'Tab') return;
         const controls = e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled');
@@ -69,21 +68,19 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
       }}
     >
       <motion.div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-black/50"
+        {...backdropProps}
+      />
+      <motion.div
+        {...panelProps}
         role="dialog"
         aria-modal="true"
         aria-busy={busy}
         aria-label={title}
         className="pet-sheet"
-        initial={reducedMotion ? false : { y: 52, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.23, ease: 'easeOut' }}
       >
-        <motion.div
-          className="pet-sheet-heading"
-          onPanEnd={(_, info) => {
-            if (!busy && (info.offset.y > 60 || info.velocity.y > 450)) onClose();
-          }}
-        >
+        <motion.div className="pet-sheet-heading" {...pan}>
           {onBack && <button type="button" disabled={busy} onClick={onBack} aria-label="返回"><ChevronLeft /></button>}
           <h2 tabIndex={-1}>{title}</h2>
           {!onBack && <button type="button" disabled={busy} onClick={onClose} aria-label="关闭"><X size={20} /></button>}

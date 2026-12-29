@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useReducedMotion } from 'motion/react';
+import { AnimatePresence, useReducedMotion } from 'motion/react';
 import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack';
 import {
   ChevronDown, ChevronLeft, ChevronRight, Fish, Gift, Pencil, ShoppingBag,
@@ -130,6 +130,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     maxPetNameLength: MAX_PET_NAME_LENGTH, minDailyBudgetCny: MIN_DAILY_BUDGET_CNY,
     maxDailyBudgetCny: MAX_DAILY_BUDGET_CNY } = rules;
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [pendingClose, setPendingClose] = useState<{ goToDate?: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [name, setName] = useState('');
   const [budget, setBudget] = useState('');
@@ -158,9 +159,9 @@ export const PetPage: React.FC<PetPageProps> = ({
   useEffect(() => {
     if (preview && !catalog.some(i => i === preview)) {
       setPreview(null);
-      setSheet(null);
+      if (sheet === 'purchase') closeSheet();
     }
-  }, [catalog, preview]);
+  }, [catalog, preview, sheet]);
   const equipped = useMemo(() => (pet ? equippedPetItems(pet, catalog) : []), [pet, catalog]);
   const ready = !!pet && partnerBudget !== null;
   const shopOpen = (studio?.shop ?? shopping) && ready;
@@ -234,8 +235,15 @@ export const PetPage: React.FC<PetPageProps> = ({
     setSheet(next);
   }
 
-  function closeSheet() {
+  function closeSheet(goToDate?: string) {
+    // Keep the scene inert until both the sheet and its backdrop have left.
+    setPendingClose({ goToDate });
+  }
+
+  function finishClose() {
     setSheet(null);
+    setPendingClose(null);
+    if (pendingClose?.goToDate) return onGoToDate(pendingClose.goToDate);
     const trigger = opener.current;
     requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
   }
@@ -304,7 +312,7 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   function handleSettlement() {
     if (needsRecord) {
-      onGoToDate(yesterdayKey);
+      closeSheet(yesterdayKey);
     } else if (canClaim) {
       void runAction('claim', async () => {
         const earned = await onClaimYesterday(yesterdayKey);
@@ -352,7 +360,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     if (available.includes(id)) return claim([id]);
     if (id === 'yesterday') return handleSettlement();
     if (id === 'touch' || id === 'feed') return closeSheet();
-    if (!todayExpenseId) return onGoToDate(todayKey);
+    if (!todayExpenseId) return closeSheet(todayKey);
     void runAction('record', async () => {
       await onTask({ op: 'record', expenseId: todayExpenseId });
     });
@@ -485,8 +493,8 @@ export const PetPage: React.FC<PetPageProps> = ({
         )}
       </div>
 
-      {sheet && (
-        <PetSheet title={sheetTitles[sheet]} onClose={closeSheet} busy={busy}
+      <AnimatePresence onExitComplete={finishClose}>{sheet && !pendingClose && (
+        <PetSheet title={sheetTitles[sheet]} onClose={() => closeSheet()} busy={busy}
           onBack={sheetParent ? () => openSheet(sheetParent) : undefined}>
           {(sheet === 'adopt' || sheet === 'firstBudget' || sheet === 'rename' || sheet === 'budget') && (
             <form className="grid gap-4" onSubmit={saveForm} onChange={() => setFormError('')} noValidate>
@@ -637,7 +645,7 @@ export const PetPage: React.FC<PetPageProps> = ({
             </>
           )}
         </PetSheet>
-      )}
+      )}</AnimatePresence>
       {toast}
     </section>
   );
