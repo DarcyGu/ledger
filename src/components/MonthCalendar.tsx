@@ -41,6 +41,7 @@ interface MonthCalendarProps {
   onOpenStreak?: () => void;
   onChangeMonth: (delta: number) => void;
   onSelectDate: (dateKey: string) => void;
+  onOpenDay: (date: string, highlightId?: string) => void;
   detailPanel?: React.ReactNode;
 }
 
@@ -87,6 +88,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   onOpenStreak,
   onChangeMonth,
   onSelectDate,
+  onOpenDay,
   detailPanel,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -229,6 +231,12 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
   const showDetailCard = displayMode === 'calendar' && Boolean(detailPanel);
 
+  function openListDay(date: string, id?: string) {
+    if (isDraggingRef.current || date > todayKey) return;
+    searchField.current?.blur();
+    onOpenDay(date, id);
+  }
+
   return (
     <section
       aria-label="月度记账视图"
@@ -318,7 +326,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
             showDetailCard ? 'lg:grid-cols-12' : ''
           }`}
         >
-          {/* Card 1: Compact Calendar Card / Read-Only List Card */}
+          {/* Calendar or monthly list */}
           <div className={showDetailCard ? 'lg:col-span-7' : 'w-full'}>
             <div className={`bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] ${displayMode === 'list' ? 'overflow-clip' : 'overflow-hidden'}`}>
               <div className={`px-4 sm:px-5 pt-3 pb-1 ${displayMode === 'list' ? 'sticky z-10 top-[calc(env(safe-area-inset-top)+3rem)] sm:top-[calc(env(safe-area-inset-top)+3.25rem)] bg-[#fbfbfa]' : ''}`}>
@@ -532,7 +540,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                   </div>
                 </div>
               ) : (
-                /* Mode 2: Non-Clickable Read-Only Monthly Transaction List */
+                /* Keep horizontal month swipes separate from taps on entries. */
                 <div className="relative overflow-hidden touch-pan-y select-none pb-2 pt-1">
                   <AnimatePresence mode="popLayout" initial={false} custom={direction}>
                     <motion.div
@@ -568,8 +576,10 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                             return (
                               <div key={day.dateKey} className="w-full text-left">
                                 {/* Full-width Date + Total Header Bar */}
-                                <div className="px-4 sm:px-5 py-1.5 flex items-center justify-between font-num text-[11px] sm:text-xs font-semibold bg-slate-100/90 text-slate-700">
-                                  <div className="flex items-center gap-1.5">
+                                <button type="button" aria-haspopup="dialog"
+                                  onClick={() => openListDay(day.dateKey)}
+                                  className="w-full px-4 sm:px-5 py-1.5 flex items-center justify-between font-num text-[11px] sm:text-xs font-semibold bg-slate-100/90 text-slate-700 active:bg-slate-200">
+                                  <span className="flex items-center gap-1.5">
                                     <span>
                                       {allMonths ? formatChineseFullDate(day.dateKey, currentYear) : formatChineseShortDate(day.dateKey)}{' '}
                                       {getWeekdayLabel(day.dateKey)}
@@ -579,11 +589,12 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                         今天
                                       </span>
                                     )}
-                                  </div>
-                                  <div className="font-semibold font-num text-slate-800">
+                                  </span>
+                                  <span className="flex items-center gap-1 font-semibold font-num text-slate-800">
                                     {isNoSpendDay ? '无消费' : `¥${formatMemoAmount(day.total)}`}
-                                  </div>
-                                </div>
+                                    <ChevronRight aria-hidden size={12} className="text-slate-400" />
+                                  </span>
+                                </button>
 
                                 {!isNoSpendDay && (
                                   <div className="px-4 sm:px-5 py-2 font-num text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1.5 bg-[#fbfbfa]">
@@ -595,9 +606,10 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                           audToCnyRate,
                                         );
                                         return (
-                                          <span
+                                          <button type="button" aria-haspopup="dialog"
                                             key={item.id}
-                                            className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-1"
+                                            onClick={() => openListDay(item.date, item.id)}
+                                            className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-1 rounded-md px-1.5 py-1 -mx-1.5 -my-0.5 text-left active:bg-emerald-50"
                                           >
                                             <span className="text-slate-900 font-medium wrap-anywhere">
                                               {item.title || '未命名'}
@@ -608,7 +620,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                             <span className="text-slate-500">
                                               {query && item.currency === 'AUD' && '≈'}¥{formatMemoAmount(cnyAmount)}
                                             </span>
-                                          </span>
+                                          </button>
                                         );
                                       })}
                                   </div>
@@ -633,6 +645,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           {showDetailCard && (
             <div className="lg:col-span-5 lg:sticky lg:top-16">{detailPanel}</div>
           )}
+          {displayMode === 'list' && detailPanel}
         </div>
       </div>
     </section>

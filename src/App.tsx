@@ -69,7 +69,7 @@ import { usePetRoom } from './hooks/usePetRoom';
 import { useExpenseWrites } from './hooks/useExpenseWrites';
 import { newExpense, operationId } from './utils/expenseOutbox';
 import { useMonthlyLedger } from './hooks/useMonthlyLedger';
-import { streakDay } from './utils/monthlyLedger';
+import { needsMonth, streakDay } from './utils/monthlyLedger';
 import { readLedgerCache, writeLedgerCache } from './utils/ledgerCache';
 import { DEFAULT_AUD_CNY_RATE } from './utils/currency';
 import { addMonthsToYm, formatDateKey, getMonthKey, parseDateKey } from './utils/date';
@@ -230,6 +230,8 @@ export default function App({ onInitialReady }: AppProps) {
   const ledgerReturn = useRef<{ page: 'calendar' | 'list' | 'statistics'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [listSearch, setListSearch] = useState<ListSearch | null>(null);
+  const [listDay, setListDay] = useState<{ date: string; highlightId?: string } | null>(null);
+  useEffect(() => { setListDay(null); }, [activePage, authUser?.id, partner?.id, ownerFilter]);
   const search = activePage === 'list' ? listSearch : null;
   const searchHistory = Boolean(search?.allMonths && search.query.trim());
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
@@ -238,6 +240,7 @@ export default function App({ onInitialReady }: AppProps) {
   });
   const [monthDirection, setMonthDirection] = useState<number>(1);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(() => todayKey);
+  const detailDate = activePage === 'list' ? listDay?.date : selectedDateKey;
   const [statsPeriod, setStatsPeriod] = useState<Period>({ mode: 'month' });
   const [statsOwner, setStatsOwner] = useState<StatisticsOwner>('mine');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -1821,12 +1824,19 @@ export default function App({ onInitialReady }: AppProps) {
             onOpenStreak={() => setIsStreakOpen(true)}
             onChangeMonth={handleChangeMonth}
             onSelectDate={handleSelectDate}
+            onOpenDay={(date, highlightId) => setListDay({ date, highlightId })}
             detailPanel={
-              selectedDateKey ? (
+              detailDate ? (
                 <DayDetailPanel
-                  ledgerPending={ledgerPending}
+                  sheet={activePage === 'list' ? {
+                    highlightId: listDay?.highlightId,
+                    onClose: () => setListDay(null),
+                  } : undefined}
+                  ledgerPending={activePage === 'list'
+                    ? sessionPending || !!(ledgerPage && needsMonth(ledgerPage, detailDate.slice(0, 7)))
+                    : ledgerPending}
                   sync={writes.sync}
-                  dateKey={selectedDateKey}
+                  dateKey={detailDate}
                   todayKey={todayKey}
                   expenses={filteredExpenses}
                   audMode={audMode}

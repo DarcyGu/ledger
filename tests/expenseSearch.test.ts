@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MonthCalendar } from '../src/components/MonthCalendar.tsx';
+import { DayDetailPanel } from '../src/components/DayDetailPanel.tsx';
 import type { Expense } from '../src/types/expense.ts';
 import { searchExpenses, type ListSearch } from '../src/utils/expenseSearch.ts';
 
@@ -37,7 +38,7 @@ function render(search: ListSearch | null, ledgerPending = false, displayMode: '
   return renderToStaticMarkup(createElement(MonthCalendar, {
     year: 2026, monthIndex: 11, direction: 0, todayKey: '2026-12-12', selectedDateKey: null,
     expenses: all ? rows : rows.slice(0, 3), audToCnyRate: 4.7, ledgerPending, displayMode,
-    search, onSearchChange() {}, onChangeMonth() {}, onSelectDate() {},
+    search, onSearchChange() {}, onChangeMonth() {}, onSelectDate() {}, onOpenDay() {},
   }));
 }
 
@@ -57,4 +58,43 @@ test('search is list-only and totals include only matched rows, including across
   const pending = render({ query: '咖啡', allMonths: true }, true);
   assert.match(pending, /搜索中/);
   assert.doesNotMatch(pending, /条结果|¥66.15|未找到相关账单/);
+});
+
+test('both dates and entries open details, including no-spend dates', () => {
+  assert.equal(render(null).match(/aria-haspopup="dialog"/g)?.length, 4);
+  const matches = render({ query: '咖啡', allMonths: false });
+  assert.equal(matches.match(/aria-haspopup="dialog"/g)?.length, 2);
+  assert.match(matches, /¥21.15/);
+});
+
+function dayDetail(partner: boolean, sheet: boolean) {
+  return renderToStaticMarkup(createElement(DayDetailPanel, {
+    ledgerPending: false, sync: new Map(), dateKey: '2026-12-12', todayKey: '2026-12-29',
+    expenses: rows.map(row => ({ ...row, isMine: !partner })),
+    ownerFilter: partner ? 'partner' : 'mine', audMode: true, audToCnyRate: 4.7,
+    myUserId: 'a', partnerId: 'b', partnerName: '小满',
+    sheet: sheet ? { highlightId: 'a', onClose() {} } : undefined,
+    onAddRow() {}, onUpdateRow() {}, onDeleteRow() {}, onSetNoSpendDay() {},
+    onClearNoSpendDay() {}, async onShareToChat() {},
+  }));
+}
+
+test('a day sheet includes the complete day and highlights just the selected expense', () => {
+  const sheet = dayDetail(false, true);
+  assert.match(sheet, /<dialog[^>]*aria-label="12月12日 消费详情"/);
+  assert.equal(sheet.match(/data-day-highlight=/g)?.length, 1);
+  assert.match(sheet, /编辑 Coffee 咖啡，A\$4.50/);
+  assert.match(sheet, /编辑 奶茶，¥4.50/);
+  assert.match(sheet, /¥25.65/);
+  assert.doesNotMatch(sheet, /咖啡豆/);
+  assert.match(sheet, /记一笔/);
+  assert.match(sheet, /role="switch"/);
+  assert.doesNotMatch(dayDetail(false, false), /<dialog|data-day-highlight|关闭账单详情/);
+});
+
+test('partner day details allow forwarding but no changes', () => {
+  const sheet = dayDetail(true, true);
+  assert.match(sheet, /转发 奶茶 到聊天/);
+  assert.match(sheet, /转发当日总额到聊天/);
+  assert.doesNotMatch(sheet, /编辑|删除|记一笔|role="switch"/);
 });

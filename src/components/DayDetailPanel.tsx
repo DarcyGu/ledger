@@ -25,6 +25,7 @@ import { isNoSpendExpense } from '../utils/streak';
 import { IosUserIcon } from './IosIcons';
 import { LedgerShareCard } from './LedgerShareCard';
 import { ExpenseEditorModal } from './ExpenseEditorModal';
+import { DayDetailSheet } from './DayDetailSheet';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type { ExpenseSyncStatus } from '../hooks/useExpenseWrites';
 
@@ -72,6 +73,7 @@ function SyncIndicator({ status, label }: { status?: ExpenseSyncStatus; label: s
 }
 
 interface DayDetailPanelProps {
+  sheet?: { highlightId?: string; onClose: () => void };
   ledgerPending: boolean;
   sync: ReadonlyMap<string, ExpenseSyncStatus>;
   dateKey: string;
@@ -108,6 +110,7 @@ interface DayDetailPanelProps {
 interface SwipeableRowProps {
   index: number;
   expense: Expense;
+  highlighted?: boolean;
   sync?: ExpenseSyncStatus;
   audToCnyRate: number;
   canShare: boolean;
@@ -124,6 +127,7 @@ interface SwipeableRowProps {
 const SwipeableRow: React.FC<SwipeableRowProps> = ({
   index,
   expense,
+  highlighted,
   sync,
   audToCnyRate,
   canShare,
@@ -287,7 +291,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
   };
 
   return (
-    <div className="relative">
+    <div className="relative" data-day-highlight={highlighted || undefined}>
       {/* Swipe-to-Delete Track */}
       <div className="relative overflow-hidden">
         {/* Red Delete Action Revealed Behind Row on Left Swipe */}
@@ -424,15 +428,16 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
 const ReadOnlyRow: React.FC<{
   index: number;
   expense: Expense;
+  highlighted?: boolean;
   audToCnyRate: number;
   canShare: boolean;
   onShareRow?: (expense: Expense) => void;
-}> = ({ index, expense, audToCnyRate, canShare, onShareRow }) => {
+}> = ({ index, expense, highlighted, audToCnyRate, canShare, onShareRow }) => {
   const isAud = expense.currency === 'AUD';
   const cnyAmount = getExpenseCnyAmount(expense, audToCnyRate);
 
   return (
-    <div className="px-4 py-2.5">
+    <div className="px-4 py-2.5" data-day-highlight={highlighted || undefined}>
       <div className="flex items-center gap-2.5 min-h-[38px]">
         <div className="min-w-0 flex-1 text-[14px] font-medium text-slate-900 truncate">
           {expense.title || '未命名'}
@@ -477,6 +482,7 @@ const ReadOnlyRow: React.FC<{
 };
 
 export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
+  sheet,
   ledgerPending,
   sync,
   dateKey,
@@ -570,6 +576,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (confirmNoSpendOpen || shareDraft || openMenuId) e.preventDefault();
         if (confirmNoSpendOpen) {
           setConfirmNoSpendOpen(false);
         } else if (shareDraft) {
@@ -656,55 +663,54 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   };
 
   const isToday = dateKey === todayKey;
-
-  return (
-    <section
-      aria-label={`${formatChineseFullDate(dateKey, currentYear)} 消费详情`}
-      className="bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] flex flex-col"
+  const title = `${formatChineseFullDate(dateKey, currentYear)} 消费详情`;
+  const addButton = !isReadOnlyView && (
+    <button
+      type="button"
+      disabled={ledgerPending}
+      onClick={() => setEditorState({ mode: 'add' })}
+      className={`disabled:opacity-50 px-3.5 py-1.5 rounded-full bg-emerald-500 text-white font-semibold shadow-[0_4px_12px_rgba(16,185,129,0.24)] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 active:scale-95 transition-transform ${sheet ? 'w-full min-h-11 text-sm' : 'min-h-[36px] text-xs'}`}
     >
-      {/* Card Header: Selected Date + Clean Metadata + Top-Right "+ 记一笔" */}
-      <div className="px-4 sm:px-5 pt-3.5 pb-3 flex items-center justify-between gap-2.5">
-        <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
-          <h2 className="text-[15px] sm:text-base font-semibold text-slate-900 tabular-nums tracking-tight whitespace-nowrap">
-            {formatChineseFullDate(dateKey, currentYear)} {getWeekdayLabel(dateKey)}
-          </h2>
-          <div className="flex items-center gap-1.5 text-xs text-slate-400">
-            {isToday && <span className="text-emerald-600 font-medium">今天</span>}
-            {isReadOnlyView && (
-              <>
-                {isToday && <span aria-hidden="true">·</span>}
-                <span>{partnerName || '对方'}</span>
-              </>
-            )}
-            {isReadOnlyView && isNoSpendDay && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>无消费</span>
-              </>
-            )}
-            {regularExpenses.length > 0 && (
-              <>
-                {(isToday || isReadOnlyView) && <span aria-hidden="true">·</span>}
-                <span className="font-num">{regularExpenses.length} 笔</span>
-              </>
-            )}
-            {removedSync && <SyncIndicator status={removedSync} label="账单删除" />}
-          </div>
+      <Plus className={sheet ? 'size-4' : 'size-3.5'} />
+      <span>记一笔</span>
+    </button>
+  );
+
+  const heading = (
+    <div className={`pb-3 flex items-center justify-between gap-2.5 ${sheet ? 'pl-4 pr-14 pt-7 shrink-0' : 'px-4 sm:px-5 pt-3.5'}`}>
+      <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
+        <h2 className="text-[15px] sm:text-base font-semibold text-slate-900 tabular-nums tracking-tight whitespace-nowrap">
+          {formatChineseFullDate(dateKey, currentYear)} {getWeekdayLabel(dateKey)}
+        </h2>
+        <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          {isToday && <span className="text-emerald-600 font-medium">今天</span>}
+          {isReadOnlyView && (
+            <>
+              {isToday && <span aria-hidden="true">·</span>}
+              <span>{partnerName || '对方'}</span>
+            </>
+          )}
+          {isReadOnlyView && isNoSpendDay && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>无消费</span>
+            </>
+          )}
+          {regularExpenses.length > 0 && (
+            <>
+              {(isToday || isReadOnlyView) && <span aria-hidden="true">·</span>}
+              <span className="font-num">{regularExpenses.length} 笔</span>
+            </>
+          )}
+          {removedSync && <SyncIndicator status={removedSync} label="账单删除" />}
         </div>
-
-        {!isReadOnlyView && (
-          <button
-            type="button"
-            disabled={ledgerPending}
-            onClick={() => setEditorState({ mode: 'add' })}
-            className="disabled:opacity-50 min-h-[36px] px-3.5 py-1.5 rounded-full bg-emerald-500 text-white text-xs font-semibold shadow-[0_4px_12px_rgba(16,185,129,0.24)] inline-flex items-center gap-1 whitespace-nowrap shrink-0 active:scale-95 transition-transform"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>记一笔</span>
-          </button>
-        )}
       </div>
+      {!sheet && addButton}
+    </div>
+  );
 
+  const content = (
+    <>
       {/* Compact No-Spend Toggle Strip (Own View Only) */}
       {!isReadOnlyView && (
         <div className="px-4 sm:px-5 pt-3 pb-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
@@ -747,6 +753,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 isReadOnlyView || item.isMine === false ? (
                   <ReadOnlyRow
                     key={item.id}
+                    highlighted={sheet?.highlightId === item.id}
                     index={idx}
                     expense={item}
                     audToCnyRate={audToCnyRate}
@@ -756,6 +763,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 ) : (
                   <SwipeableRow
                     key={item.id}
+                    highlighted={sheet?.highlightId === item.id}
                     index={idx}
                     expense={item}
                     sync={sync.get(item.id)}
@@ -812,7 +820,27 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           </div>
         </>
       )}
+    </>
+  );
 
+  const panel = (
+    <section
+      aria-label={title}
+      className={sheet ? 'flex max-h-[70dvh] flex-col pb-[var(--safe-bottom-compact)]'
+        : 'bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] flex flex-col'}
+    >
+      {heading}
+      {sheet ? (
+        <div data-day-scroll className="relative min-h-0 overflow-y-auto overscroll-contain no-scrollbar">
+          {content}
+        </div>
+      ) : content}
+      {sheet && addButton && <div className="shrink-0 px-4 pt-2">{addButton}</div>}
+    </section>
+  );
+
+  const overlays = (
+    <>
       {/* Add / Edit Popup with Front-End Numeric Keypad */}
       <ExpenseEditorModal
         isOpen={Boolean(editorState)}
@@ -979,6 +1007,13 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-    </section>
+    </>
   );
+
+  return sheet ? (
+    <DayDetailSheet {...sheet} title={title} overlays={overlays}
+      overlayOpen={Boolean(editorState || shareDraft || confirmNoSpendOpen)}>
+      {panel}
+    </DayDetailSheet>
+  ) : <>{panel}{overlays}</>;
 };
