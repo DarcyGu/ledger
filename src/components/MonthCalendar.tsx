@@ -55,10 +55,10 @@ function formatMemoAmount(amount: number): string {
 }
 
 const HEAT_COLORS = [
-  'bg-emerald-500 text-white',
-  'bg-emerald-400/80 text-emerald-950',
-  'bg-emerald-200 text-emerald-950',
-  'bg-emerald-100 text-emerald-900',
+  'bg-emerald-500',
+  'bg-emerald-400/80',
+  'bg-emerald-200',
+  'bg-emerald-100',
 ];
 
 function getMonthHeatmap(groups: { dateKey: string; total: number }[], todayKey: string) {
@@ -458,7 +458,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
                           let tileStyle: string;
                           if (isFuture) {
-                            tileStyle = 'bg-transparent text-slate-300';
+                            tileStyle = 'bg-transparent';
                           } else if (heatClass) {
                             const ringClass = isSelected
                               ? 'ring-2 ring-emerald-600 ring-offset-1'
@@ -468,14 +468,12 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                             tileStyle = `${heatClass} ${ringClass}`.trim();
                           } else if (isSelected) {
                             tileStyle =
-                              'bg-emerald-50 text-emerald-700 ring-2 ring-emerald-600 ring-offset-1';
+                              'bg-emerald-50 ring-2 ring-emerald-600 ring-offset-1';
                           } else if (cell.isToday) {
                             tileStyle =
-                              'bg-emerald-50/70 text-emerald-700 ring-1.5 ring-emerald-500/75';
-                          } else if (isNoSpend) {
-                            tileStyle = 'bg-slate-100 text-slate-500';
+                              'bg-emerald-50/70 ring-1.5 ring-emerald-500/75';
                           } else {
-                            tileStyle = 'bg-slate-100/70 text-slate-800';
+                            tileStyle = 'bg-slate-100/70';
                           }
 
                           return (
@@ -500,39 +498,25 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                               }`}
                             >
                               <span
-                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center font-num text-[13px] sm:text-[14px] font-semibold leading-none transition-all ${tileStyle}`}
+                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center font-num text-[13px] sm:text-[14px] font-semibold text-slate-900 leading-none transition-all ${tileStyle}`}
                               >
                                 {cell.day}
                               </span>
 
-                              <div className="mt-0.5 w-full min-h-[11px] flex items-center justify-center">
+                              <div className="mt-0.5 w-full min-h-[11px] flex items-center justify-center text-emerald-700 leading-none whitespace-nowrap">
                                 {!isFuture &&
                                   (total > 0 ? (
                                     <>
-                                      <span
-                                        className={`sm:hidden font-num text-[9.5px] font-semibold tracking-tighter leading-none whitespace-nowrap ${
-                                          isSelected
-                                            ? 'text-emerald-700'
-                                            : 'text-emerald-600'
-                                        }`}
-                                      >
+                                      <span className="sm:hidden font-num text-[9.5px] font-semibold tracking-tighter">
                                         {formatCalendarNumber(total, true)}
                                       </span>
-                                      <span
-                                        className={`hidden sm:inline font-num text-[10.5px] font-semibold tracking-tight leading-none whitespace-nowrap ${
-                                          isSelected
-                                            ? 'text-emerald-700'
-                                            : 'text-emerald-600'
-                                        }`}
-                                      >
+                                      <span className="hidden sm:inline font-num text-[10.5px] font-semibold tracking-tight">
                                         {formatCalendarNumber(total, false)}
                                       </span>
                                     </>
                                   ) : (
                                     isNoSpend && (
-                                      <span className="text-[9.5px] font-medium leading-none whitespace-nowrap text-slate-400">
-                                        无消费
-                                      </span>
+                                      <span className="text-[9.5px] font-medium text-slate-100/70">无消费</span>
                                     )
                                   ))}
                               </div>
