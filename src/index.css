@@ -29,6 +29,12 @@
     touch-action: manipulation;
   }
 
+  /* Button focus is independent of selected dates, items and text fields. */
+  button:focus,
+  [role="button"]:focus {
+    outline: none;
+  }
+
   input[type="number"]::-webkit-inner-spin-button,
   input[type="number"]::-webkit-outer-spin-button {
     -webkit-appearance: none;

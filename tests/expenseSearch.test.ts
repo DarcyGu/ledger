@@ -67,9 +67,9 @@ test('both dates and entries open details, including no-spend dates', () => {
   assert.match(matches, /¥21.15/);
 });
 
-function dayDetail(partner: boolean, sheet: boolean) {
+function dayDetail(partner: boolean, sheet: boolean, dateKey = '2026-12-12') {
   return renderToStaticMarkup(createElement(DayDetailPanel, {
-    ledgerPending: false, sync: new Map(), dateKey: '2026-12-12', todayKey: '2026-12-29',
+    ledgerPending: false, sync: new Map(), dateKey, todayKey: '2026-12-29',
     expenses: rows.map(row => ({ ...row, isMine: !partner })),
     ownerFilter: partner ? 'partner' : 'mine', audMode: true, audToCnyRate: 4.7,
     myUserId: 'a', partnerId: 'b', partnerName: '小满',
@@ -88,8 +88,18 @@ test('a day sheet includes the complete day and highlights just the selected exp
   assert.match(sheet, /¥25.65/);
   assert.doesNotMatch(sheet, /咖啡豆/);
   assert.match(sheet, /记一笔/);
-  assert.match(sheet, /role="switch"/);
   assert.doesNotMatch(dayDetail(false, false), /<dialog|data-day-highlight|关闭账单详情/);
+});
+
+test('calendar and list show the no-spend switch only on empty days, including undo', () => {
+  for (const sheet of [false, true]) {
+    assert.doesNotMatch(dayDetail(false, sheet), /role="switch"/);
+    assert.match(dayDetail(false, sheet, '2026-12-10'), /role="switch"[^>]*aria-checked="false"/);
+    const marked = dayDetail(false, sheet, '2026-12-09');
+    assert.match(marked, /role="switch"[^>]*aria-checked="true"/);
+    assert.doesNotMatch(marked, /合计/);
+    assert.doesNotMatch(dayDetail(true, sheet, '2026-12-09'), /role="switch"/);
+  }
 });
 
 test('partner day details allow forwarding but no changes', () => {
