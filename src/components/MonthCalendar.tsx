@@ -1,12 +1,16 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CircleX, Search } from 'lucide-react';
 import type { Expense, OwnerFilter } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
+import { searchExpenses, type ListSearch } from '../utils/expenseSearch';
+import { StatisticsSegment } from './StatisticsSegment';
 import { isNoSpendExpense, type PartnerStreak } from '../utils/streak';
 import { MiniSparkIcon } from './IosIcons';
 import {
   formatCalendarNumber,
+  formatChineseFullDate,
   formatChineseMonth,
   formatChineseShortDate,
   formatCurrencyExact,
@@ -23,6 +27,8 @@ interface MonthCalendarProps {
   monthIndex: number;
   direction: number;
   displayMode: CalendarDisplayMode;
+  search: ListSearch | null;
+  onSearchChange: (next: ListSearch | null) => void;
   todayKey: string;
   selectedDateKey: string | null;
   expenses: Expense[];
@@ -40,6 +46,7 @@ interface MonthCalendarProps {
 
 const SWIPE_DISTANCE_THRESHOLD = 52;
 const SWIPE_VELOCITY_THRESHOLD = 320;
+const RESULT_DAYS = 40;
 
 function formatMemoAmount(amount: number): string {
   const rounded = Math.round(amount * 100) / 100;
@@ -66,6 +73,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   monthIndex,
   direction,
   displayMode,
+  search,
+  onSearchChange,
   todayKey,
   selectedDateKey,
   expenses,
@@ -82,6 +91,9 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const isDraggingRef = useRef(false);
+  const searchField = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const [dayLimit, setDayLimit] = useState(RESULT_DAYS);
   const weekdayHeaders = useMemo(() => getWeekdayHeaders(), []);
   const currentYear = Number(todayKey.slice(0, 4));
 
@@ -91,6 +103,25 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   );
 
   const monthKeyPrefix = getMonthKey(year, monthIndex);
+  const query = search?.query.trim() ?? '';
+  const allMonths = !!search?.allMonths;
+  const awaitingQuery = allMonths && !query;
+  const results = useMemo(
+    () => awaitingQuery ? [] : searchExpenses(expenses, query, audToCnyRate),
+    [expenses, query, audToCnyRate, awaitingQuery],
+  );
+
+  function updateSearch(next: ListSearch | null) {
+    setDayLimit(RESULT_DAYS);
+    onSearchChange(next);
+    if (window.scrollY > 0) window.scrollTo(0, 0);
+  }
+
+  function toggleSearch(open: boolean) {
+    // Focus during the tap so iOS opens the keyboard on the first press.
+    flushSync(() => updateSearch(open ? { query: '', allMonths: false } : null));
+    (open ? searchField : searchButton).current?.focus({ preventScroll: true });
+  }
 
   const { dailyTotals, noSpendDates, monthTotal, monthMaxDailyTotal, monthDayGroups } =
     useMemo(() => {
@@ -100,7 +131,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       const groupMap = new Map<string, { total: number; items: Expense[] }>();
       let mTotal = 0;
 
-      for (const item of expenses) {
+      for (const item of results) {
         if (isNoSpendExpense(item)) {
           noSpendSet.add(item.date);
         } else {
@@ -108,7 +139,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         }
         const cnyAmount = getExpenseCnyAmount(item, audToCnyRate);
         map.set(item.date, (map.get(item.date) ?? 0) + cnyAmount);
-        if (item.date.startsWith(monthKeyPrefix)) {
+        if (allMonths || item.date.startsWith(monthKeyPrefix)) {
           mTotal += cnyAmount;
           const existing = groupMap.get(item.date);
           if (existing) {
@@ -148,10 +179,13 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         monthMaxDailyTotal: maxDaySpend,
         monthDayGroups: sortedGroups,
       };
-    }, [audToCnyRate, expenses, monthKeyPrefix]);
+    }, [audToCnyRate, results, monthKeyPrefix, allMonths]);
 
   const monthKey = `${year}-${monthIndex}`;
   const monthLabel = formatChineseMonth(year, monthIndex, currentYear);
+  const totalLabel = query ? (ledgerPending ? '搜索中…' : `${results.length} 条结果`)
+    : awaitingQuery ? '全部月份' : monthLabel;
+  const groups = allMonths ? monthDayGroups.slice(0, dayLimit) : monthDayGroups;
 
   const handleDragStart = () => {
     isDraggingRef.current = true;
@@ -261,19 +295,19 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
             </div>
           ) : (
             <div className="text-xs font-medium text-slate-400">
-              {monthLabel}支出
+              {query || awaitingQuery ? totalLabel : monthLabel + '支出'}
             </div>
           )}
 
-          <div className="text-right shrink-0 max-w-[50%]">
+          <div className="text-right shrink-0 max-w-[50%]" aria-live={search ? 'polite' : 'off'}>
             {partnerName && (
               <div className="flex justify-end gap-1 text-[11px] text-slate-400 leading-tight">
                 <span className="truncate">{ownerFilter === 'partner' ? partnerName : '我的'}</span>
-                <span className="shrink-0">· {monthLabel}</span>
+                <span className="shrink-0">· {totalLabel}</span>
               </div>
             )}
             <div className="font-num text-lg sm:text-2xl font-bold tracking-tight text-[#fbfbfa] leading-tight">
-              {ledgerPending ? '—' : formatCurrencyExact(monthTotal)}
+              {ledgerPending || awaitingQuery ? '—' : formatCurrencyExact(monthTotal)}
             </div>
           </div>
         </div>
@@ -286,32 +320,72 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         >
           {/* Card 1: Compact Calendar Card / Read-Only List Card */}
           <div className={showDetailCard ? 'lg:col-span-7' : 'w-full'}>
-            <div className="bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] overflow-hidden">
-              {/* Card 1 Header: Month Title + Right Chevrons */}
-              <div className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-3 pb-1">
-                <div className="flex items-center gap-2 min-w-0">
-                  <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                    {monthLabel}
-                  </h1>
-                </div>
-
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onChangeMonth(-1)}
-                    aria-label="上个月"
-                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 active:text-slate-800 transition-colors"
-                  >
-                    <ChevronLeft className="w-4.5 h-4.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeMonth(1)}
-                    aria-label="下个月"
-                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 active:text-slate-800 transition-colors"
-                  >
-                    <ChevronRight className="w-4.5 h-4.5" />
-                  </button>
+            <div className={`bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] ${displayMode === 'list' ? 'overflow-clip' : 'overflow-hidden'}`}>
+              <div className={`px-4 sm:px-5 pt-3 pb-1 ${displayMode === 'list' ? 'sticky z-10 top-[calc(env(safe-area-inset-top)+3rem)] sm:top-[calc(env(safe-area-inset-top)+3.25rem)] bg-[#fbfbfa]' : ''}`}>
+                {search && (
+                  <div role="search" className="flex items-center gap-3 pb-2">
+                    <div className="flex items-center min-w-0 flex-1 rounded-xl bg-slate-100 pl-3 text-slate-500">
+                      <Search aria-hidden size={17} className="shrink-0" />
+                      <input ref={searchField} type="search" enterKeyHint="search" autoComplete="off"
+                        aria-label="搜索账单" placeholder="搜索名称或金额" value={search.query}
+                        className="min-w-0 flex-1 h-10 px-2 text-base text-slate-900 placeholder:text-slate-400 caret-emerald-600 outline-none appearance-none [&::-webkit-search-cancel-button]:hidden"
+                        onChange={e => updateSearch({ ...search, query: e.target.value })}
+                        onKeyDown={e => {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === 'Enter') e.currentTarget.blur();
+                          if (e.key === 'Escape') { e.preventDefault(); toggleSearch(false); }
+                        }} />
+                      {search.query && (
+                        <button type="button" aria-label="清空搜索" className="size-10 grid place-items-center text-slate-400"
+                          onPointerDown={e => e.preventDefault()}
+                          onClick={() => { updateSearch({ ...search, query: '' }); searchField.current?.focus(); }}>
+                          <CircleX size={18} fill="currentColor" stroke="white" />
+                        </button>
+                      )}
+                    </div>
+                    <button type="button" className="h-10 text-sm font-medium text-emerald-700 active:opacity-60"
+                      onClick={() => toggleSearch(false)}>取消</button>
+                  </div>
+                )}
+                <div className="flex min-h-9 items-center justify-between gap-2">
+                  {search ? (
+                    <div className="list-search">
+                      <StatisticsSegment label="搜索范围" value={allMonths}
+                        options={[[false, monthLabel], [true, '全部月份']]}
+                        onChange={value => updateSearch({ ...search, allMonths: value })} />
+                    </div>
+                  ) : (
+                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                      {monthLabel}
+                    </h1>
+                  )}
+                  {!allMonths && (
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {displayMode === 'list' && !search && (
+                        <button ref={searchButton} type="button" aria-label="搜索账单" title="搜索账单"
+                          className="size-9 grid place-items-center rounded-full text-slate-500 active:bg-slate-100 mr-1"
+                          onClick={() => toggleSearch(true)}>
+                          <Search size={18} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onChangeMonth(-1)}
+                        aria-label="上个月"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 active:text-slate-800 transition-colors"
+                      >
+                        <ChevronLeft className="w-4.5 h-4.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeMonth(1)}
+                        aria-label="下个月"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 active:text-slate-800 transition-colors"
+                      >
+                        <ChevronRight className="w-4.5 h-4.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -472,20 +546,22 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         duration: prefersReducedMotion ? 0 : 0.22,
                         ease: [0.16, 1, 0.3, 1],
                       }}
-                      drag="x"
+                      drag={allMonths ? false : 'x'}
                       dragConstraints={{ left: 0, right: 0 }}
                       dragElastic={0.2}
                       onDragStart={handleDragStart}
                       onDragEnd={handleDragEnd}
-                      className="cursor-grab active:cursor-grabbing"
+                      className={allMonths ? '' : 'cursor-grab active:cursor-grabbing'}
                     >
-                      {monthDayGroups.length === 0 ? (
-                        <div className="px-6 py-14 text-center text-xs text-slate-400">
-                          {ledgerPending ? '—' : '暂无记录'}
+                      {!groups.length ? (
+                        <div role="status" className="px-6 py-14 text-center text-sm text-slate-500">
+                          {awaitingQuery ? '输入名称或金额，搜索全部月份'
+                            : ledgerPending ? (query ? '正在搜索…' : '—')
+                            : query ? '未找到相关账单' : '暂无记录'}
                         </div>
                       ) : (
                         <div className="space-y-1">
-                          {monthDayGroups.map((day) => {
+                          {groups.map((day) => {
                             const isToday = day.dateKey === todayKey;
                             const isNoSpendDay = noSpendDates.has(day.dateKey);
 
@@ -495,7 +571,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                 <div className="px-4 sm:px-5 py-1.5 flex items-center justify-between font-num text-[11px] sm:text-xs font-semibold bg-slate-100/90 text-slate-700">
                                   <div className="flex items-center gap-1.5">
                                     <span>
-                                      {formatChineseShortDate(day.dateKey)}{' '}
+                                      {allMonths ? formatChineseFullDate(day.dateKey, currentYear) : formatChineseShortDate(day.dateKey)}{' '}
                                       {getWeekdayLabel(day.dateKey)}
                                     </span>
                                     {isToday && (
@@ -521,13 +597,16 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                         return (
                                           <span
                                             key={item.id}
-                                            className="inline-flex items-baseline gap-1"
+                                            className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-1"
                                           >
-                                            <span className="text-slate-900 font-medium">
+                                            <span className="text-slate-900 font-medium wrap-anywhere">
                                               {item.title || '未命名'}
                                             </span>
+                                            {query && item.currency === 'AUD' && (
+                                              <span className="text-emerald-700">A${formatMemoAmount(item.amount)}</span>
+                                            )}
                                             <span className="text-slate-500">
-                                              ¥{formatMemoAmount(cnyAmount)}
+                                              {query && item.currency === 'AUD' && '≈'}¥{formatMemoAmount(cnyAmount)}
                                             </span>
                                           </span>
                                         );
@@ -537,6 +616,10 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                               </div>
                             );
                           })}
+                          {groups.length < monthDayGroups.length && (
+                            <button type="button" onClick={() => setDayLimit(n => n + RESULT_DAYS)}
+                              className="w-full py-3 text-sm font-medium text-emerald-700">显示更多</button>
+                          )}
                         </div>
                       )}
                     </motion.div>

@@ -5,7 +5,7 @@ import type { LedgerRequest } from '../types/ledgerWindow';
 import { readMonthCache, writeLedgerCache, writeMonthCache } from '../utils/ledgerCache';
 import {
   adjacentMonths, appendMonths, ledgerRequest, mergeWindow, monthVersion, needsMonth,
-  petMonths, reportMonths, type MonthlyBook,
+  petMonths, reportMonths, searchMonths, type MonthlyBook,
 } from '../utils/monthlyLedger';
 import type { Period } from '../utils/statistics';
 
@@ -19,6 +19,7 @@ type Options = {
   today: string;
   active: string;
   screen: string;
+  searchOwnerId?: string;
   period: Period;
   ready: boolean;
   applyRows: ApplyRows;
@@ -26,7 +27,7 @@ type Options = {
 };
 
 export function useMonthlyLedger({
-  user, partner, token, today, active, screen, period, ready, applyRows, restoreSession,
+  user, partner, token, today, active, screen, searchOwnerId, period, ready, applyRows, restoreSession,
 }: Options) {
   const scope = user ? user.id + ':' + (partner?.id ?? '') : '';
   const current = useRef<MonthlyBook | null>(null);
@@ -122,12 +123,17 @@ export function useMonthlyLedger({
     return true;
   }, [applyRows, publish, restoreSession]);
 
-  const missing = book ? visible.filter(m => needsMonth(book.page, m)) : [];
+  // Fill history through the existing versioned cache and bounded month batches.
+  // Keep startup and realtime requests scoped to the normal visible window.
+  const required = useMemo(() => screen === 'list' && book && searchOwnerId
+    ? [...new Set([...visible, ...searchMonths(book.page, searchOwnerId)])]
+    : visible, [book, screen, searchOwnerId, visible]);
+  const missing = book ? required.filter(m => needsMonth(book.page, m)) : [];
   const blocked = missing.some(m => failed.includes(m));
   useEffect(() => {
     if (!book || !ready || blocked) return;
     const pending = inFlight.current;
-    const needed = visible.filter(m => needsMonth(book.page, m));
+    const needed = required.filter(m => needsMonth(book.page, m));
     const neighbors = screen === 'calendar' || screen === 'list' ? adjacentMonths(active) : [];
     const candidates = needed.length ? needed : neighbors;
     const months = ledgerRequest(candidates.filter(m =>
@@ -190,7 +196,7 @@ export function useMonthlyLedger({
     if (needed.length) { void load(); return; }
     const timer = window.setTimeout(() => void load(), 80);
     return () => window.clearTimeout(timer);
-  }, [book, ready, visible, blocked, screen, active, token, failed, partner?.id, scope, applyRows, publish, attempt, restoreSession]);
+  }, [book, ready, required, blocked, screen, active, token, failed, partner?.id, scope, applyRows, publish, attempt, restoreSession]);
 
   useEffect(() => {
     if (!failed.length) return;
