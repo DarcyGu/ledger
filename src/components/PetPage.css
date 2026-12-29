@@ -250,9 +250,10 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgb(0 0 0 / 50%);
+  overflow: hidden;
 }
 .pet-sheet {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: min(100%, 480px);
@@ -264,7 +265,6 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   overflow: hidden;
 }
 .pet-sheet:has(.pet-history) {
-  position: relative;
   max-height: 70%;
   --history-bottom-space: 12px;
   padding-bottom: var(--history-bottom-space);
