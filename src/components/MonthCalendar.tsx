@@ -54,19 +54,29 @@ function formatMemoAmount(amount: number): string {
   return String(rounded);
 }
 
-function getHeatmapGreenClass(total: number, maxDailyTotal: number): string {
-  if (total <= 0) return '';
-  const ratio = maxDailyTotal > 0 ? total / maxDailyTotal : 1;
-  if (ratio > 0.75) {
-    return 'bg-emerald-500 text-white';
-  }
-  if (ratio > 0.5) {
-    return 'bg-emerald-400/80 text-emerald-950';
-  }
-  if (ratio > 0.25) {
-    return 'bg-emerald-200 text-emerald-950';
-  }
-  return 'bg-emerald-100 text-emerald-900';
+const HEAT_COLORS = [
+  'bg-emerald-500 text-white',
+  'bg-emerald-400/80 text-emerald-950',
+  'bg-emerald-200 text-emerald-950',
+  'bg-emerald-100 text-emerald-900',
+];
+
+function getMonthHeatmap(groups: { dateKey: string; total: number }[], todayKey: string) {
+  const days = groups
+    .filter(day => day.total > 0 && day.dateKey <= todayKey)
+    .sort((a, b) => b.total - a.total);
+  const colors = new Map<string, string>();
+  let shade = 0;
+  days.forEach(({ dateKey, total }, index) => {
+    // Equal totals share the darker rank. With fewer than four spending days, don't skip shades.
+    if (index > 0 && total !== days[index - 1].total) {
+      shade = days.length < HEAT_COLORS.length
+        ? shade + 1
+        : Math.ceil((index + 1) * HEAT_COLORS.length / days.length) - 1;
+    }
+    colors.set(dateKey, HEAT_COLORS[shade]);
+  });
+  return colors;
 }
 
 export const MonthCalendar: React.FC<MonthCalendarProps> = ({
@@ -125,7 +135,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
     (open ? searchField : searchButton).current?.focus({ preventScroll: true });
   }
 
-  const { dailyTotals, noSpendDates, monthTotal, monthMaxDailyTotal, monthDayGroups } =
+  const { dailyTotals, noSpendDates, monthTotal, monthDayGroups } =
     useMemo(() => {
       const map = new Map<string, number>();
       const noSpendSet = new Set<string>();
@@ -159,13 +169,6 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         }
       }
 
-      let maxDaySpend = 0;
-      for (const [dateKey, total] of map.entries()) {
-        if (dateKey.startsWith(monthKeyPrefix) && total > maxDaySpend) {
-          maxDaySpend = total;
-        }
-      }
-
       const sortedGroups = Array.from(groupMap.entries())
         .map(([dateKey, data]) => ({
           dateKey,
@@ -178,10 +181,14 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         dailyTotals: map,
         noSpendDates: noSpendSet,
         monthTotal: Math.round(mTotal * 100) / 100,
-        monthMaxDailyTotal: maxDaySpend,
         monthDayGroups: sortedGroups,
       };
     }, [audToCnyRate, results, monthKeyPrefix, allMonths]);
+
+  const heatmap = useMemo(
+    () => displayMode === 'calendar' ? getMonthHeatmap(monthDayGroups, todayKey) : null,
+    [displayMode, monthDayGroups, todayKey],
+  );
 
   const monthKey = `${year}-${monthIndex}`;
   const monthLabel = formatChineseMonth(year, monthIndex, currentYear);
@@ -444,6 +451,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           }
 
                           const total = dailyTotals.get(cell.dateKey) ?? 0;
+                          const heatClass = heatmap?.get(cell.dateKey);
                           const isFuture = cell.dateKey > todayKey;
                           const isSelected = cell.dateKey === selectedDateKey;
                           const isNoSpend = noSpendDates.has(cell.dateKey);
@@ -451,11 +459,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           let tileStyle: string;
                           if (isFuture) {
                             tileStyle = 'bg-transparent text-slate-300';
-                          } else if (total > 0) {
-                            const heatClass = getHeatmapGreenClass(
-                              total,
-                              monthMaxDailyTotal,
-                            );
+                          } else if (heatClass) {
                             const ringClass = isSelected
                               ? 'ring-2 ring-emerald-600 ring-offset-1'
                               : cell.isToday
