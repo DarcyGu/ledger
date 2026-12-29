@@ -48,6 +48,7 @@ import { useChatNotifications } from './hooks/useChatNotifications';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { DayDetailPanel } from './components/DayDetailPanel';
 import { MonthCalendar } from './components/MonthCalendar';
+import type { ListSearch } from './utils/expenseSearch';
 import { StatisticsPage } from './components/StatisticsPage';
 import type { Period, StatisticsOwner } from './utils/statistics';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -228,6 +229,9 @@ export default function App({ onInitialReady }: AppProps) {
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list' | 'statistics'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
+  const [listSearch, setListSearch] = useState<ListSearch | null>(null);
+  const search = activePage === 'list' ? listSearch : null;
+  const searchHistory = Boolean(search?.allMonths && search.query.trim());
   const [activeYm, setActiveYm] = useState<{ year: number; monthIndex: number }>({
     year: todayDate.getFullYear(),
     monthIndex: todayDate.getMonth(),
@@ -444,6 +448,7 @@ export default function App({ onInitialReady }: AppProps) {
     page: ledgerPage, pending: monthPending, tasksPending, blocked, retry: retryLedger,
   } = useMonthlyLedger({
     user: authUser, partner, token: authToken, today: todayKey, active: activeMonth, screen: activePage,
+    searchOwnerId: searchHistory ? (ownerFilter === 'partner' ? partner?.id : authUser?.id) : undefined,
     period: statsPeriod, ready: !verifying && !loadingLedger && !awaitingSnapshot,
     applyRows: setCloudExpenses, restoreSession,
   });
@@ -466,10 +471,10 @@ export default function App({ onInitialReady }: AppProps) {
     return months;
   }, [activeExpenses]);
   const filteredExpenses = useMemo(() => {
-    const rows = byMonth.get(activeMonth) ?? [];
+    const rows = searchHistory ? activeExpenses : byMonth.get(activeMonth) ?? [];
     if (!isCloudMode || !partner) return rows;
     return rows.filter(item => ownerFilter === 'mine' ? item.isMine !== false : item.isMine === false);
-  }, [byMonth, activeMonth, isCloudMode, ownerFilter, partner]);
+  }, [searchHistory, activeExpenses, byMonth, activeMonth, isCloudMode, ownerFilter, partner]);
 
   const partnerStreak = useMemo(() => {
     if (!isCloudMode || !partner) return { days: 0, status: 'none' as const };
@@ -478,6 +483,7 @@ export default function App({ onInitialReady }: AppProps) {
 
   const clearAccount = useCallback(() => {
     sessionEpoch.current++;
+    setListSearch(null);
     resetLedger();
     setChatImageCacheAccount(null);
     setSavedNotice(null);
@@ -1138,6 +1144,7 @@ export default function App({ onInitialReady }: AppProps) {
   const completeAuthTransition = useCallback(
     async (auth: AuthResponse, shouldSyncLocal: boolean) => {
       const epoch = ++sessionEpoch.current;
+      setListSearch(null);
       resetLedger();
       setCloudExpenses([]);
       setRequestAccount(auth.user.id);
@@ -1445,6 +1452,7 @@ export default function App({ onInitialReady }: AppProps) {
 
   const handleGoToDateFromPet = useCallback((dateKey: string) => {
     const targetDate = parseDateKey(dateKey);
+    setListSearch(null);
     setActiveYm({
       year: targetDate.getFullYear(),
       monthIndex: targetDate.getMonth(),
@@ -1723,6 +1731,7 @@ export default function App({ onInitialReady }: AppProps) {
               return;
             }
             if (page === 'statistics' || activePage === 'statistics') window.scrollTo(0, 0);
+            if (page !== 'list') setListSearch(null);
             setActivePage(page);
           }}
           onOpenSettings={() => setIsSettingsOpen(true)}
@@ -1799,6 +1808,8 @@ export default function App({ onInitialReady }: AppProps) {
             monthIndex={activeYm.monthIndex}
             direction={monthDirection}
             displayMode={activePage === 'list' ? 'list' : 'calendar'}
+            search={search}
+            onSearchChange={setListSearch}
             todayKey={todayKey}
             selectedDateKey={selectedDateKey}
             expenses={filteredExpenses}
