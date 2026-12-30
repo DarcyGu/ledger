@@ -39,4 +39,18 @@
 
 :root {
   color-scheme: dark;
+  scrollbar-color: var(--color-handle) transparent;
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar,
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background-color: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--color-handle);
+    border-radius: 999px;
+  }
 }
