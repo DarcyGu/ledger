@@ -454,10 +454,10 @@ export const AdminConsole: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#14141b] text-[#fbfbfa] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
         <div className="w-full max-w-sm space-y-4">
-          <div className="h-6 w-32 bg-[#222230] rounded animate-pulse" />
-          <div className="h-48 w-full bg-[#1c1c26] border border-[#2b2b3a] rounded-xl animate-pulse" />
+          <div className="h-6 w-32 bg-raised rounded animate-pulse" />
+          <div className="h-48 w-full bg-surface border border-line rounded-xl animate-pulse" />
         </div>
       </div>
     );
@@ -465,14 +465,14 @@ export const AdminConsole: React.FC = () => {
 
   if (loadError) {
     return (
-      <div className="min-h-screen bg-[#14141b] text-[#fbfbfa] flex items-center justify-center p-6">
-        <div className="w-full max-w-md bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+      <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-surface border border-line rounded-xl p-6 space-y-4">
           <h1 className="text-lg font-semibold">无法打开管理后台</h1>
-          <p className="text-sm text-slate-400">{loadError}</p>
+          <p className="text-sm text-muted">{loadError}</p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm font-medium whitespace-nowrap"
+            className="px-4 py-2 rounded-lg bg-action text-on-action text-sm font-medium whitespace-nowrap"
           >
             重新加载
           </button>
@@ -484,38 +484,38 @@ export const AdminConsole: React.FC = () => {
   if (!token || !draft) {
     const needsSetup = status && !status.initialized;
     return (
-      <div className="min-h-screen bg-[#14141b] text-[#fbfbfa] flex flex-col justify-center items-center p-6">
+      <div className="min-h-screen bg-canvas text-ink flex flex-col justify-center items-center p-6">
         <div className="w-full max-w-md space-y-6">
           <div className="space-y-2">
             <a
               href="/"
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-secondary transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>返回达西记账</span>
             </a>
             <h1 className="text-2xl font-semibold tracking-tight">达西记账 · 管理后台</h1>
-            <p className="text-sm text-slate-400">
+            <p className="text-sm text-muted">
               {needsSetup
                 ? `首次使用请为管理员账号「${status?.username || 'darcy'}」设置初始密码。设置后可随时在后台修改。`
                 : '登录以管理 AI 模型、宠物商店数值、业务规则与系统文案。'}
             </p>
           </div>
 
-          <div className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6">
+          <div className="bg-surface border border-line rounded-xl p-6">
             {needsSetup ? (
               <form onSubmit={handleSetup} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="block text-xs text-slate-400">管理员账号</label>
+                  <label className="block text-xs text-muted">管理员账号</label>
                   <input
                     type="text"
                     value={status?.username || 'darcy'}
                     disabled
-                    className="w-full px-3 py-2.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-slate-300 font-mono"
+                    className="w-full px-3 py-2.5 rounded-lg bg-canvas border border-line text-sm text-secondary font-mono"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="admin-setup-pass" className="block text-xs text-slate-400">
+                  <label htmlFor="admin-setup-pass" className="block text-xs text-muted">
                     设置初始密码（至少 6 位）
                   </label>
                   <input
@@ -525,11 +525,11 @@ export const AdminConsole: React.FC = () => {
                     value={setupPassword}
                     onChange={(e) => setSetupPassword(e.target.value)}
                     placeholder="请输入初始密码"
-                    className="w-full px-3 py-2.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2.5 rounded-lg bg-canvas border border-line text-sm text-ink placeholder:text-muted focus:outline-none focus:border-accent"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="admin-setup-confirm" className="block text-xs text-slate-400">
+                  <label htmlFor="admin-setup-confirm" className="block text-xs text-muted">
                     确认密码
                   </label>
                   <input
@@ -539,16 +539,16 @@ export const AdminConsole: React.FC = () => {
                     value={setupConfirm}
                     onChange={(e) => setSetupConfirm(e.target.value)}
                     placeholder="再次输入密码"
-                    className="w-full px-3 py-2.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2.5 rounded-lg bg-canvas border border-line text-sm text-ink placeholder:text-muted focus:outline-none focus:border-accent"
                   />
                 </div>
                 {authError && (
-                  <p className="text-xs text-rose-400">{authError}</p>
+                  <p className="text-xs text-danger">{authError}</p>
                 )}
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium transition-colors disabled:opacity-50 whitespace-nowrap"
+                  className="w-full py-2.5 px-4 rounded-lg bg-action enabled:hover:brightness-110 text-on-action text-sm font-medium transition-colors disabled:bg-raised disabled:text-muted whitespace-nowrap"
                 >
                   {authBusy ? '正在初始化…' : '完成初始化并进入后台'}
                 </button>
@@ -556,7 +556,7 @@ export const AdminConsole: React.FC = () => {
             ) : (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label htmlFor="admin-user" className="block text-xs text-slate-400">
+                  <label htmlFor="admin-user" className="block text-xs text-muted">
                     管理员账号
                   </label>
                   <input
@@ -565,11 +565,11 @@ export const AdminConsole: React.FC = () => {
                     autoComplete="username"
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] font-mono focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2.5 rounded-lg bg-canvas border border-line text-sm text-ink font-mono focus:outline-none focus:border-accent"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label htmlFor="admin-pass" className="block text-xs text-slate-400">
+                  <label htmlFor="admin-pass" className="block text-xs text-muted">
                     密码
                   </label>
                   <input
@@ -579,16 +579,16 @@ export const AdminConsole: React.FC = () => {
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="请输入管理员密码"
-                    className="w-full px-3 py-2.5 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2.5 rounded-lg bg-canvas border border-line text-sm text-ink placeholder:text-muted focus:outline-none focus:border-accent"
                   />
                 </div>
                 {authError && (
-                  <p className="text-xs text-rose-400">{authError}</p>
+                  <p className="text-xs text-danger">{authError}</p>
                 )}
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium transition-colors disabled:opacity-50 whitespace-nowrap"
+                  className="w-full py-2.5 px-4 rounded-lg bg-action enabled:hover:brightness-110 text-on-action text-sm font-medium transition-colors disabled:bg-raised disabled:text-muted whitespace-nowrap"
                 >
                   {authBusy ? '登录中…' : '登录后台'}
                 </button>
@@ -596,7 +596,7 @@ export const AdminConsole: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+          <div className="flex items-center justify-between text-xs text-muted px-1">
             <span>存储：{status?.storageMode === 'upstash-redis' ? 'Upstash Redis' : '本地内存'}</span>
             {status?.envManaged && <span>密码由环境变量 ADMIN_PASSWORD 托管</span>}
           </div>
@@ -608,10 +608,10 @@ export const AdminConsole: React.FC = () => {
   const currentNavLabel = NAV_ITEMS.find((i) => i.key === nav)?.label ?? '';
 
   return (
-    <div className="min-h-screen bg-[#14141b] text-[#fbfbfa] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col md:flex-row">
       {/* Sidebar (Desktop) */}
-      <aside className="hidden md:flex md:w-60 shrink-0 flex-col bg-[#181822] border-r border-[#2b2b3a]">
-        <div className="h-14 px-5 flex items-center border-b border-[#2b2b3a]">
+      <aside className="hidden md:flex md:w-60 shrink-0 flex-col bg-surface border-r border-line">
+        <div className="h-14 px-5 flex items-center border-b border-line">
           <span className="text-sm font-semibold tracking-tight whitespace-nowrap">达西记账 · 后台</span>
         </div>
         <nav className="flex-1 p-3 space-y-1">
@@ -624,8 +624,8 @@ export const AdminConsole: React.FC = () => {
                 onClick={() => { setNav(item.key); setNotice(null); }}
                 className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-[#242434] text-[#fbfbfa] font-medium'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-[#1e1e2c]'
+                    ? 'bg-raised text-ink font-medium'
+                    : 'text-muted hover:text-secondary hover:bg-raised'
                 }`}
               >
                 {item.label}
@@ -633,13 +633,13 @@ export const AdminConsole: React.FC = () => {
             );
           })}
         </nav>
-        <div className="p-4 border-t border-[#2b2b3a] space-y-3 text-xs text-slate-400">
+        <div className="p-4 border-t border-line space-y-3 text-xs text-muted">
           <div className="flex items-center justify-between">
             <span className="font-mono">{status?.username || 'darcy'}</span>
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-400 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-muted hover:text-danger transition-colors whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>退出</span>
@@ -647,7 +647,7 @@ export const AdminConsole: React.FC = () => {
           </div>
           <a
             href="/"
-            className="inline-flex items-center gap-1 text-slate-400 hover:text-slate-200 transition-colors"
+            className="inline-flex items-center gap-1 text-muted hover:text-secondary transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>返回前台记账</span>
@@ -658,17 +658,17 @@ export const AdminConsole: React.FC = () => {
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Bar Contract */}
-        <header className="h-14 px-4 md:px-6 flex items-center justify-between gap-4 border-b border-[#2b2b3a] bg-[#181822] shrink-0">
+        <header className="h-14 px-4 md:px-6 flex items-center justify-between gap-4 border-b border-line bg-surface shrink-0">
           <div className="flex items-center gap-2 text-sm min-w-0">
-            <span className="text-slate-500 hidden sm:inline whitespace-nowrap">管理后台</span>
-            <span className="text-slate-600 hidden sm:inline" aria-hidden="true">/</span>
-            <span className="font-medium text-[#fbfbfa] truncate">{currentNavLabel}</span>
+            <span className="text-muted hidden sm:inline whitespace-nowrap">管理后台</span>
+            <span className="text-muted hidden sm:inline" aria-hidden="true">/</span>
+            <span className="font-medium text-ink truncate">{currentNavLabel}</span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="md:hidden px-3 py-1.5 rounded-lg text-xs text-slate-300 border border-[#2b2b3a] whitespace-nowrap shrink-0"
+              className="md:hidden px-3 py-1.5 rounded-lg text-xs text-secondary border border-line whitespace-nowrap shrink-0"
             >
               退出
             </button>
@@ -677,7 +677,7 @@ export const AdminConsole: React.FC = () => {
                 type="button"
                 disabled={busy || !dirty}
                 onClick={() => void handleSave()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-action enabled:hover:brightness-110 text-on-action text-xs font-medium transition-colors disabled:bg-raised disabled:text-muted whitespace-nowrap shrink-0"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{busy ? '保存中…' : dirty ? '保存更改' : '已保存'}</span>
@@ -687,14 +687,14 @@ export const AdminConsole: React.FC = () => {
         </header>
 
         {/* Mobile Tabs */}
-        <div className="md:hidden flex items-center gap-1 px-3 py-2 border-b border-[#2b2b3a] overflow-x-auto no-scrollbar bg-[#181822]">
+        <div className="md:hidden flex items-center gap-1 px-3 py-2 border-b border-line overflow-x-auto no-scrollbar bg-surface">
           {NAV_ITEMS.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => { setNav(item.key); setNotice(null); }}
               className={`px-3 py-1.5 rounded-md text-xs whitespace-nowrap shrink-0 ${
-                nav === item.key ? 'bg-[#242434] text-[#fbfbfa] font-medium' : 'text-slate-400'
+                nav === item.key ? 'bg-raised text-ink font-medium' : 'text-muted'
               }`}
             >
               {item.label}
@@ -706,7 +706,7 @@ export const AdminConsole: React.FC = () => {
         <main inert={busy} className={`flex-1 p-4 md:p-8 w-full space-y-6 ${nav === 'placements' || nav === 'users' ? 'max-w-6xl' : 'max-w-5xl'}`}>
           {/* Quiet Metadata Strip */}
           {nav !== 'users' && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400 tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted tabular-nums">
               <span>配置版本 {draft.version}</span>
               <span aria-hidden="true">·</span>
               <span>存储：{status?.storageMode === 'upstash-redis' ? 'Upstash Redis' : '本地内存（重启会重置）'}</span>
@@ -715,7 +715,7 @@ export const AdminConsole: React.FC = () => {
               {dirty && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="text-amber-400">有未保存的更改</span>
+                  <span className="text-warning">有未保存的更改</span>
                   <button className="underline underline-offset-2" disabled={busy} onClick={() => void reload()}>放弃并刷新</button>
                 </>
               )}
@@ -727,8 +727,8 @@ export const AdminConsole: React.FC = () => {
               role="status"
               className={`px-4 py-2.5 rounded-lg border text-sm ${
                 notice.kind === 'success'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                  ? 'border-accent/30 bg-accent/10 text-accent'
+                  : 'border-danger/30 bg-danger/10 text-danger'
               }`}
             >
               {notice.text}
@@ -738,27 +738,27 @@ export const AdminConsole: React.FC = () => {
           {/* Section 1: AI & Feature Switches */}
           {nav === 'ai' && (
             <div className="space-y-6">
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-5">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-5">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">功能开关</h2>
-                    <p className="text-xs text-slate-400 mt-1">出现额度耗尽或故障时，可一键暂停对应功能，不影响记账。</p>
+                    <p className="text-xs text-muted mt-1">出现额度耗尽或故障时，可一键暂停对应功能，不影响记账。</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleReset('ai')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2b2b3a] text-xs text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line text-xs text-secondary hover:text-ink whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>恢复默认</span>
                   </button>
                 </div>
 
-                <div className="divide-y divide-[#2b2b3a]">
+                <div className="divide-y divide-line">
                   <div className="py-3 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium">宠物 AI 聊天回复</div>
-                      <div className="text-xs text-slate-400">关闭后双人聊天仍正常发送，快捷记账仍可用，只是宠物不再自动回复。</div>
+                      <div className="text-xs text-muted">关闭后双人聊天仍正常发送，快捷记账仍可用，只是宠物不再自动回复。</div>
                     </div>
                     <button
                       type="button"
@@ -766,11 +766,11 @@ export const AdminConsole: React.FC = () => {
                       aria-checked={draft.ai.chatReplyEnabled}
                       onClick={() => updateDraft((p) => ({ ...p, ai: { ...p.ai, chatReplyEnabled: !p.ai.chatReplyEnabled } }))}
                       className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-                        draft.ai.chatReplyEnabled ? 'bg-emerald-500' : 'bg-slate-600'
+                        draft.ai.chatReplyEnabled ? 'bg-action' : 'bg-switch-off'
                       }`}
                     >
                       <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                        className={`block w-5 h-5 rounded-full bg-switch-thumb transition-transform ${
                           draft.ai.chatReplyEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
                         }`}
                       />
@@ -780,7 +780,7 @@ export const AdminConsole: React.FC = () => {
                   <div className="py-3 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium">每日零点消费点评</div>
-                      <div className="text-xs text-slate-400">控制定时任务是否生成并发送昨日账本点评消息。</div>
+                      <div className="text-xs text-muted">控制定时任务是否生成并发送昨日账本点评消息。</div>
                     </div>
                     <button
                       type="button"
@@ -788,11 +788,11 @@ export const AdminConsole: React.FC = () => {
                       aria-checked={draft.ai.dailyDigestEnabled}
                       onClick={() => updateDraft((p) => ({ ...p, ai: { ...p.ai, dailyDigestEnabled: !p.ai.dailyDigestEnabled } }))}
                       className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-                        draft.ai.dailyDigestEnabled ? 'bg-emerald-500' : 'bg-slate-600'
+                        draft.ai.dailyDigestEnabled ? 'bg-action' : 'bg-switch-off'
                       }`}
                     >
                       <span
-                        className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                        className={`block w-5 h-5 rounded-full bg-switch-thumb transition-transform ${
                           draft.ai.dailyDigestEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
                         }`}
                       />
@@ -801,15 +801,15 @@ export const AdminConsole: React.FC = () => {
                 </div>
               </section>
 
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-semibold">模型与思考深度</h2>
-                  <p className="text-xs text-slate-400 mt-1">切换模型名或备用降级顺序，无需重新部署代码。</p>
+                  <p className="text-xs text-muted mt-1">切换模型名或备用降级顺序，无需重新部署代码。</p>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5 md:col-span-2">
-                    <label className="block text-xs text-slate-400">
+                    <label className="block text-xs text-muted">
                       聊天模型顺序（每行一个，失败时按顺序降级重试，最多 6 个）
                     </label>
                     <textarea
@@ -819,24 +819,24 @@ export const AdminConsole: React.FC = () => {
                         const list = e.target.value.split('\n').map((s) => s.trim()).filter(Boolean);
                         updateDraft((p) => ({ ...p, ai: { ...p.ai, chatModels: list.length ? list : [''] } }));
                       }}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono text-ink focus:outline-none focus:border-accent"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">每日点评模型</label>
+                    <label className="block text-xs text-muted">每日点评模型</label>
                     <input
                       type="text"
                       value={draft.ai.dailyModel}
                       onChange={(e) => updateDraft((p) => ({ ...p, ai: { ...p.ai, dailyModel: e.target.value } }))}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono text-ink focus:outline-none focus:border-accent"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">每日点评思考深度</label>
+                    <label className="block text-xs text-muted">每日点评思考深度</label>
                     <select
                       value={draft.ai.dailyThinking}
                       onChange={(e) => updateDraft((p) => ({ ...p, ai: { ...p.ai, dailyThinking: e.target.value as ThinkingLevel } }))}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink focus:outline-none focus:border-accent"
                     >
                       {THINKING_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -846,7 +846,7 @@ export const AdminConsole: React.FC = () => {
                 </div>
 
                 <div className="space-y-1.5 pt-2">
-                  <label className="block text-xs text-slate-400">
+                  <label className="block text-xs text-muted">
                     额外宠物人设/语气说明（可选，会附加到系统提示末尾，不会覆盖查账与安全边界）
                   </label>
                   <textarea
@@ -855,9 +855,9 @@ export const AdminConsole: React.FC = () => {
                     value={draft.ai.petPersonaExtra}
                     onChange={(e) => updateDraft((p) => ({ ...p, ai: { ...p.ai, petPersonaExtra: e.target.value } }))}
                     placeholder="例如：语气更活泼简短，多用一点口语感叹词。"
-                    className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink placeholder:text-muted focus:outline-none focus:border-accent"
                   />
-                  <div className="text-right text-xs text-slate-500 tabular-nums">
+                  <div className="text-right text-xs text-muted tabular-nums">
                     {draft.ai.petPersonaExtra.length} / 1200
                   </div>
                 </div>
@@ -881,16 +881,16 @@ export const AdminConsole: React.FC = () => {
           {/* Section 2: Pet Economy & Shop Catalog */}
           {nav === 'pet' && (
             <div className="space-y-6">
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">数值参数</h2>
-                    <p className="text-xs text-slate-400 mt-1">调整投喂消耗、经验曲线和每日预算范围。</p>
+                    <p className="text-xs text-muted mt-1">调整投喂消耗、经验曲线和每日预算范围。</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => updateDraft(p => ({ ...p, pet: { ...p.pet, ...DEFAULT_PET_RULES } }))}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2b2b3a] text-xs text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line text-xs text-secondary hover:text-ink whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>恢复默认</span>
@@ -908,7 +908,7 @@ export const AdminConsole: React.FC = () => {
                     ['maxPetNameLength', '宠物名最大字数'],
                   ] as const).map(([field, label]) => (
                     <div key={field} className="space-y-1.5">
-                      <label className="block text-xs text-slate-400">{label}</label>
+                      <label className="block text-xs text-muted">{label}</label>
                       <input
                         type="number"
                         value={draft.pet[field]}
@@ -919,7 +919,7 @@ export const AdminConsole: React.FC = () => {
                             pet: { ...p.pet, [field]: Number.isFinite(num) ? num : 0 },
                           }));
                         }}
-                        className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono tabular-nums text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                        className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono tabular-nums text-ink focus:outline-none focus:border-accent"
                       />
                     </div>
                   ))}
@@ -965,16 +965,16 @@ export const AdminConsole: React.FC = () => {
           {/* Section 3: Rules & Copy */}
           {nav === 'rules' && (
             <div className="space-y-6">
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">汇率与上传限制</h2>
-                    <p className="text-xs text-slate-400 mt-1">实时汇率接口不可用时使用的兜底汇率，以及聊天媒体限制。</p>
+                    <p className="text-xs text-muted mt-1">实时汇率接口不可用时使用的兜底汇率，以及聊天媒体限制。</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleReset('limits')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2b2b3a] text-xs text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line text-xs text-secondary hover:text-ink whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>恢复默认</span>
@@ -982,7 +982,7 @@ export const AdminConsole: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">兜底汇率 (AUD→CNY)</label>
+                    <label className="block text-xs text-muted">兜底汇率 (AUD→CNY)</label>
                     <input
                       type="number"
                       step="0.01"
@@ -991,11 +991,11 @@ export const AdminConsole: React.FC = () => {
                         ...p,
                         limits: { ...p.limits, defaultAudCnyRate: Number(e.target.value) || 0 },
                       }))}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono tabular-nums text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono tabular-nums text-ink focus:outline-none focus:border-accent"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">媒体上限 (字节)</label>
+                    <label className="block text-xs text-muted">媒体上限 (字节)</label>
                     <input
                       type="number"
                       value={draft.limits.maxMediaBytes}
@@ -1003,11 +1003,11 @@ export const AdminConsole: React.FC = () => {
                         ...p,
                         limits: { ...p.limits, maxMediaBytes: Number(e.target.value) || 0 },
                       }))}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono tabular-nums text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono tabular-nums text-ink focus:outline-none focus:border-accent"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">语音最长 (秒)</label>
+                    <label className="block text-xs text-muted">语音最长 (秒)</label>
                     <input
                       type="number"
                       value={draft.limits.maxVoiceSeconds}
@@ -1015,11 +1015,11 @@ export const AdminConsole: React.FC = () => {
                         ...p,
                         limits: { ...p.limits, maxVoiceSeconds: Number(e.target.value) || 0 },
                       }))}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono tabular-nums text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono tabular-nums text-ink focus:outline-none focus:border-accent"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">流水单页上限</label>
+                    <label className="block text-xs text-muted">流水单页上限</label>
                     <input
                       type="number"
                       value={draft.limits.maxCoinLedgerPageSize}
@@ -1027,22 +1027,22 @@ export const AdminConsole: React.FC = () => {
                         ...p,
                         limits: { ...p.limits, maxCoinLedgerPageSize: Number(e.target.value) || 0 },
                       }))}
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm font-mono tabular-nums text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm font-mono tabular-nums text-ink focus:outline-none focus:border-accent"
                     />
                   </div>
                 </div>
               </section>
 
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">引导话术与公告</h2>
-                    <p className="text-xs text-slate-400 mt-1">宠物在拦截未授权操作或提示记账格式时回复的固定文案。</p>
+                    <p className="text-xs text-muted mt-1">宠物在拦截未授权操作或提示记账格式时回复的固定文案。</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleReset('copy')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2b2b3a] text-xs text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-line text-xs text-secondary hover:text-ink whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>恢复默认</span>
@@ -1051,20 +1051,20 @@ export const AdminConsole: React.FC = () => {
 
                 <div className="space-y-4">
                   <div className="space-y-1.5">
-                    <label className="block text-xs text-slate-400">全局公告（留空表示不显示）</label>
+                    <label className="block text-xs text-muted">全局公告（留空表示不显示）</label>
                     <input
                       type="text"
                       maxLength={240}
                       value={draft.copy.announcement}
                       onChange={(e) => updateDraft((p) => ({ ...p, copy: { ...p.copy, announcement: e.target.value } }))}
                       placeholder="例如：今晚 23:00 例行维护"
-                      className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink placeholder:text-muted focus:outline-none focus:border-accent"
                     />
                   </div>
 
                   {GUIDANCE_FIELDS.map(({ key, label }) => (
                     <div key={key} className="space-y-1.5">
-                      <label className="block text-xs text-slate-400">{label}</label>
+                      <label className="block text-xs text-muted">{label}</label>
                       <textarea
                         rows={2}
                         maxLength={300}
@@ -1076,7 +1076,7 @@ export const AdminConsole: React.FC = () => {
                             guidance: { ...p.copy.guidance, [key]: e.target.value },
                           },
                         }))}
-                        className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                        className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink focus:outline-none focus:border-accent"
                       />
                     </div>
                   ))}
@@ -1088,41 +1088,41 @@ export const AdminConsole: React.FC = () => {
           {/* Section 4: Portable JSON Export / Import */}
           {nav === 'transfer' && (
             <div className="space-y-6">
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">导出当前配置</h2>
-                    <p className="text-xs text-slate-400 mt-1">导出为标准 JSON 文件（不含任何密码或密钥），迁移到新环境时一键导入即可。</p>
+                    <p className="text-xs text-muted mt-1">导出为标准 JSON 文件（不含任何密码或密钥），迁移到新环境时一键导入即可。</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleCopyJson()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#2b2b3a] text-xs text-slate-200 hover:text-white whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-secondary hover:text-ink whitespace-nowrap"
                     >
-                      {copiedJson ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedJson ? <Check className="w-3.5 h-3.5 text-accent" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>{copiedJson ? '已复制' : '复制 JSON'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleExportDownload}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-action enabled:hover:brightness-110 text-on-action text-xs font-medium whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>下载 JSON</span>
                     </button>
                   </div>
                 </div>
-                <pre className="p-4 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs font-mono text-slate-300 overflow-x-auto max-h-72">
+                <pre className="p-4 rounded-lg bg-canvas border border-line text-xs font-mono text-secondary overflow-x-auto max-h-72">
                   {bundleJson}
                 </pre>
               </section>
 
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">导入配置</h2>
-                    <p className="text-xs text-slate-400 mt-1">粘贴导出的 JSON 或选择文件，校验通过后覆盖当前配置。</p>
+                    <p className="text-xs text-muted mt-1">粘贴导出的 JSON 或选择文件，校验通过后覆盖当前配置。</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <input
@@ -1135,7 +1135,7 @@ export const AdminConsole: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#2b2b3a] text-xs text-slate-200 hover:text-white whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-line text-xs text-secondary hover:text-ink whitespace-nowrap"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>选择 JSON 文件</span>
@@ -1144,7 +1144,7 @@ export const AdminConsole: React.FC = () => {
                       type="button"
                       disabled={busy || !importText.trim()}
                       onClick={() => void handleImportSubmit()}
-                      className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium disabled:opacity-40 whitespace-nowrap"
+                      className="px-4 py-1.5 rounded-lg bg-action enabled:hover:brightness-110 text-on-action text-xs font-medium disabled:bg-raised disabled:text-muted whitespace-nowrap"
                     >
                       校验并导入
                     </button>
@@ -1155,20 +1155,20 @@ export const AdminConsole: React.FC = () => {
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
                   placeholder='{"schema":"daxi-runtime-config/v1","config":{...}}'
-                  className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-xs font-mono text-[#fbfbfa] placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+                  className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-xs font-mono text-ink placeholder:text-muted focus:outline-none focus:border-accent"
                 />
               </section>
 
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
+              <section className="bg-surface border border-line rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 className="text-base font-semibold">全部恢复默认</h2>
-                  <p className="text-xs text-slate-400 mt-1">将 AI、宠物商店、规则和文案全部还原为代码内置默认值。</p>
+                  <p className="text-xs text-muted mt-1">将 AI、宠物商店、规则和文案全部还原为代码内置默认值。</p>
                 </div>
                 {!confirmResetAll ? (
                   <button
                     type="button"
                     onClick={() => setConfirmResetAll(true)}
-                    className="px-4 py-2 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs font-medium whitespace-nowrap"
+                    className="px-4 py-2 rounded-lg border border-danger/40 text-danger hover:bg-danger/10 text-xs font-medium whitespace-nowrap"
                   >
                     恢复全部默认
                   </button>
@@ -1178,14 +1178,14 @@ export const AdminConsole: React.FC = () => {
                       type="button"
                       onClick={() => void handleReset('all')}
                       disabled={busy}
-                      className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-medium whitespace-nowrap"
+                      className="px-4 py-2 rounded-lg bg-destructive text-on-destructive text-xs font-medium whitespace-nowrap"
                     >
                       确认重置
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmResetAll(false)}
-                      className="px-4 py-2 rounded-lg border border-[#2b2b3a] text-slate-300 text-xs whitespace-nowrap"
+                      className="px-4 py-2 rounded-lg border border-line text-secondary text-xs whitespace-nowrap"
                     >
                       取消
                     </button>
@@ -1198,55 +1198,55 @@ export const AdminConsole: React.FC = () => {
           {/* Section 5: Account & Security (Read-only secret presence status) */}
           {nav === 'account' && (
             <div className="space-y-6">
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-6 space-y-4">
+              <section className="bg-surface border border-line rounded-xl p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-semibold">修改管理员密码</h2>
-                  <p className="text-xs text-slate-400 mt-1">
-                    当前账号：<span className="font-mono text-slate-200">{status?.username || 'darcy'}</span>
+                  <p className="text-xs text-muted mt-1">
+                    当前账号：<span className="font-mono text-secondary">{status?.username || 'darcy'}</span>
                     {status?.envManaged ? ' · 当前密码由部署环境变量 ADMIN_PASSWORD 托管' : ' · 密码以加盐哈希保存'}
                   </p>
                 </div>
 
                 {status?.envManaged ? (
-                  <p className="text-sm text-slate-300">
+                  <p className="text-sm text-secondary">
                     如需修改密码，请在部署平台的环境变量 / Secrets 中更新 <span className="font-mono">ADMIN_PASSWORD</span>。
                   </p>
                 ) : (
                   <form onSubmit={handleChangePassword} className="max-w-sm space-y-3">
                     <div className="space-y-1.5">
-                      <label className="block text-xs text-slate-400">原密码</label>
+                      <label className="block text-xs text-muted">原密码</label>
                       <input
                         type="password"
                         autoComplete="current-password"
                         value={currentPassword}
                         onChange={(e) => setCurrentPassword(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                        className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink focus:outline-none focus:border-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="block text-xs text-slate-400">新密码（至少 6 位）</label>
+                      <label className="block text-xs text-muted">新密码（至少 6 位）</label>
                       <input
                         type="password"
                         autoComplete="new-password"
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                        className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink focus:outline-none focus:border-accent"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="block text-xs text-slate-400">确认新密码</label>
+                      <label className="block text-xs text-muted">确认新密码</label>
                       <input
                         type="password"
                         autoComplete="new-password"
                         value={confirmNewPassword}
                         onChange={(e) => setConfirmNewPassword(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg bg-[#14141b] border border-[#2b2b3a] text-sm text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+                        className="w-full px-3 py-2 rounded-lg bg-canvas border border-line text-sm text-ink focus:outline-none focus:border-accent"
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={busy}
-                      className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-medium disabled:opacity-50 whitespace-nowrap"
+                      className="px-4 py-2 rounded-lg bg-action enabled:hover:brightness-110 text-on-action text-sm font-medium disabled:bg-raised disabled:text-muted whitespace-nowrap"
                     >
                       {busy ? '更新中…' : '更新密码'}
                     </button>
@@ -1254,22 +1254,22 @@ export const AdminConsole: React.FC = () => {
                 )}
               </section>
 
-              <section className="bg-[#1c1c26] border border-[#2b2b3a] rounded-xl overflow-hidden">
+              <section className="bg-surface border border-line rounded-xl overflow-hidden">
                 <div className="p-6 pb-4">
                   <h2 className="text-base font-semibold">服务端环境变量状态（只读）</h2>
-                  <p className="text-xs text-slate-400 mt-1">
+                  <p className="text-xs text-muted mt-1">
                     出于安全考虑，API Key 等密钥不存放在网页后台或导出文件中，请在部署平台的 Secrets / 环境变量中配置或轮换。
                   </p>
                 </div>
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-y border-[#2b2b3a] text-xs text-slate-400 text-left">
+                    <tr className="border-y border-line text-xs text-muted text-left">
                       <th className="py-2.5 px-6 font-medium">变量名</th>
                       <th className="py-2.5 px-6 font-medium">用途</th>
                       <th className="py-2.5 px-6 font-medium text-right">状态</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2b2b3a] text-xs">
+                  <tbody className="divide-y divide-line text-xs">
                     {[
                       {
                         name: 'PET_GEMINI_API_KEY',
@@ -1293,9 +1293,9 @@ export const AdminConsole: React.FC = () => {
                       },
                     ].map((row) => (
                       <tr key={row.name}>
-                        <td className="py-3 px-6 font-mono text-slate-200 whitespace-nowrap">{row.name}</td>
-                        <td className="py-3 px-6 text-slate-400">{row.desc}</td>
-                        <td className={`py-3 px-6 text-right font-medium whitespace-nowrap ${row.ok ? 'text-emerald-400' : 'text-amber-400'}`}>
+                        <td className="py-3 px-6 font-mono text-secondary whitespace-nowrap">{row.name}</td>
+                        <td className="py-3 px-6 text-muted">{row.desc}</td>
+                        <td className={`py-3 px-6 text-right font-medium whitespace-nowrap ${row.ok ? 'text-accent' : 'text-warning'}`}>
                           {row.ok ? '已配置' : '未配置'}
                         </td>
                       </tr>

@@ -33,7 +33,12 @@ const modes = { week: '周', month: '月', year: '年', custom: '自定义' };
 const periodOptions = Object.entries(modes) as [Period['mode'], string][];
 type Stats = ReturnType<typeof getStatistics>;
 type Detail = { type: 'all' | 'mine' | 'partner' } | { type: 'range'; range: DateRange }
-  | { type: 'title'; name: string } | { type: 'single'; id: string };
+  | { type: 'title'; name: string };
+
+function expenseDate(item: Expense, partnerName?: string) {
+  const date = formatChineseFullDate(item.date);
+  return partnerName ? date + ' · ' + (item.isMine === false ? partnerName : '我') : date;
+}
 
 function rangeLabel({ start, end }: DateRange) {
   if (start === end) return formatChineseFullDate(start);
@@ -96,8 +101,8 @@ function Comparison({ stats, mode }: { stats: Stats; mode: Period['mode'] }) {
   );
 }
 
-function Ranking({ rows, total, onSelect }: {
-  rows: StatRow[]; total: number; onSelect: (detail: Detail) => void;
+function Ranking({ rows, total, partnerName, onSelect }: {
+  rows: StatRow[]; total: number; partnerName?: string; onSelect: (detail: Detail) => void;
 }) {
   const [grouped, setGrouped] = useState(false);
   const [more, setMore] = useState(false);
@@ -114,22 +119,28 @@ function Ranking({ rows, total, onSelect }: {
       <div className="stats-ranks">
         {ranked.slice(0, more ? 20 : 5).map(({ name, rows: items, cents }, i) => {
           const item = items[0].item;
-          return (
-            <button key={grouped ? name : item.id} onClick={() =>
-              onSelect(grouped ? { type: 'title', name } : { type: 'single', id: item.id })}>
+          const content = (
+            <>
               <span className="stats-rank-number">{i + 1}</span>
               <span className="stats-rank-caption">
-                <span className="truncate">{name || '未命名'}</span>
-                <small>{grouped ? items.length + ' 笔' : formatChineseFullDate(item.date)}</small>
+                <span className={grouped ? 'flex-1 truncate' : undefined}>
+                  {name || '未命名'}
+                  {!grouped && item.currency === 'AUD' && <small className="ml-1.5 whitespace-nowrap">A${money.format(item.amount)}</small>}
+                </span>
+                <small>{grouped ? items.length + ' 笔' : expenseDate(item, partnerName)}</small>
                 <span className="stats-rank-track" aria-hidden><i style={{ width: percent(cents, total) }} /></span>
               </span>
               <span className="stats-rank-value">
                 <strong>{yuan(cents)}</strong>
                 <small>{percent(cents, total)}</small>
               </span>
-              <ChevronRight size={14} />
-            </button>
+            </>
           );
+          return grouped ? (
+            <button key={name} type="button" aria-haspopup="dialog" onClick={() => onSelect({ type: 'title', name })}>
+              {content}<ChevronRight size={14} />
+            </button>
+          ) : <div key={item.id}>{content}</div>;
         })}
       </div>
       {ranked.length > 5 && <button className="stats-expand" onClick={() => setMore(!more)}>
@@ -145,7 +156,7 @@ function Details({ detail, rows, partner, onClose }: {
   const partnerName = partner?.nickname || partner?.username || '搭档';
   const [limit, setLimit] = useState(40);
   const title = detail.type === 'range' ? rangeLabel(detail.range)
-    : detail.type === 'single' ? '账单详情' : detail.type === 'mine' ? '我的支出'
+    : detail.type === 'mine' ? '我的支出'
     : detail.type === 'partner' ? partnerName + '的支出' : 'name' in detail ? detail.name : '全部明细';
   const selected = rows.filter(({ item }) => {
     switch (detail.type) {
@@ -154,7 +165,6 @@ function Details({ detail, rows, partner, onClose }: {
       case 'partner': return item.isMine === false;
       case 'range': return item.date >= detail.range.start && item.date <= detail.range.end;
       case 'title': return (item.title.trim() || '未命名') === detail.name;
-      case 'single': return item.id === detail.id;
     }
   });
   return (
@@ -167,7 +177,7 @@ function Details({ detail, rows, partner, onClose }: {
         <div className="stats-between stats-detail-row" key={item.id}>
           <div>
             <strong>{item.title}</strong>
-            <small>{formatChineseFullDate(item.date)}{partner && ' · ' + (item.isMine === false ? partnerName : '我')}</small>
+            <small>{expenseDate(item, partner ? partnerName : undefined)}</small>
           </div>
           <div>
             <strong>{yuan(cents)}</strong>
@@ -303,7 +313,7 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
               <strong>{yuan(peak[1])}</strong><ChevronRight size={14} />
             </button>}
           </section>
-          {hasRows && <Ranking rows={rows} total={total} onSelect={setDetail} />}
+          {hasRows && <Ranking rows={rows} total={total} partnerName={owner === 'both' ? partnerName : undefined} onSelect={setDetail} />}
           <section className="stats-card stats-records">
             <div className="stats-between"><h2>记账概览</h2><small>共 {days} 天</small></div>
             {owner === 'both' ? <PairCoverage stats={stats} partnerName={partnerName} /> : (

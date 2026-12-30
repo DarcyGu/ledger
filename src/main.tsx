@@ -56,16 +56,16 @@ class AppErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#1a1a22] text-[#fbfbfa] flex items-center justify-center p-6">
-          <div className="w-full max-w-xs rounded-3xl bg-[#24242f] border border-white/10 p-6 text-center space-y-4 shadow-2xl">
+        <div className="min-h-screen bg-canvas text-ink flex items-center justify-center p-6">
+          <div className="w-full max-w-xs rounded-3xl bg-surface border border-line p-6 text-center space-y-4 shadow-2xl">
             <div className="text-base font-semibold">页面加载出现异常</div>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <p className="text-xs text-muted leading-relaxed">
               可能是离线缓存或版本更新引起的临时状态，刷新即可恢复。
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold active:opacity-85"
+              className="w-full min-h-[44px] rounded-2xl bg-action text-on-action text-sm font-semibold active:opacity-85"
             >
               重新加载
             </button>
@@ -124,7 +124,7 @@ if (isAdminRoute) {
     <AppErrorBoundary>
       <React.Suspense
         fallback={
-          <div className="min-h-screen bg-[#14141b] text-[#fbfbfa] flex items-center justify-center text-sm text-slate-400">
+          <div className="min-h-screen bg-canvas text-ink flex items-center justify-center text-sm text-muted">
             加载管理后台…
           </div>
         }

@@ -25,7 +25,7 @@ function QuoteThumb({ media }: { media: NonNullable<ChatQuote['media']> }) {
   const url = previewUrl(media);
   const { src } = useCachedImageUrl(url, { lazyRef: thumbRef });
   return (
-    <span ref={thumbRef} className="size-8 rounded-md overflow-hidden bg-white/5 shrink-0 block">
+    <span ref={thumbRef} className="size-8 rounded-md overflow-hidden bg-ink/5 shrink-0 block">
       {src && <img src={src} alt="" className="size-full object-cover" />}
     </span>
   );
@@ -41,7 +41,7 @@ export function QuoteSnippet({ quote }: { quote: ChatQuote }) {
   return <>
     {quote.media && quote.media.kind !== 'voice' && <QuoteThumb media={quote.media} />}
     <span className="min-w-0 break-words line-clamp-2 leading-5">
-      <span className="font-medium text-slate-300">{quote.senderName}：</span>{quote.text}
+      <span className="font-medium text-secondary">{quote.senderName}：</span>{quote.text}
     </span>
   </>;
 }
@@ -59,13 +59,13 @@ export function QuotedMessage({ quote, jump }: { quote: ChatQuote; jump: (id: st
   return <>
     <button type="button" onClick={() => { if (!jump(quote.id)) setExpanded(true); }}
       aria-label={'查看引用 ' + quote.senderName + '：' + quote.text}
-      className="flex items-center gap-2 max-w-full bg-white/[.07] hover:bg-white/10 text-slate-400 text-[13px] rounded-xl px-3 py-2 text-left">
+      className="flex items-center gap-2 max-w-full bg-surface hover:bg-ink/10 text-muted text-[13px] rounded-xl px-3 py-2 text-left">
       <QuoteSnippet quote={quote} />
     </button>
     {expanded && createPortal(
-      <div className="fs-exclude fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-5 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" data-private="chat" onClick={() => setExpanded(false)}>
-        <div role="dialog" aria-label="引用原文" className="w-full max-w-md rounded-2xl bg-[#292932] text-white p-4" onClick={e => e.stopPropagation()}>
-          <div className="flex items-center justify-between gap-2 text-sm text-slate-300">
+      <div className="fs-exclude fixed inset-0 z-50 flex items-center justify-center bg-scrim/50 px-5 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" data-private="chat" onClick={() => setExpanded(false)}>
+        <div role="dialog" aria-label="引用原文" className="w-full max-w-md rounded-2xl bg-surface text-ink p-4" onClick={e => e.stopPropagation()}>
+          <div className="flex items-center justify-between gap-2 text-sm text-secondary">
             <span className="truncate">{quote.senderName} · {new Date(quote.createdAt).toLocaleString()}</span>
             <button type="button" aria-label="关闭" onClick={() => setExpanded(false)} className="grid size-9 place-items-center"><X size={18} /></button>
           </div>
@@ -137,7 +137,7 @@ export function MessagePress({ message, children, className, onQuote, ui }: {
   };
   return <>
     <div ref={bubble} {...hold} className={`${className ?? ''} select-none [-webkit-user-select:none] [-webkit-touch-callout:none] ${selected
-      ? 'ring-2 ring-emerald-400/70 brightness-110' : ''}`}
+      ? 'ring-2 ring-accent/70 brightness-110' : ''}`}
       onKeyDown={e => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); setSelected(true); } }}
       tabIndex={0} aria-haspopup="menu" aria-expanded={selected}>
       {children}
@@ -145,7 +145,7 @@ export function MessagePress({ message, children, className, onQuote, ui }: {
     {feed?.parentElement && createPortal(
       <div ref={menu} role="menu" aria-label="消息操作" onPointerDown={e => e.preventDefault()}
         onClick={e => e.stopPropagation()}
-        className="absolute z-30 flex items-center rounded-xl bg-[#363640] text-white shadow-lg ring-1 ring-white/10 text-sm divide-x divide-white/10 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
+        className="absolute z-30 flex items-center rounded-xl bg-raised text-ink shadow-lg ring-1 ring-ink/10 text-sm divide-x divide-ink/10 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
         {onQuote && <button type="button" role="menuitem" onClick={() => { setSelected(false); onQuote(message); }}
           className="flex items-center justify-center gap-1.5 h-11 px-4"><Quote size={15} />引用</button>}
         <button type="button" role="menuitem" onClick={copy} className="flex items-center justify-center gap-1.5 h-11 px-4">

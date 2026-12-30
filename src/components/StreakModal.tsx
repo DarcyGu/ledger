@@ -33,11 +33,11 @@ export const StreakModal: React.FC<StreakModalProps> = ({
       {isOpen && streak.days > 0 && (
         <StreakSheet onClose={onClose}>
           <div role="dialog" aria-modal="true" aria-label="双人连续记录火花"
-            className="bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
+            className="bg-canvas rounded-t-3xl sm:rounded-3xl border border-line shadow-2xl overflow-hidden flex flex-col pb-[var(--safe-bottom)] sm:pb-6"
           >
             {/* Mobile Sheet Handle */}
             <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <div className="w-9 h-1 rounded-full bg-white/20" />
+              <div className="w-9 h-1 rounded-full bg-handle" />
             </div>
 
             <div className="flex justify-end px-3 pt-1">
@@ -45,7 +45,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="关闭"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-secondary active:bg-ink/10"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -65,7 +65,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                   }
                   transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
                   className={`absolute inset-3 rounded-full blur-xl ${
-                    isLit ? 'bg-amber-400/35' : 'bg-white/10'
+                    isLit ? 'bg-amber-400/35' : 'bg-ink/10'
                   }`}
                 />
 
@@ -164,7 +164,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 
               {(myAvatar || partnerAvatar) && (
                 <div className="mt-2 flex items-center justify-center -space-x-2.5">
-                  <div className="relative z-10 w-10 h-10 rounded-full ring-2 ring-[#1a1a22] bg-white/10 overflow-hidden flex items-center justify-center shadow-xs">
+                  <div className="relative z-10 w-10 h-10 rounded-full ring-2 ring-canvas bg-ink/10 overflow-hidden flex items-center justify-center shadow-xs">
                     {myAvatar ? (
                       <img
                         src={myAvatar}
@@ -172,10 +172,10 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <IosUserIcon className="w-8 h-8 text-slate-400" />
+                      <IosUserIcon className="w-8 h-8 text-muted" />
                     )}
                   </div>
-                  <div className="relative z-0 w-10 h-10 rounded-full ring-2 ring-[#1a1a22] bg-white/10 overflow-hidden flex items-center justify-center shadow-xs">
+                  <div className="relative z-0 w-10 h-10 rounded-full ring-2 ring-canvas bg-ink/10 overflow-hidden flex items-center justify-center shadow-xs">
                     {partnerAvatar ? (
                       <img
                         src={partnerAvatar}
@@ -183,17 +183,17 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <IosUserIcon className="w-8 h-8 text-slate-400" />
+                      <IosUserIcon className="w-8 h-8 text-muted" />
                     )}
                   </div>
                 </div>
               )}
 
-              <h3 className="mt-2.5 text-lg font-bold text-[#fbfbfa] tracking-tight">
+              <h3 className="mt-2.5 text-lg font-bold text-ink tracking-tight">
                 你们已经连续记录{' '}
                 <span
                   className={`font-num text-2xl mx-0.5 ${
-                    isLit ? 'text-amber-400' : 'text-slate-400'
+                    isLit ? 'text-warning' : 'text-muted'
                   }`}
                 >
                   {streak.days}
@@ -201,7 +201,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                 天啦
               </h3>
 
-              <p className="mt-1.5 text-xs text-slate-400">
+              <p className="mt-1.5 text-xs text-muted">
                 {isLit
                   ? `今日你和 ${partnerName || '对方'} 已共同续上火花`
                   : `今天你和 ${partnerName || '对方'} 各记一笔或设为无消费即可点亮火花`}
@@ -210,7 +210,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="mt-6 w-full min-h-[46px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold shadow-sm active:opacity-85 transition-opacity"
+                className="mt-6 w-full min-h-[46px] rounded-2xl bg-action text-on-action text-sm font-semibold shadow-sm active:opacity-85 transition-opacity"
               >
                 知道了
               </button>
@@ -239,7 +239,7 @@ function StreakSheet({ onClose, children }: React.PropsWithChildren<Pick<StreakM
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 overflow-hidden"
     >
       <motion.div {...backdropProps} onClick={present ? onClose : undefined}
-        className="absolute inset-0 bg-black/55 backdrop-blur-xs touch-none" />
+        className="absolute inset-0 bg-scrim/55 backdrop-blur-xs touch-none" />
       <motion.div {...panelProps} {...pan}
         className="relative z-10 w-full max-w-md touch-none select-none"
       >

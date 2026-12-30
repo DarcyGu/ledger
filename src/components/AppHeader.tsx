@@ -41,10 +41,10 @@ function SyncIndicator() {
   if (phase === 'hidden') return null;
   return (
     <span role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center">
-      <span className={phase === 'label' ? 'absolute right-full whitespace-nowrap text-[11px] text-slate-400' : 'sr-only'}>
+      <span className={phase === 'label' ? 'absolute right-full whitespace-nowrap text-[11px] text-muted' : 'sr-only'}>
         同步中
       </span>
-      <span aria-hidden="true" className="size-10 rounded-full border-2 border-emerald-400/20 border-t-emerald-400 border-r-emerald-400 motion-safe:animate-spin" />
+      <span aria-hidden="true" className="size-10 rounded-full border-2 border-accent/20 border-t-accent border-r-accent motion-safe:animate-spin" />
     </span>
   );
 }
@@ -63,7 +63,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 }) => {
   return (
     <>
-      <header className="fixed top-0 inset-x-0 z-40 bg-[#1a1a22] pt-[env(safe-area-inset-top)]">
+      <header className="fixed top-0 inset-x-0 z-40 bg-canvas pt-[env(safe-area-inset-top)]">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 px-3.5 sm:px-6 h-12 sm:h-13">
           <nav aria-label="主导航" className="flex items-center gap-1 min-w-0">
             <button
@@ -73,7 +73,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               title="日历"
               onClick={() => onSelectPage('calendar')}
               className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                activePage === 'calendar' ? 'text-emerald-400' : 'text-slate-400'
+                activePage === 'calendar' ? 'text-accent' : 'text-muted'
               }`}
             >
               <CalendarDays className="w-[19px] h-[19px]" />
@@ -85,7 +85,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               title="列表"
               onClick={() => onSelectPage('list')}
               className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                activePage === 'list' ? 'text-emerald-400' : 'text-slate-400'
+                activePage === 'list' ? 'text-accent' : 'text-muted'
               }`}
             >
               <List className="w-[19px] h-[19px]" />
@@ -98,7 +98,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               aria-label="统计"
               title="统计"
               className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                activePage === 'statistics' ? 'text-emerald-400' : 'text-slate-400'
+                activePage === 'statistics' ? 'text-accent' : 'text-muted'
               }`}
             >
               <BarChart3 className="w-[19px] h-[19px]" />
@@ -111,13 +111,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 title="暹罗猫小窝"
                 onClick={() => onSelectPage('pet')}
                 className={`min-h-[40px] min-w-[40px] flex items-center justify-center transition-colors active:opacity-70 shrink-0 ${
-                  activePage === 'pet' ? 'text-emerald-400' : 'text-slate-400'
+                  activePage === 'pet' ? 'text-accent' : 'text-muted'
                 }`}
               >
                 <span className="relative">
                   <PawIcon className="size-5" />
                   {hasPetReward && (
-                    <span aria-hidden="true" className="pointer-events-none absolute -right-0.5 -top-0.5 size-[7px] rounded-full bg-[#ff453a] ring-2 ring-[#1a1a22]" />
+                    <span aria-hidden="true" className="pointer-events-none absolute -right-0.5 -top-0.5 size-[7px] rounded-full bg-notification ring-2 ring-canvas" />
                   )}
                 </span>
               </button>
@@ -136,7 +136,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 <img
                   src={avatarUrl}
                   alt="用户头像"
-                  className="w-8 h-8 rounded-full object-cover ring-2 ring-[#fbfbfa] shadow-xs"
+                  className="w-8 h-8 rounded-full object-cover ring-2 ring-line shadow-xs"
                 />
               ) : accountName ? <InitialAvatar name={accountName} /> : <GuestIcon />}
             </button>

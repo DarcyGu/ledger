@@ -464,7 +464,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                   aria-label={availableCoins ? `每日任务，可领 ${availableCoins} 金币` : '每日任务'}>
                   <Gift size={19} />{busyAction === 'claim' ? '领取中…' : claimLabel}
                 </button>
-                <button type="button" className="pet-feed bg-emerald-500" onClick={handleFeed} disabled={busy}>
+                <button type="button" className="pet-feed" onClick={handleFeed} disabled={busy}>
                   <Fish size={20} />
                   {busyAction === 'feed' ? '投喂中…' : canFeed
                     ? <>喂小鱼干<span className="pet-price"><Coin />{FEED_COST_COINS}</span></>
@@ -478,7 +478,7 @@ export const PetPage: React.FC<PetPageProps> = ({
             </div>
           ) : !loading && (
             <div className="pet-controls">
-              <p className="mb-3 text-center text-sm text-slate-600">{pet ? '设好对方的每日预算，就能一起照顾它了' : '给小猫取个名字，接它回家吧'}</p>
+              <p className="pet-setup-note">{pet ? '设好对方的每日预算，就能一起照顾它了' : '给小猫取个名字，接它回家吧'}</p>
               <button type="button" className="pet-primary" onClick={() => openSheet(pet ? 'firstBudget' : 'adopt')}>
                 {setupLabel}
               </button>
@@ -516,7 +516,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                   <p className="pet-caption">你们互相设定预算。每天记账后，次日可把各自的预算结余按整数领到双人金币池。</p>
                 </>
               )}
-              {formError && <p className="text-sm text-red-700" role="alert">{formError}</p>}
+              {formError && <p className="text-sm text-danger" role="alert">{formError}</p>}
               <button type="submit" className="pet-primary" disabled={busy}>
                 {busy ? '保存中…' : sheet === 'adopt' ? '领养并保存预算' : sheet === 'firstBudget' ? '保存并进入小窝' : '保存'}
               </button>

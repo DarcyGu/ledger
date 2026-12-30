@@ -1462,7 +1462,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     el.scrollTo({ top: targetTop, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
     previousScroll.current = targetTop;
     if (!prefersReducedMotion) row.animate?.([
-      { backgroundColor: 'rgb(52 211 153 / 0.22)' }, { backgroundColor: 'transparent' },
+      { backgroundColor: 'color-mix(in srgb, var(--color-accent) 22%, transparent)' }, { backgroundColor: 'transparent' },
     ], { duration: 1100 });
     return true;
   };
@@ -1472,18 +1472,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   return (
     <section
       ref={sectionRef}
-      className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-[#1a1a22] overflow-clip select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
+      className="fs-exclude relative w-full flex-1 min-h-0 flex flex-col bg-canvas overflow-clip select-none [-webkit-user-select:none] [-webkit-touch-callout:none]"
       data-private="chat"
       aria-label={`与 ${partnerName} 聊天`}
     >
           {/* Full-screen Page Header */}
-          <header onClick={dismissMediaPanel} className="bg-[#1a1a22] border-b border-white/10 pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
+          <header onClick={dismissMediaPanel} className="bg-canvas border-b border-line pt-[env(safe-area-inset-top)] shrink-0 touch-none transform-gpu">
             <div className="w-full max-w-2xl mx-auto flex items-center gap-2 px-2 sm:px-4 h-14">
               <button
                 type="button"
                 onClick={requestAnimatedClose}
                 aria-label="返回"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-200 active:bg-white/10 shrink-0"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-secondary active:bg-ink/10 shrink-0"
               >
                 <ChevronLeft className="w-6 h-6" />
               </button>
@@ -1494,19 +1494,19 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     src={partner.avatar}
                     alt={partnerName}
                     referrerPolicy="no-referrer"
-                    className="w-8 h-8 rounded-full object-cover ring-1 ring-white/20 shrink-0"
+                    className="w-8 h-8 rounded-full object-cover ring-1 ring-ink/20 shrink-0"
                   />
                 ) : (
-                  <IosUserIcon className="w-8 h-8 text-slate-400 shrink-0" />
+                  <IosUserIcon className="w-8 h-8 text-muted shrink-0" />
                 )}
-                <div className="text-[16px] font-semibold text-[#fbfbfa] truncate">
+                <div className="text-[16px] font-semibold text-ink truncate">
                   {partnerName}
                 </div>
               </div>
 
               {onPreviewDaily && (
                 <button type="button" onClick={previewDaily} disabled={previewing}
-                  className="ml-auto shrink-0 min-h-[44px] px-2.5 text-sm font-medium text-emerald-300 disabled:opacity-60">
+                  className="ml-auto shrink-0 min-h-[44px] px-2.5 text-sm font-medium text-accent disabled:opacity-60">
                   {previewing ? '生成中…' : preview ? '重新预览' : '预览日报'}
                 </button>
               )}
@@ -1550,13 +1550,13 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               <div ref={contentRef} className="w-full max-w-2xl mx-auto px-3.5 sm:px-5 pt-4 pb-6 space-y-3">
                 {hasOlder && (
                   <button type="button" disabled={historyStatus === 'loading'} onClick={() => void loadOlder(true)}
-                    className="mx-auto flex h-8 items-center justify-center gap-1 px-4 text-xs text-slate-400">
+                    className="mx-auto flex h-8 items-center justify-center gap-1 px-4 text-xs text-muted">
                     {historyStatus === 'loading' ? <Loader2 className="size-4 animate-spin" aria-label="加载中" />
                       : historyStatus === 'failed' ? '加载失败，点此重试' : '查看更早的消息'}
                   </button>
                 )}
                 {isLoading && visibleMessages.length === 0 ? (
-                  <div className="py-16 text-center text-xs text-slate-400">
+                  <div className="py-16 text-center text-xs text-muted">
                     正在加载消息...
                   </div>
                 ) : (
@@ -1573,8 +1573,8 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     const mentionName = isPet ? petName : !receipt && !msg.isMine ? partnerName : undefined;
                     const avatar = isPet ? <PetFace /> : avatarSrc ? (
                       <img src={avatarSrc} alt={msg.senderName} draggable={false} referrerPolicy="no-referrer"
-                        className="w-8 h-8 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0 mt-0.5" />
-                    ) : <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-slate-400" />;
+                        className="w-8 h-8 rounded-full object-cover ring-1 ring-line shrink-0 mt-0.5" />
+                    ) : <IosUserIcon className="w-8 h-8 shrink-0 mt-0.5 text-muted" />;
                     const press = { message: msg, ui: media,
                       onQuote: msg.deliveryStatus || preview?.message === msg ? undefined : beginQuote };
 
@@ -1586,22 +1586,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                             data-testid="first-unread-divider"
                             className="my-3 flex items-center justify-center gap-3 select-none py-1"
                           >
-                            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-white/15 to-white/15" />
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-xs font-medium tracking-wide shadow-sm">
-                              <span className="size-1.5 rounded-full bg-emerald-400" />
+                            <div className="h-px flex-1 bg-gradient-to-r from-transparent via-ink/15 to-ink/15" />
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 border border-accent/25 text-accent text-xs font-medium tracking-wide shadow-sm">
+                              <span className="size-1.5 rounded-full bg-accent" />
                               <span>以下为新消息</span>
                             </div>
-                            <div className="h-px flex-1 bg-gradient-to-l from-transparent via-white/15 to-white/15" />
+                            <div className="h-px flex-1 bg-gradient-to-l from-transparent via-ink/15 to-ink/15" />
                           </div>
                         )}
 
                         <div id={'chat-msg-' + msg.id} className="space-y-2">
                           {preview?.message === msg ? (
-                            <div role="status" className="text-center text-xs text-emerald-300 py-1">
+                            <div role="status" className="text-center text-xs text-accent py-1">
                               {preview.day.slice(5).replace('-', '/')} · 仅自己可见 · Gemini
                             </div>
                           ) : showTimestamp && (
-                            <div className="text-center text-[11px] font-num text-slate-400 py-1">
+                            <div className="text-center text-[11px] font-num text-muted py-1">
                               {formatMessageTime(msg.createdAt)}
                             </div>
                           )}
@@ -1612,7 +1612,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                             }`}
                           >
                             {receipt ? (
-                              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-emerald-400/15 text-emerald-300">
+                              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-accent/15 text-accent">
                                 <ReceiptText size={17} />
                               </span>
                             ) : mentionName ? (
@@ -1626,7 +1626,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                 msg.isMine ? 'items-end' : 'items-start'
                               }`}
                             >
-                              {(isPet || receipt) && <span className="text-xs text-slate-400 break-all">{receipt ? '快捷记账' : msg.senderName}</span>}
+                              {(isPet || receipt) && <span className="text-xs text-muted break-all">{receipt ? '快捷记账' : msg.senderName}</span>}
                               {msg.share && <MessagePress {...press} className="max-w-full">
                                 <LedgerShareCard share={msg.share} />
                               </MessagePress>}
@@ -1643,7 +1643,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                       onClick={() => void onRetryMessage?.(msg.operationId!)}
                                       aria-label="发送失败，点击重新发送"
                                       title={msg.sendError || '发送失败，点击重新发送'}
-                                      className="w-7 h-7 rounded-full bg-rose-500 text-white inline-flex items-center justify-center shrink-0 shadow-sm active:scale-95 transition-transform"
+                                      className="w-7 h-7 rounded-full bg-destructive text-on-destructive inline-flex items-center justify-center shrink-0 shadow-sm active:scale-95 transition-transform"
                                     >
                                       <RotateCw className="w-4 h-4" />
                                     </button>
@@ -1651,16 +1651,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                                   {!msg.media && msg.isMine && msg.deliveryStatus === 'sending' && (
                                     <Loader2
                                       aria-label="正在发送"
-                                      className="w-4 h-4 text-slate-400/80 animate-spin shrink-0"
+                                      className="w-4 h-4 text-muted/80 animate-spin shrink-0"
                                     />
                                   )}
                                   <MessagePress {...press}
                                     className={`min-w-0 px-3.5 py-2.5 rounded-2xl text-[15px] leading-relaxed break-words whitespace-pre-wrap ${
                                       msg.isMine
                                         ? msg.deliveryStatus === 'failed'
-                                          ? 'bg-emerald-500/80 text-white rounded-tr-sm'
-                                          : 'bg-emerald-500 text-white rounded-tr-sm'
-                                        : 'bg-[#fbfbfa] text-slate-900 border border-slate-200/80 rounded-tl-sm'
+                                          ? 'bg-action/80 text-on-action rounded-tr-sm'
+                                          : 'bg-action text-on-action rounded-tr-sm'
+                                        : 'bg-surface text-ink border border-line rounded-tl-sm'
                                     }`}
                                   >
                                     {msg.text}
@@ -1670,7 +1670,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                               {msg.quote && <QuotedMessage quote={msg.quote} jump={jumpToQuote} />}
                             </div>
                           </div>
-                          {notices.has(msg.id) && <div role="status" className="py-1 text-center text-xs text-slate-400">
+                          {notices.has(msg.id) && <div role="status" className="py-1 text-center text-xs text-muted">
                             {notices.get(msg.id)}
                           </div>}
                         </div>
@@ -1679,15 +1679,15 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   })
                 )}
                 {typing && (
-                  <div role="status" className="flex items-center gap-2 pl-1 text-xs text-slate-300">
+                  <div role="status" className="flex items-center gap-2 pl-1 text-xs text-secondary">
                     <PetFace small /> {petName}正在输入
                     <span className="inline-flex gap-1" aria-hidden="true">{[0, 1, 2].map(i =>
-                      <i key={i} className="size-1 rounded-full bg-emerald-300 motion-safe:animate-pulse"
+                      <i key={i} className="size-1 rounded-full bg-accent motion-safe:animate-pulse"
                         style={{ animationDelay: i * 180 + 'ms' }} />)}</span>
                   </div>
                 )}
                 {!typing && pendingPet && lastHuman?.id === pendingPet.id && active && (
-                  <div role="status" className="text-center text-xs text-slate-400">
+                  <div role="status" className="text-center text-xs text-muted">
                     {petName}暂时没能回复
                     {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
                       : petFailReason === 'location_unsupported' ? '（AI 服务不支持当前服务器地区）'
@@ -1726,10 +1726,10 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                         onMouseDown={e => e.preventDefault()}
                         onClick={jump}
                         aria-label={`${above ? '上方' : '下方'}有 ${count} 条新消息，跳到第一条`}
-                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 min-h-9 rounded-full bg-[#22222c]/95 hover:bg-[#2c2c38] active:scale-95 transition-all text-xs font-medium text-emerald-300 border border-emerald-500/30 shadow-xl backdrop-blur-md"
+                        className="pointer-events-auto inline-flex items-center gap-1.5 px-3.5 min-h-9 rounded-full bg-surface/95 hover:bg-raised active:scale-95 transition-all text-xs font-medium text-accent border border-accent/30 shadow-xl backdrop-blur-md"
                       >
                         <span>{count} 条新消息</span>
-                        <Icon className="w-3.5 h-3.5 text-emerald-400" />
+                        <Icon className="w-3.5 h-3.5 text-accent" />
                       </button>
                     </div>
                   </motion.div>
@@ -1739,7 +1739,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
             {/* Composer */}
             <div
-              className={`bg-[#1a1a22] border-t border-white/10 pt-2.5 ${
+              className={`bg-canvas border-t border-line pt-2.5 ${
                 viewport?.keyboardOpen ? 'pb-2.5' : 'pb-[var(--safe-bottom-compact)]'
               } sm:pb-4 shrink-0 touch-pan-y`}
             >
@@ -1749,47 +1749,47 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                 <div className="flex flex-wrap gap-2 pb-1" aria-label="选择提及对象">
                   {candidates.map((name, i) => (
                     <button key={i} type="button" onPointerDown={e => e.preventDefault()} onClick={() => insertMention(name)}
-                      className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2.5 text-sm text-white max-w-full">
-                      {name === petName ? <PetFace small /> : <IosUserIcon className="size-6 text-slate-400" />}
+                      className="inline-flex items-center gap-2 rounded-xl bg-ink/10 px-3 py-2.5 text-sm text-ink max-w-full">
+                      {name === petName ? <PetFace small /> : <IosUserIcon className="size-6 text-muted" />}
                       <span className="truncate">{name}</span>
-                      <span className="text-xs text-slate-400">{name === petName ? '宠物' : '搭档'}</span>
+                      <span className="text-xs text-muted">{name === petName ? '宠物' : '搭档'}</span>
                     </button>
                   ))}
                 </div>
               )}
               {!viewport?.keyboardOpen && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   {petName && (
                     <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
                       onClick={() => insertMention(petName, true)}
-                      className="flex max-w-[43%] items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
+                      className="flex max-w-[43%] items-center gap-1.5 rounded-full bg-accent/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-accent active:bg-accent/20">
                       <PetFace small /><span className="truncate">@{petName}</span>
                     </button>
                   )}
                   <button type="button" aria-label="快捷记账" onPointerDown={e => e.preventDefault()}
                     onClick={insertBookingPrefix}
-                    className="flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-400/10 py-1.5 pl-2 pr-3 font-medium text-[13px] text-emerald-200 active:bg-emerald-400/20">
-                    <span className="size-6 rounded-full bg-emerald-400/15 flex items-center justify-center shrink-0">
-                      <ReceiptText className="size-3.5 text-emerald-200" />
+                    className="flex shrink-0 items-center gap-1.5 rounded-full bg-accent/10 py-1.5 pl-2 pr-3 font-medium text-[13px] text-accent active:bg-accent/20">
+                    <span className="size-6 rounded-full bg-accent/15 flex items-center justify-center shrink-0">
+                      <ReceiptText className="size-3.5 text-accent" />
                     </span>
                     <span>记账</span>
                   </button>
-                  {booking?.items ? <span className="text-emerald-200">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
-                    : booking?.error ? <span className="text-amber-200">请检查每笔的名称和金额</span>
-                    : !quote && !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-slate-300">在后面输入品名和金额，如 鸡排11 奶茶8</span>
-                    : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-emerald-400" />自动回复中 · 闲置 10 分钟退出</span>
+                  {booking?.items ? <span className="text-accent">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
+                    : booking?.error ? <span className="text-warning">请检查每笔的名称和金额</span>
+                    : !quote && !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-secondary">在后面输入品名和金额，如 鸡排11 奶茶8</span>
+                    : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-accent" />自动回复中 · 闲置 10 分钟退出</span>
                     : null}
                 </div>
               )}
               {quote && <div
                 onPointerDown={e => e.preventDefault()}
                 onMouseDown={e => e.preventDefault()}
-                className="flex items-center gap-2 bg-white/[.06] rounded-xl pl-3 pr-1 py-1.5 text-[13px] text-slate-400">
-                <div className="flex items-center gap-2 min-w-0 flex-1 border-l-2 border-emerald-400/80 pl-2">
+                className="flex items-center gap-2 bg-surface rounded-xl pl-3 pr-1 py-1.5 text-[13px] text-muted">
+                <div className="flex items-center gap-2 min-w-0 flex-1 border-l-2 border-accent/80 pl-2">
                   <QuoteSnippet quote={quote} />
                 </div>
                 <button type="button" aria-label="取消引用" onPointerDown={e => e.preventDefault()} onClick={cancelQuote}
-                  className="size-9 shrink-0 grid place-items-center text-slate-300"><X size={17} /></button>
+                  className="size-9 shrink-0 grid place-items-center text-secondary"><X size={17} /></button>
               </div>}
               <MediaComposer ui={media} send={sendAttachments} focus={() => inputRef.current?.focus({ preventScroll: true })}>
                 <textarea
@@ -1813,7 +1813,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   }}
                   placeholder="发消息..."
                   aria-label="聊天消息输入框"
-                  className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-[#fbfbfa] text-[16px] leading-6 text-slate-900 placeholder:text-slate-400 select-text [-webkit-user-select:text] focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                  className="flex-1 min-w-0 min-h-[44px] max-h-[116px] resize-none px-4 py-2.5 rounded-2xl bg-raised text-[16px] leading-6 text-ink placeholder:text-muted select-text [-webkit-user-select:text] focus:outline-none focus:ring-2 focus:ring-accent/50"
                 />
 
               </MediaComposer>
