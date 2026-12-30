@@ -71,7 +71,8 @@ export default defineConfig(() => {
         workbox: {
           importScripts: ['/chat-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['splash/**', 'assets/heic-to-*.js'],
+          // iOS picks the matching launch image. Don't precache every screen size.
+          globIgnores: ['assets/splash-*.png', 'assets/heic-to-*.js'],
           cleanupOutdatedCaches: true,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
