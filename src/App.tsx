@@ -179,11 +179,7 @@ function loadInitialExpenses(): Expense[] {
   return [];
 }
 
-interface AppProps {
-  onInitialReady?: () => void;
-}
-
-export default function App({ onInitialReady }: AppProps) {
+export default function App() {
   const [todayKey, setTodayKey] = useState(() => formatDateKey(new Date()));
   const todayDate = parseDateKey(todayKey);
 
@@ -226,8 +222,6 @@ export default function App({ onInitialReady }: AppProps) {
   const [bootAttempt, setBootAttempt] = useState(0);
   const sessionEpoch = useRef(0);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
-  const onInitialReadyRef = useRef(onInitialReady);
-  onInitialReadyRef.current = onInitialReady;
 
   const ledgerReturn = useRef<{ page: 'calendar' | 'list' | 'statistics'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
@@ -432,19 +426,6 @@ export default function App({ onInitialReady }: AppProps) {
     },
     [authToken, isCloudMode],
   );
-
-  useEffect(() => {
-    let raf2 = 0;
-    const raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        onInitialReadyRef.current?.();
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      if (raf2) window.cancelAnimationFrame(raf2);
-    };
-  }, []);
 
   const restoreSession = useCallback(() => setBootAttempt(attempt => attempt + 1), []);
   const activeMonth = getMonthKey(activeYm.year, activeYm.monthIndex);
