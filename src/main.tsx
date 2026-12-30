@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
@@ -26,16 +26,6 @@ if (import.meta.env.PROD) {
     .catch(() => {});
 }
 
-function dismissAppSplash(): void {
-  const splash = document.getElementById('app-splash');
-  if (!splash || splash.dataset.dismissed === 'true') return;
-  splash.dataset.dismissed = 'true';
-  splash.classList.add('is-hiding');
-  window.setTimeout(() => {
-    splash.remove();
-  }, 280);
-}
-
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { hasError: boolean }
@@ -47,10 +37,6 @@ class AppErrorBoundary extends React.Component<
 
   static getDerivedStateFromError(): { hasError: boolean } {
     return { hasError: true };
-  }
-
-  componentDidCatch(): void {
-    dismissAppSplash();
   }
 
   render() {
@@ -77,39 +63,6 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
-const BootstrapApp: React.FC = () => {
-  const fallbackTimerRef = useRef<number | null>(null);
-
-  const handleInitialReady = useCallback(() => {
-    if (fallbackTimerRef.current !== null) {
-      window.clearTimeout(fallbackTimerRef.current);
-      fallbackTimerRef.current = null;
-    }
-    dismissAppSplash();
-  }, []);
-
-  useEffect(() => {
-    fallbackTimerRef.current = window.setTimeout(() => {
-      fallbackTimerRef.current = null;
-      dismissAppSplash();
-    }, 5000);
-    return () => {
-      if (fallbackTimerRef.current !== null) {
-        window.clearTimeout(fallbackTimerRef.current);
-        fallbackTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  return (
-    <AppErrorBoundary>
-      <ToastProvider>
-        <App onInitialReady={handleInitialReady} />
-      </ToastProvider>
-    </AppErrorBoundary>
-  );
-};
-
 const AdminConsole = React.lazy(() =>
   import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole })),
 );
@@ -118,10 +71,9 @@ const isAdminRoute =
   typeof window !== 'undefined' &&
   /^\/admin(?:\/|$)/.test(window.location.pathname);
 
-if (isAdminRoute) {
-  dismissAppSplash();
-  createRoot(document.getElementById('root')!).render(
-    <AppErrorBoundary>
+createRoot(document.getElementById('root')!).render(
+  <AppErrorBoundary>
+    {isAdminRoute ? (
       <React.Suspense
         fallback={
           <div className="min-h-screen bg-canvas text-ink flex items-center justify-center text-sm text-muted">
@@ -131,8 +83,10 @@ if (isAdminRoute) {
       >
         <AdminConsole />
       </React.Suspense>
-    </AppErrorBoundary>,
-  );
-} else {
-  createRoot(document.getElementById('root')!).render(<BootstrapApp />);
-}
+    ) : (
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    )}
+  </AppErrorBoundary>,
+);

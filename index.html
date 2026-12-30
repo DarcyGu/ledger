@@ -45,82 +45,13 @@
       />
     </noscript>
 
-    <!-- Instant Static Pre-Mount Splash Screen (Pixel-matched to iOS Launch Image) -->
+    <!-- Match the system launch background until React paints the first page. -->
     <style>
       html, body {
         margin: 0;
         padding: 0;
         background-color: var(--color-canvas, #17171e);
         color: var(--color-ink, #fafafa);
-      }
-
-      #app-splash {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 0;
-        background-color: var(--color-canvas, #17171e);
-        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
-        opacity: 1;
-        transition: opacity 220ms ease-out;
-        user-select: none;
-        -webkit-user-select: none;
-      }
-
-      #app-splash.is-hiding {
-        opacity: 0;
-        pointer-events: none;
-      }
-
-      .daxi-splash-mark {
-        /* The iOS launch image spans the screen, but the web view starts below the status bar. */
-        position: relative;
-        bottom: max(0px, (var(--launch-height, 100%) - 100%) / 2);
-        /* Balance the D's heavier left stroke. */
-        margin-left: 4px;
-      }
-
-      @media (prefers-reduced-motion: no-preference) {
-        .daxi-splash-mark ellipse {
-          transform-box: fill-box;
-          transform-origin: center;
-          animation: daxi-blink 180ms ease-in-out 700ms;
-        }
-      }
-
-      @keyframes daxi-blink {
-        0%, 100% { transform: scaleY(1); }
-        45%, 55% { transform: scaleY(0.14); }
-      }
-
-      #app-splash-retry {
-        position: absolute;
-        bottom: max(env(safe-area-inset-bottom, 0px) + 48px, 64px);
-        display: none;
-        padding: 9px 18px;
-        border-radius: 9999px;
-        border: 1px solid var(--color-line, #393942);
-        background-color: var(--color-surface, #25252e);
-        color: inherit;
-        font-size: 12px;
-        font-weight: 500;
-        cursor: pointer;
-      }
-
-      #app-splash-retry.is-visible {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        #app-splash {
-          transition: none !important;
-        }
       }
     </style>
     <!-- Vite inlines the styles so the PWA caches the page and its layout together. -->
@@ -146,33 +77,16 @@ return g._w[u].apply(this,arguments)}),g("init",{env:{orgId:o,host:e,script:t}})
     </script>
   </head>
   <body class="antialiased selection:bg-accent/30">
-    <div id="app-splash">
-      <script>
-        if (navigator.standalone && Array.from(document.querySelectorAll('link[rel="apple-touch-startup-image"]'))
-          .some(link => matchMedia(link.media).matches)) {
-          document.getElementById('app-splash').style.setProperty('--launch-height', screen.height + 'px');
-        }
-      </script>
-      <svg class="daxi-splash-mark" viewBox="0 0 84 84" width="96" height="96" role="img" aria-label="达西记账">
-        <path fill="#55efb6" fill-rule="evenodd" d="M11 0H39C65 0 83 16.5 83 42S65 84 39 84H11Q1 84 1 74V10Q1 0 11 0ZM19 54.5Q19 62 26.5 62H40C56.5 62 63.5 52.5 63.5 32.5C63.5 22.5 62 21.5 47 31.5Q41.5 30.4 36 31C22.5 18 19 18 19 37Z"/>
-        <g fill="#b5e5ff">
-          <ellipse cx="30.5" cy="47.2" rx="2.85" ry="4.25"/>
-          <ellipse cx="48.5" cy="48" rx="2.85" ry="4.25"/>
-        </g>
-      </svg>
-      <button id="app-splash-retry" type="button" onclick="window.location.reload()">
+    <div id="root">
+      <!-- React replaces this fallback on its first render, even if the session is still loading. -->
+      <button id="startup-retry" type="button" hidden onclick="window.location.reload()"
+        class="fixed left-1/2 -translate-x-1/2 bottom-[calc(var(--safe-bottom)+32px)] min-h-11 rounded-full border border-line bg-surface px-5 text-sm text-ink">
         加载较慢，点击刷新
       </button>
     </div>
-
-    <div id="root"></div>
     <script>
       window.setTimeout(function () {
-        var btn = document.getElementById('app-splash-retry');
-        var splash = document.getElementById('app-splash');
-        if (btn && splash && splash.dataset.dismissed !== 'true') {
-          btn.classList.add('is-visible');
-        }
+        document.getElementById('startup-retry')?.removeAttribute('hidden');
       }, 7000);
     </script>
     <script type="module" src="/src/main.tsx"></script>
