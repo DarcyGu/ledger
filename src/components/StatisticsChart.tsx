@@ -36,10 +36,13 @@ export function StatisticsChart({ range, rows, mode, onSelect }: ChartProps) {
   const interval = Math.max(1, Math.ceil(peak / (3 * step))) * step;
   const top = interval * 3;
   const count = buckets.length;
+  // Reserve the full year on the axis without inventing values for future months.
+  const annual = mode === 'year';
+  const slots = annual ? 12 : count;
   const tickCount = Math.min(count, mode === 'week' ? 7 : unit === '年' || mode === 'custom' ? 5 : 6);
   const ticks = new Set(Array.from({ length: tickCount }, (_, i) =>
     Math.round((count - 1) * i / Math.max(1, tickCount - 1))));
-  const points = amounts.map((v, i) => [100 * (i + 0.5) / count, 100 - v / top * 100]);
+  const points = amounts.map((v, i) => [100 * (i + 0.5) / slots, 100 - v / top * 100]);
   const line = points.map(([x, y]) => x + ',' + y).join(' ');
   const selected = cursor === null ? null : buckets[cursor];
   const cursorLabel = selected && (running ? formatChineseFullDate(selected.end) + ' 累计' :
@@ -60,7 +63,7 @@ export function StatisticsChart({ range, rows, mode, onSelect }: ChartProps) {
         <div className="stats-axis" aria-hidden>
           {[3, 2, 1, 0].map(n => <span key={n}>{axisLabel(n * interval)}</span>)}
         </div>
-        <div className="stats-series" role="group" aria-label="查看各时段明细"
+        <div className="stats-series" data-annual={annual || undefined} role="group" aria-label="查看各时段明细"
           onPointerDown={e => {
             if (e.isPrimary) drag.current = { x: e.clientX, moved: false };
           }}
@@ -69,7 +72,8 @@ export function StatisticsChart({ range, rows, mode, onSelect }: ChartProps) {
             if (!drag.current.moved && Math.abs(e.clientX - drag.current.x) < 5) return;
             drag.current.moved = true;
             const { left, width } = e.currentTarget.getBoundingClientRect();
-            setCursor(Math.max(0, Math.min(count - 1, Math.floor((e.clientX - left) * count / width))));
+            const index = Math.max(0, Math.min(slots - 1, Math.floor((e.clientX - left) * slots / width)));
+            setCursor(index < count ? index : null);
           }}
           onPointerUp={() => setCursor(null)}
           onPointerCancel={() => { drag.current = null; setCursor(null); }}
@@ -79,16 +83,18 @@ export function StatisticsChart({ range, rows, mode, onSelect }: ChartProps) {
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
               <defs>
                 <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
-                  <stop stopColor="#00ba86" stopOpacity=".25"/>
-                  <stop offset="1" stopColor="#00ba86" stopOpacity=".01"/>
+                  <stop stopColor="var(--color-accent)" stopOpacity=".25"/>
+                  <stop offset="1" stopColor="var(--color-accent)" stopOpacity=".01"/>
                 </linearGradient>
               </defs>
               <polygon points={points[0][0] + ',100 ' + line + ' ' + points[count - 1][0] + ',100'} fill={'url(#' + fill + ')'}/>
-              <polyline points={line} fill="none" stroke="#00ad7d" strokeWidth="2.5"
+              <polyline points={line} fill="none" stroke="var(--color-accent)" strokeWidth="2.5"
                 strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
             </svg>
           )}
-          {buckets.map((bucket, i) => {
+          {Array.from({ length: slots }, (_, i) => {
+            const bucket = buckets[i];
+            if (!bucket) return <span key={i} className="stats-future-month" aria-hidden><small>{i + 1}</small></span>;
             const start = running ? range.start : bucket.start;
             const label = formatChineseFullDate(start) + (bucket.end === start ? '' : '至' + formatChineseFullDate(bucket.end));
             return (
@@ -99,7 +105,7 @@ export function StatisticsChart({ range, rows, mode, onSelect }: ChartProps) {
                   ? <span className="stats-dot" style={{ bottom: (100 - points[i][1]) + '%' }} />
                   : <span className="stats-bar" data-peak={amounts[i] === peak}
                       style={{ height: amounts[i] / top * 100 + '%', minHeight: amounts[i] ? 2 : 0 }} />}
-                {ticks.has(i) && <small>{tickLabel(bucket.start, unit, mode)}</small>}
+                {annual ? <small>{i + 1}</small> : ticks.has(i) && <small>{tickLabel(bucket.start, unit, mode)}</small>}
               </button>
             );
           })}

@@ -50,17 +50,17 @@ export function BottomToast({ message, error, onUndo, truncate }: BottomToastPro
     <ToastSlot>
       <div
         role={error ? 'alert' : 'status'}
-        className={`flex max-w-full items-center rounded-2xl bg-[#fbfbfa] border border-slate-200 text-slate-900 text-xs sm:text-sm shadow-xl px-4 py-3 ${onUndo ? 'gap-3' : 'gap-2.5'}`}
+        className={`flex max-w-full items-center rounded-2xl bg-raised border border-line text-ink text-xs sm:text-sm shadow-xl px-4 py-3 ${onUndo ? 'gap-3' : 'gap-2.5'}`}
       >
         {!onUndo && (
-          <Icon aria-hidden="true" className={`w-4 h-4 shrink-0 ${error ? 'text-rose-600' : 'text-emerald-600'}`} />
+          <Icon aria-hidden="true" className={`w-4 h-4 shrink-0 ${error ? 'text-danger' : 'text-accent'}`} />
         )}
         <span className={messageClass}>{message}</span>
         {onUndo && (
           <button
             type="button"
             onClick={onUndo}
-            className="pointer-events-auto inline-flex items-center gap-1 font-semibold text-emerald-600 whitespace-nowrap shrink-0"
+            className="pointer-events-auto inline-flex items-center gap-1 font-semibold text-accent whitespace-nowrap shrink-0"
           >
             <RotateCcw aria-hidden="true" className="w-3.5 h-3.5" />
             撤销

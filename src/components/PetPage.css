@@ -1,6 +1,4 @@
 .pet-home {
-  --paper: #fbfbfa;
-  color-scheme: light;
   position: fixed;
   inset: 0;
   display: flex;
@@ -9,7 +7,7 @@
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
-  color: var(--color-slate-900);
+  color: var(--color-ink);
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
@@ -28,7 +26,7 @@
   /* Only the catalog scrolls, including while the panel animates in. */
   overflow: hidden;
   overflow: clip;
-  background: var(--paper);
+  background: var(--color-surface);
 }
 .pet-scene {
   --nav-top: calc(var(--pet-inset-top, env(safe-area-inset-top, 0px)) + 12px);
@@ -66,16 +64,16 @@
   min-height: 44px;
   padding: 0 14px;
   border-radius: 999px;
-  color: #173b32;
-  background: rgb(255 255 255 / 73%);
-  border: 1px solid rgb(255 255 255 / 92%);
+  color: var(--color-ink);
+  background: color-mix(in srgb, var(--color-canvas) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-ink) 12%, transparent);
   backdrop-filter: blur(16px) saturate(125%);
-  box-shadow: inset 0 1px 3px white, 0 3px 14px #1930290c;
+  box-shadow: 0 3px 14px #0002;
   font-size: 15px;
   font-weight: 600;
 }
 .pet-back { padding: 0; width: 44px; margin-right: auto; }
-.pet-shop-entry svg, .pet-reward.available { color: var(--color-emerald-700); }
+.pet-shop-entry svg, .pet-reward.available { color: var(--color-accent); }
 .pet-balance { max-width: 42%; padding-inline: 11px; }
 .pet-balance svg, .pet-name svg { opacity: .7; }
 .pet-nav h1 {
@@ -120,7 +118,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   display: block;
   height: 6px;
   overflow: hidden;
-  background: var(--color-slate-200);
+  background: var(--color-line);
   border-radius: 99px;
 }
 .pet-level .pet-progress { width: 76px; height: 5px; background: #132e2530; }
@@ -128,7 +126,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--color-emerald-500);
+  background: var(--color-accent);
 }
 .pet-level .pet-progress > span { background: var(--color-emerald-600); }
 @media (prefers-reduced-motion: no-preference) {
@@ -163,10 +161,10 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   padding-inline: 16px;
   left: 50%;
   translate: -50%;
-  color: var(--color-slate-800);
+  color: var(--color-ink);
 }
-.pet-recent {
-  background: #ffffffab;
+.pet-setup-note, .pet-recent {
+  background: color-mix(in srgb, var(--color-canvas) 85%, transparent);
   backdrop-filter: blur(16px);
   border-radius: 99px;
   padding-inline: 12px;
@@ -178,10 +176,11 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   font-size: 14px;
   line-height: 20px;
   font-weight: 500;
-  color: var(--color-slate-600);
+  color: var(--color-secondary);
 }
-.pet-recent svg { color: var(--color-slate-500); }
-.pet-when { flex-shrink: 0; color: var(--color-slate-500); font-size: 12px; }
+.pet-setup-note { display: grid; place-items: center; }
+.pet-recent svg, .pet-recent .pet-when { color: var(--color-secondary); }
+.pet-when { flex-shrink: 0; color: var(--color-muted); font-size: 12px; }
 .pet-recent:has(.pet-task-bonus) { font-size: 13px; padding-inline: 10px 7px; }
 .pet-recent .pet-coin-change:has(.pet-task-bonus) { font-size: 12px; }
 .pet-actions {
@@ -191,14 +190,15 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   white-space: nowrap;
   font-weight: 600;
 }
-.pet-reward { width: 32%; font-size: 15px; padding-inline: 4px; color: var(--color-slate-600); }
+.pet-reward { width: 32%; font-size: 15px; padding-inline: 4px; color: var(--color-secondary); }
 .pet-feed, .pet-primary {
   border-radius: 16px;
-  color: white;
-  box-shadow: 0 4px 12px rgb(16 185 129 / 20%);
+  background: var(--color-action);
+  color: var(--color-on-action);
+  box-shadow: 0 4px 12px #0002;
   font-weight: 600;
 }
-.pet-primary { width: 100%; min-height: 48px; background: var(--color-emerald-500); }
+.pet-primary { width: 100%; min-height: 48px; }
 .pet-controls .pet-primary, .pet-feed { border-radius: 99px; }
 .pet-feed {
   flex: 1;
@@ -214,7 +214,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   .pet-actions { gap: 7px; }
   .pet-feed, .pet-reward { font-size: 14px; }
   .pet-feed, .pet-reward, .pet-recent { gap: 5px; }
-  .pet-recent { font-size: 13px; }
+  .pet-setup-note, .pet-recent { font-size: 13px; }
 }
 @container (width < 320px) {
   .pet-feed > svg, .pet-reward svg { display: none; }
@@ -231,7 +231,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   .pet-title { top: 26cqh; }
   .pet-controls { bottom: max(var(--pet-inset-bottom, env(safe-area-inset-bottom)), 14px); }
   .pet-actions { height: 48px; }
-  .pet-recent { margin-bottom: 3px; }
+  .pet-setup-note, .pet-recent { margin-bottom: 3px; }
 }
 @container (width < 355px) {
   .pet-nav { inset-inline: max(10px, var(--pet-inset-left, env(safe-area-inset-left))) max(10px, var(--pet-inset-right, env(safe-area-inset-right))); gap: 6px; }
@@ -258,8 +258,8 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   flex-direction: column;
   width: min(100%, 480px);
   max-height: calc(100% - max(16px, var(--pet-inset-top, env(safe-area-inset-top))));
-  background: var(--paper);
-  color: var(--color-slate-900);
+  background: var(--color-surface);
+  color: var(--color-ink);
   box-shadow: 0 20px 50px #0003;
   border-radius: 24px 24px 0 0;
   overflow: hidden;
@@ -278,7 +278,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   inset: auto 0 var(--history-bottom-space);
   height: var(--history-fade);
   pointer-events: none;
-  background: linear-gradient(transparent, var(--paper) 95%);
+  background: linear-gradient(transparent, var(--color-surface) 95%);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   -webkit-mask-image: linear-gradient(transparent, black 85%);
@@ -300,7 +300,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   top: 9px;
   height: 4px;
   width: 36px;
-  background: var(--color-slate-300);
+  background: var(--color-handle);
   border-radius: 99px;
 }
 .pet-sheet-heading h2 { font-size: 18px; font-weight: 700; outline: none; }
@@ -311,7 +311,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   right: 12px;
   width: 44px;
   height: 44px;
-  color: var(--color-slate-500);
+  color: var(--color-muted);
 }
 .pet-sheet-heading button:first-child { left: 12px; background: none; }
 .pet-sheet-body {
@@ -324,23 +324,23 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   gap: 18px;
   overflow-wrap: anywhere;
 }
-.pet-caption { color: var(--color-slate-500); font-size: 13px; line-height: 1.6; }
+.pet-caption { color: var(--color-muted); font-size: 13px; line-height: 1.6; }
 .pet-row, .pet-link { display: flex; align-items: center; gap: 8px; }
 .pet-row { justify-content: space-between; text-align: left; }
 .pet-row > :last-child { flex-shrink: 0; }
 .pet-link {
   min-height: 44px;
-  color: var(--color-emerald-600);
+  color: var(--color-accent);
   font-weight: 600;
 }
 .pet-group {
-  background: var(--color-slate-100);
+  background: var(--color-raised);
   border-radius: 16px;
   padding: 2px 15px;
   font-size: 14px;
 }
 .pet-group .pet-row { min-height: 50px; }
-.pet-group .pet-row + .pet-row { border-top: 1px solid var(--color-slate-200); }
+.pet-group .pet-row + .pet-row { border-top: 1px solid var(--color-line); }
 .pet-field { font-size: 14px; font-weight: 600; }
 .pet-field input {
   user-select: text;
@@ -352,35 +352,35 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   padding-inline: 15px;
   font-size: 17px;
   font-weight: 500;
-  background: white;
+  background: var(--color-raised);
   border-radius: 16px;
-  border: 1px solid var(--color-slate-200);
-  caret-color: var(--color-emerald-500);
+  border: 1px solid var(--color-line);
+  caret-color: var(--color-accent);
 }
-.pet-field input:focus { outline: 2px solid var(--color-emerald-500); outline-offset: -2px; }
+.pet-field input:focus { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .pet-coin-change {
   flex: none;
   white-space: nowrap;
   font-weight: 600;
   font-size: 13px;
-  color: var(--color-slate-700);
+  color: var(--color-secondary);
 }
-.pet-task-bonus { font-weight: 500; color: var(--color-slate-600); }
+.pet-task-bonus { font-weight: 500; color: var(--color-muted); }
 .pet-tasks { font-size: 15px; }
 .pet-task, .pet-task-settlement {
   min-height: 56px;
   gap: clamp(10px, 4vw, 20px);
 }
-.pet-task + .pet-task { border-top: 1px solid var(--color-slate-200); }
+.pet-task + .pet-task { border-top: 1px solid var(--color-line); }
 .pet-task-settlement {
   margin: 6px -10px 14px;
   padding-inline: 10px;
   border-radius: 12px;
-  background: var(--color-slate-100);
+  background: var(--color-raised);
 }
 .pet-tasks .pet-coin-change {
   font-weight: 500;
-  color: var(--color-slate-600);
+  color: var(--color-secondary);
 }
 .pet-task-action {
   width: 60px;
@@ -388,12 +388,12 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   font-size: 14px;
   text-align: center;
   font-weight: 500;
-  color: var(--color-emerald-700);
+  color: var(--color-accent);
 }
 .pet-task-action[data-ready="true"] {
   position: relative;
   isolation: isolate;
-  color: white;
+  color: var(--color-on-action);
   font-weight: 600;
 }
 /* Keep the full 44px tap target around the smaller claim button. */
@@ -403,13 +403,13 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   inset: 6px 0;
   z-index: -1;
   border-radius: 999px;
-  background: var(--color-emerald-700);
+  background: var(--color-action);
 }
-.pet-task-action[data-ready="false"]:disabled { color: var(--color-slate-500); opacity: 1; }
+.pet-task-action[data-ready="false"]:disabled { color: var(--color-muted); opacity: 1; }
 .pet-home .pet-claim-all:disabled {
-  background: var(--color-slate-100);
+  background: var(--color-raised);
   box-shadow: none;
-  color: var(--color-slate-500);
+  color: var(--color-muted);
   opacity: 1;
 }
 .pet-history h3 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }

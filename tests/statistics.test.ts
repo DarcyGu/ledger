@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { StatisticsChart } from '../src/components/StatisticsChart.tsx';
+import { StatisticsPage } from '../src/components/StatisticsPage.tsx';
 import type { Expense } from '../src/types/expense.ts';
 import {
   comparisonRange, coverageDates, daysInRange, getStatistics, groupByTitle, makeTrend, periodRange, stepPeriod, type Period,
@@ -115,10 +119,43 @@ test('trend fills empty periods and matches totals for daily, weekly, monthly an
   }
 });
 
+test('year charts label all twelve months but only elapsed months have data and open details', () => {
+  for (const end of ['2026-01-01', today, '2026-12-31']) {
+    const { range, rows } = getStatistics(bills, 'both', { mode: 'year' }, end, 4.7);
+    const html = renderToStaticMarkup(createElement(StatisticsChart, {
+      range, rows, mode: 'year', onSelect() {},
+    }));
+    const axis = [...html.matchAll(/<small>([^<]+)<\/small>/g)].map(match => match[1]);
+    assert.deepEqual(axis, Array.from({ length: 12 }, (_, i) => String(i + 1)));
+    const elapsed = Number(end.slice(5, 7));
+    assert.equal(html.match(/class="stats-bar"/g)?.length, elapsed);
+    assert.equal(html.match(/支出 ¥/g)?.length, elapsed);
+  }
+});
+
 test('only identical expense titles are combined, without guessing categories', () => {
   const { rows } = getStatistics([...bills,
     { id: 'k', date: today, title: '拿铁', amount: 11 },
   ], 'both', month, today, 4.7);
   assert.deepEqual(groupByTitle(rows).map(g => [g.name, g.cents]),
     [['猫粮', 10089], ['咖啡', 3630], ['拿铁', 1100]]);
+});
+
+test('single spending ranks show original AUD and owners inline without opening a sheet', () => {
+  function ranks(owner: 'mine' | 'partner' | 'both') {
+    const page = renderToStaticMarkup(createElement(StatisticsPage, {
+      expenses: bills, pending: false, today, rate: 4.7, owner, period: month,
+      partner: { id: 'b', username: 'partner', nickname: '小满' },
+      onOwnerChange() {}, onPeriodChange() {},
+    }));
+    return page.split('<div class="stats-ranks">')[1].split('</section>')[0];
+  }
+  const both = ranks('both');
+  assert.doesNotMatch(both, /<button|role="button"|lucide-chevron-right/);
+  assert.match(both, /A\$5\.57.*3月1日 · 我.*¥26\.18/);
+  assert.match(both, /3月1日 · 小满.*¥10\.12/);
+  const mine = ranks('mine');
+  assert.match(mine, /A\$5\.57/);
+  assert.doesNotMatch(mine, / · 我|小满/);
+  assert.doesNotMatch(ranks('partner'), / · 小满|A\$/);
 });

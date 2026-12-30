@@ -49,14 +49,14 @@ function SyncIndicator({ status, label }: { status?: ExpenseSyncStatus; label: s
       <AnimatePresence>
         {retry ? (
           <motion.button key="retry" type="button" aria-label={`${label}同步失败，点击重试`}
-            className="absolute grid size-9 place-items-center rounded-full text-red-500 active:bg-red-50"
+            className="absolute grid size-9 place-items-center rounded-full text-danger active:bg-danger/10"
             exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: reduced ? 0 : 0.12 }}
             onKeyDown={event => event.stopPropagation()}
             onClick={event => { event.stopPropagation(); retry(); }}>
             <CircleAlert aria-hidden size={17} fill="currentColor" stroke="white" strokeWidth={2.5} />
           </motion.button>
         ) : since !== undefined && visibleSince === since && (
-          <motion.span key="loading" role="status" aria-label={`${label}同步中`} className="absolute text-slate-400"
+          <motion.span key="loading" role="status" aria-label={`${label}同步中`} className="absolute text-muted"
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
             transition={{ duration: reduced ? 0 : 0.14 }}>
             <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden
@@ -156,7 +156,7 @@ function ExpenseActions({ anchor, onClose, children }: {
         initial={reduced ? false : { opacity: 0, scale: 0.94 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ duration: 0.14 }}
-        className="min-w-[118px] bg-[#fbfbfa] rounded-2xl border border-slate-200/90 shadow-xl py-1"
+        className="min-w-[118px] bg-raised rounded-2xl border border-line shadow-xl py-1"
       >
         {children}
       </motion.div>
@@ -344,7 +344,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
         {/* Red Delete Action Revealed Behind Row on Left Swipe */}
         <motion.div
           style={{ opacity: deleteBgOpacity }}
-          className="absolute inset-y-0 right-0 w-20 bg-rose-500 flex items-center justify-center"
+          className="absolute inset-y-0 right-0 w-20 bg-destructive flex items-center justify-center"
         >
           <button
             type="button"
@@ -353,7 +353,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
               onDeleteRow(expense);
             }}
             aria-label={`删除 ${expense.title || `第 ${index + 1} 项`}`}
-            className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-white text-xs font-medium active:bg-rose-600"
+            className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-on-destructive text-xs font-medium active:brightness-90"
           >
             <Trash2 className="w-4 h-4" />
             <span>删除</span>
@@ -375,20 +375,20 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
             }
           }}
           aria-label={`编辑 ${expense.title || '未命名'}，${isAud ? 'A$' : '¥'}${expense.amount.toFixed(2)}`}
-          className="relative z-10 bg-[#fbfbfa] touch-pan-y cursor-pointer active:bg-slate-100/70 transition-colors"
+          className="relative z-10 bg-surface touch-pan-y cursor-pointer active:bg-raised transition-colors"
         >
-          <div className="px-4 py-2.5">
+          <div className="px-4 sm:px-5 py-1.5">
             {/* Line 1: Name + Amount + Three-dot Menu Trigger (All Midline-Aligned) */}
             <div className="flex items-center gap-2.5 min-h-[38px]">
-              <div className="flex-1 min-w-0 text-[14px] leading-5 font-medium text-slate-900 truncate">
+              <div className="flex-1 min-w-0 text-[14px] leading-5 font-medium text-ink truncate">
                 {expense.title || '未命名'}
               </div>
 
-              <div className="min-w-24 sm:min-w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] leading-5 font-semibold text-slate-900">
+              <div className="min-w-24 sm:min-w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] leading-5 font-semibold text-ink">
                 <SyncIndicator status={sync} label={expense.title || '账单'} />
                 <span
                   className={`text-xs ${
-                    isAud ? 'text-emerald-600 font-semibold' : 'text-slate-400 font-normal'
+                    isAud ? 'text-accent font-semibold' : 'text-muted font-normal'
                   }`}
                 >
                   {isAud ? 'A$' : '¥'}
@@ -408,7 +408,7 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
                   aria-label={`更多操作 ${expense.title || `第 ${index + 1} 项`}`}
                   aria-haspopup="dialog"
                   aria-expanded={!!menuAnchor}
-                  className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-slate-700"
+                  className="w-8 h-8 flex items-center justify-center rounded-full text-muted active:bg-raised active:text-secondary"
                 >
                   <MoreHorizontal className="w-4 h-4" />
                 </button>
@@ -418,8 +418,8 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
             {/* Line 2 (AUD Mode): Label + Converted CNY Amount Right-Aligned to Amount */}
             {isAud && (
               <div className="mt-0.5 flex items-center gap-2.5 min-h-[18px]">
-                <div className="flex-1 min-w-0 text-[11px] text-slate-400">澳元</div>
-                <div className="w-24 sm:w-28 shrink-0 text-right font-num text-[11px] font-medium text-emerald-600 leading-none">
+                <div className="flex-1 min-w-0 text-[11px] text-muted">澳元</div>
+                <div className="w-24 sm:w-28 shrink-0 text-right font-num text-[11px] font-medium text-accent leading-none">
                   ≈ ¥{cnyAmount.toFixed(2)}
                 </div>
                 <div className="w-8 shrink-0" />
@@ -438,9 +438,9 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
                 setMenuAnchor(null);
                 onShareRow(expense);
               }}
-              className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-slate-800 active:bg-slate-50"
+              className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-ink active:bg-pressed"
             >
-              <Forward className="w-4 h-4 text-slate-500 shrink-0" />
+              <Forward className="w-4 h-4 text-muted shrink-0" />
               <span>转发</span>
             </button>
           )}
@@ -450,9 +450,9 @@ const SwipeableRow: React.FC<SwipeableRowProps> = ({
               setMenuAnchor(null);
               onDeleteRow(expense);
             }}
-            className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-rose-600 active:bg-rose-50"
+            className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium text-danger active:bg-danger/10"
           >
-            <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+            <Trash2 className="w-4 h-4 text-danger shrink-0" />
             <span>删除</span>
           </button>
         </ExpenseActions>
@@ -473,16 +473,16 @@ const ReadOnlyRow: React.FC<{
   const cnyAmount = getExpenseCnyAmount(expense, audToCnyRate);
 
   return (
-    <div className="px-4 py-2.5" data-day-highlight={highlighted || undefined}>
+    <div className="px-4 sm:px-5 py-1.5" data-day-highlight={highlighted || undefined}>
       <div className="flex items-center gap-2.5 min-h-[38px]">
-        <div className="min-w-0 flex-1 text-[14px] font-medium text-slate-900 truncate">
+        <div className="min-w-0 flex-1 text-[14px] font-medium text-ink truncate">
           {expense.title || '未命名'}
         </div>
 
-        <div className="w-24 sm:w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] font-semibold text-slate-900">
+        <div className="w-24 sm:w-28 shrink-0 flex items-center justify-end gap-0.5 font-num text-[14px] font-semibold text-ink">
           <span
             className={`text-xs ${
-              isAud ? 'text-emerald-600' : 'text-slate-400 font-normal'
+              isAud ? 'text-accent' : 'text-muted font-normal'
             }`}
           >
             {isAud ? 'A$' : '¥'}
@@ -496,7 +496,7 @@ const ReadOnlyRow: React.FC<{
               type="button"
               onClick={() => onShareRow(expense)}
               aria-label={`转发 ${expense.title || `第 ${index + 1} 项`} 到聊天`}
-              className="w-8 h-8 flex items-center justify-center rounded-full text-slate-400 active:bg-slate-100 active:text-emerald-600"
+              className="w-8 h-8 flex items-center justify-center rounded-full text-muted active:bg-raised active:text-accent"
             >
               <Forward className="w-4 h-4" />
             </button>
@@ -506,8 +506,8 @@ const ReadOnlyRow: React.FC<{
 
       {isAud && (
         <div className="mt-0.5 flex items-center gap-2.5 min-h-[18px]">
-          <div className="flex-1 min-w-0 text-[11px] text-slate-400">澳元</div>
-          <div className="w-24 sm:w-28 shrink-0 font-num text-[11px] font-medium text-emerald-600 text-right leading-none">
+          <div className="flex-1 min-w-0 text-[11px] text-muted">澳元</div>
+          <div className="w-24 sm:w-28 shrink-0 font-num text-[11px] font-medium text-accent text-right leading-none">
             ≈ ¥{cnyAmount.toFixed(2)}
           </div>
           {canShare && onShareRow && <div className="w-8 shrink-0" />}
@@ -696,7 +696,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       type="button"
       disabled={ledgerPending}
       onClick={() => setEditorState({ mode: 'add' })}
-      className={`disabled:opacity-50 px-3.5 py-1.5 rounded-full bg-emerald-500 text-white font-semibold shadow-[0_4px_12px_rgba(16,185,129,0.24)] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 active:scale-95 transition-transform ${sheet ? 'w-full min-h-11 text-sm' : 'min-h-[36px] text-xs'}`}
+      className={`disabled:bg-raised disabled:text-muted px-3.5 py-1.5 rounded-full bg-action text-on-action font-semibold shadow-sm inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 active:scale-95 transition-transform ${sheet ? 'w-full min-h-11 text-sm' : 'min-h-[36px] text-xs'}`}
     >
       <Plus className={sheet ? 'size-4' : 'size-3.5'} />
       <span>记一笔</span>
@@ -706,11 +706,11 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   const heading = (
     <div className={`pb-3 flex items-center justify-between gap-2.5 ${sheet ? 'pl-4 pr-14 pt-7 shrink-0' : 'px-4 sm:px-5 pt-3.5'}`}>
       <div className="min-w-0 flex items-baseline gap-2 flex-wrap">
-        <h2 className="text-[15px] sm:text-base font-semibold text-slate-900 tabular-nums tracking-tight whitespace-nowrap">
+        <h2 className="text-[15px] sm:text-base font-semibold text-ink tabular-nums tracking-tight whitespace-nowrap">
           {formatChineseFullDate(dateKey, currentYear)} {getWeekdayLabel(dateKey)}
         </h2>
-        <div className="flex items-center gap-1.5 text-xs text-slate-400">
-          {isToday && <span className="text-emerald-600 font-medium">今天</span>}
+        <div className="flex items-center gap-1.5 text-xs text-muted">
+          {isToday && <span className="text-accent font-medium">今天</span>}
           {isReadOnlyView && (
             <>
               {isToday && <span aria-hidden="true">·</span>}
@@ -739,8 +739,8 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
   const content = (
     <>
       {!isReadOnlyView && regularExpenses.length === 0 && (
-        <div className="px-4 sm:px-5 pt-3 pb-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
-          <span className="mr-auto text-xs sm:text-[13px] font-medium text-slate-600">无消费</span>
+        <div className="px-4 sm:px-5 pt-3 pb-3.5 flex items-center justify-between gap-3">
+          <span className="mr-auto text-xs sm:text-[13px] font-medium text-secondary">无消费</span>
           <SyncIndicator status={markerSync} label="无消费" />
           <button
             type="button"
@@ -750,11 +750,11 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
             aria-checked={isNoSpendDay}
             onClick={() => isNoSpendDay ? onClearNoSpendDay(dateKey) : onSetNoSpendDay(dateKey)}
             className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${
-              isNoSpendDay ? 'bg-emerald-500' : 'bg-slate-200'
+              isNoSpendDay ? 'bg-action' : 'bg-switch-off'
             }`}
           >
             <span
-              className={`block w-5 h-5 rounded-full bg-[#fbfbfa] shadow-sm transition-transform ${
+              className={`block w-5 h-5 rounded-full bg-switch-thumb shadow-sm transition-transform ${
                 isNoSpendDay ? 'translate-x-5.5' : 'translate-x-0.5'
               }`}
             />
@@ -763,7 +763,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
       )}
 
       {!isNoSpendDay && (
-        <div className="border-t border-slate-100/90 divide-y divide-slate-100/90">
+        <>
           {regularExpenses.length > 0 ? (
             regularExpenses.map((item, idx) =>
               isReadOnlyView || item.isMine === false ? (
@@ -794,11 +794,11 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               ),
             )
           ) : (
-            <div className="py-8 px-4 text-center text-xs text-slate-400">
+            <div className="py-8 px-4 text-center text-xs text-muted">
               {ledgerPending ? null : isReadOnlyView ? '无记录' : '暂无记录'}
             </div>
           )}
-        </div>
+        </>
       )}
     </>
   );
@@ -807,7 +807,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
     <section
       aria-label={title}
       className={sheet ? 'flex max-h-[70dvh] flex-col pb-[var(--safe-bottom-compact)]'
-        : 'bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] flex flex-col'}
+        : 'bg-surface rounded-3xl shadow-sm flex flex-col'}
     >
       {heading}
       {sheet ? (
@@ -816,17 +816,17 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         </div>
       ) : content}
       {!isNoSpendDay && (
-        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
+        <div className="shrink-0 mx-4 sm:mx-5 mt-1.5 py-3.5 border-t border-line flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
-              <span className="text-xs font-medium text-slate-400">合计</span>
-              <span className="font-num text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+              <span className="text-xs font-medium text-muted">合计</span>
+              <span className="font-num text-lg sm:text-xl font-bold text-ink tracking-tight">
                 {ledgerPending ? '—' : formatCurrencyExact(savedTotal)}
               </span>
             </div>
             {(audMode || dayExpenses.some((item) => item.currency === 'AUD')) && (
               <div className="mt-0.5 flex items-center gap-2 text-[11px]">
-                <span className="font-num text-slate-400 truncate">
+                <span className="font-num text-muted truncate">
                   1 AUD ≈ ¥{audToCnyRate.toFixed(2)}
                 </span>
               </div>
@@ -838,7 +838,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               type="button"
               onClick={handleOpenShareDayTotal}
               aria-label="转发当日总额到聊天"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 text-slate-600 active:bg-slate-200 active:text-emerald-600 shrink-0"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-raised text-secondary active:bg-pressed active:text-accent shrink-0"
             >
               <Forward className="w-4 h-4" />
             </button>
@@ -881,7 +881,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
         }
       />
 
-      {/* Forward Confirm Sheet (#1a1a22 Theme Gray + #fbfbfa Card & Input) */}
+      {/* Forward confirmation */}
       <AnimatePresence>
         {shareDraft && (
           <motion.div
@@ -894,7 +894,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               setShareDraft(null);
               setShareNote('');
             }}
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4 touch-none"
+            className="fixed inset-0 z-50 bg-scrim/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4 touch-none"
           >
             <motion.form
               initial={{ y: prefersReducedMotion ? 0 : '100%' }}
@@ -907,7 +907,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
               }
               onClick={(e) => e.stopPropagation()}
               onSubmit={handleConfirmShare}
-              className="w-full sm:max-w-sm max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl border border-white/10 shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
+              className="w-full sm:max-w-sm max-h-[92vh] overflow-y-auto overscroll-contain touch-pan-y bg-canvas rounded-t-3xl sm:rounded-3xl border border-line shadow-2xl p-4 pb-[var(--safe-bottom-compact)] sm:pb-4 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -916,12 +916,12 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                       src={partnerAvatar}
                       alt={partnerName || ''}
                       referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-full object-cover ring-1 ring-white/20 shrink-0"
+                      className="w-7 h-7 rounded-full object-cover ring-1 ring-ink/20 shrink-0"
                     />
                   ) : (
-                    <IosUserIcon className="w-7 h-7 text-slate-400 shrink-0" />
+                    <IosUserIcon className="w-7 h-7 text-muted shrink-0" />
                   )}
-                  <span className="text-sm font-semibold text-[#fbfbfa] truncate">
+                  <span className="text-sm font-semibold text-ink truncate">
                     发送给 {partnerName}
                   </span>
                 </div>
@@ -932,7 +932,7 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                     setShareNote('');
                   }}
                   aria-label="取消发送"
-                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-secondary active:bg-ink/10"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -947,17 +947,17 @@ export const DayDetailPanel: React.FC<DayDetailPanelProps> = ({
                 onChange={(e) => setShareNote(e.target.value)}
                 placeholder="附带留言（可选）..."
                 aria-label="附带留言"
-                className="w-full min-h-[44px] px-4 rounded-2xl bg-[#fbfbfa] text-[16px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                className="w-full min-h-[44px] px-4 rounded-2xl bg-surface text-[16px] text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50"
               />
 
               {shareError && (
-                <div className="text-xs text-rose-400 px-1">{shareError}</div>
+                <div className="text-xs text-danger px-1">{shareError}</div>
               )}
 
               <button
                 type="submit"
                 disabled={isSendingShare}
-                className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-white text-sm font-semibold shadow-sm active:opacity-85 disabled:opacity-50"
+                className="w-full min-h-[44px] rounded-2xl bg-action text-on-action text-sm font-semibold shadow-sm active:opacity-85 disabled:bg-raised disabled:text-muted"
               >
                 {isSendingShare ? '发送中...' : '发送到聊天'}
               </button>

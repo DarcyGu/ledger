@@ -69,7 +69,7 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
     >
       <motion.div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-black/50"
+        className="pointer-events-none absolute inset-0 bg-scrim/50"
         {...backdropProps}
       />
       <motion.div

@@ -40,7 +40,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
 }) => (
   <div className="space-y-1.5">
     <div className="flex items-center justify-between gap-2 text-xs">
-      <span className="text-slate-400">{label}</span>
+      <span className="text-muted">{label}</span>
       <div className="flex items-center gap-1">
         <input
           type="number"
@@ -50,9 +50,9 @@ const SliderRow: React.FC<SliderRowProps> = ({
             const num = Number(e.target.value);
             if (Number.isFinite(num)) onChange(num);
           }}
-          className="w-20 px-2 py-0.5 rounded bg-[#14141b] border border-[#2b2b3a] text-xs font-mono tabular-nums text-right text-[#fbfbfa] focus:outline-none focus:border-emerald-500"
+          className="w-20 px-2 py-0.5 rounded bg-canvas border border-line text-xs font-mono tabular-nums text-right text-ink focus:outline-none focus:border-accent"
         />
-        {unit && <span className="text-[11px] text-slate-500 w-7 shrink-0">{unit}</span>}
+        {unit && <span className="text-[11px] text-muted w-7 shrink-0">{unit}</span>}
       </div>
     </div>
     <input
@@ -62,7 +62,7 @@ const SliderRow: React.FC<SliderRowProps> = ({
       step={step}
       value={Math.max(min, Math.min(max, value))}
       onChange={(e) => onChange(Number(e.target.value))}
-      className="w-full h-1.5 rounded-lg appearance-none bg-[#2b2b3a] accent-emerald-500 cursor-pointer"
+      className="w-full h-1.5 rounded-lg appearance-none bg-pressed accent-action cursor-pointer"
     />
   </div>
 );
@@ -72,8 +72,8 @@ export const slotLabels: Record<PetCatalogSlot, string> = {
   toy: '玩具', left: '左侧家具', right: '右侧家具', window: '窗户',
 };
 
-const field = 'w-full min-w-0 px-3 py-2 text-sm rounded-lg bg-[#14141b] border border-[#343443] text-slate-100';
-const panel = 'min-w-0 bg-[#1c1c26] border border-[#2b2b3a] rounded-xl p-4 space-y-4';
+const field = 'w-full min-w-0 px-3 py-2 text-sm rounded-lg bg-canvas border border-pressed text-ink';
+const panel = 'min-w-0 bg-surface border border-line rounded-xl p-4 space-y-4';
 
 export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
   rules, catalog, placements, selectedId, onSelectId, onChangePlacement,
@@ -156,7 +156,7 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
     return <SliderRow {...{ label, value, min, max, step, unit }} onChange={v => commit({ ...current, [key]: v })} />;
   }
   const limit = current.kind === 'bed' ? 40 : 50;
-  const button = (active: boolean) => 'px-3 py-1.5 rounded-lg text-xs ' + (active ? 'text-emerald-200 bg-emerald-500/20' : 'text-slate-300 bg-white/5');
+  const button = (active: boolean) => 'px-3 py-1.5 rounded-lg text-xs ' + (active ? 'text-accent bg-accent/20' : 'text-secondary bg-ink/5');
   return <div className="grid xl:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start">
     <section className={panel}>
       <div className="flex gap-2 flex-wrap items-center">
@@ -168,7 +168,7 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
         <button className={button(zoom)} onClick={() => setZoom(!zoom)}>放大</button>
         <button className={button(guides)} onClick={() => setGuides(!guides)}>参考线</button>
       </div>
-      <div ref={outer} className="w-full flex justify-center bg-[#101015] rounded-xl overflow-hidden">
+      <div ref={outer} className="w-full flex justify-center bg-canvas rounded-xl overflow-hidden">
         <div className="relative overflow-hidden" style={{ width: device.w * scale, height: device.h * scale }}>
           <div className="admin-room-virtual absolute left-0 top-0 origin-top-left cursor-grab active:cursor-grabbing touch-none select-none"
             style={{ width: device.w, height: device.h, transform: 'scale(' + scale + ')', ...(zoom ? {
@@ -186,9 +186,9 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
           </div>
         </div>
       </div>
-      <p className="text-xs text-slate-400">拖动画面调整「{item.name}」。预览使用示例账号，包含设备安全区。搭配只用于预览。</p>
+      <p className="text-xs text-muted">拖动画面调整「{item.name}」。预览使用示例账号，包含设备安全区。搭配只用于预览。</p>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-        {slots.filter(s => s !== item.slot).map(slot => <label key={slot} className="text-xs text-slate-400">{slotLabels[slot]}
+        {slots.filter(s => s !== item.slot).map(slot => <label key={slot} className="text-xs text-muted">{slotLabels[slot]}
           <select className={field} value={items.find(i => i.slot === slot)?.id ?? ''}
             onChange={e => setCompanions({ ...companions, [slot]: e.target.value })}>
             {!['background','bed'].includes(slot) && <option value="">无</option>}
@@ -217,7 +217,7 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
         {slider('水平', 'x', -400, 700)}
         {slider('垂直', 'y', -400, 900)}
         {slider('角度', 'rotate', -180, 180, 0.1, '°')}
-        <details className="space-y-3"><summary className="text-xs text-slate-400 cursor-pointer">尺寸与旋转中心</summary>
+        <details className="space-y-3"><summary className="text-xs text-muted cursor-pointer">尺寸与旋转中心</summary>
           {slider('宽度', 'width', 16, 900)}{slider('高度', 'height', 16, 900)}
           {slider('中心 X', 'pivotX', -200, 712)}{slider('中心 Y', 'pivotY', -200, 968)}
         </details>
@@ -225,7 +225,7 @@ export const AdminPlacementEditor: React.FC<AdminPlacementEditorProps> = ({
         {slider('缩放', 'zoom', 1, 3, 0.01, '×', 1)}
         {slider('水平焦点', 'posX', 0, 100, 0.1, '%')}
         {slider('垂直焦点', 'posY', 0, 100, 0.1, '%')}
-        <p className="text-xs text-slate-400">图片铺满屏幕，只有超出画面的方向可以拖动。放大后可调整更多范围。</p>
+        <p className="text-xs text-muted">图片铺满屏幕，只有超出画面的方向可以拖动。放大后可调整更多范围。</p>
       </> : <>
         {slider('水平偏移', 'offsetX', -limit, limit, 0.01, '%')}
         {slider('垂直偏移', 'offsetY', -limit, limit, 0.01, '%')}

@@ -55,10 +55,10 @@ function formatMemoAmount(amount: number): string {
 }
 
 const HEAT_COLORS = [
-  'bg-emerald-500',
-  'bg-emerald-400/80',
-  'bg-emerald-200',
-  'bg-emerald-100',
+  'bg-heat-4',
+  'bg-heat-3',
+  'bg-heat-2',
+  'bg-heat-1',
 ];
 
 function getMonthHeatmap(groups: { dateKey: string; total: number }[], todayKey: string) {
@@ -268,8 +268,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                   onClick={() => onChangeOwnerFilter('mine')}
                   className={`min-h-[36px] px-1 text-sm whitespace-nowrap shrink-0 transition-colors active:opacity-70 ${
                     ownerFilter === 'mine'
-                      ? 'text-emerald-400 font-semibold'
-                      : 'text-slate-400 font-medium'
+                      ? 'text-accent font-semibold'
+                      : 'text-muted font-medium'
                   }`}
                 >
                   我的
@@ -281,8 +281,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                   onClick={() => onChangeOwnerFilter('partner')}
                   className={`min-h-[36px] px-1 text-sm truncate transition-colors active:opacity-70 ${
                     ownerFilter === 'partner'
-                      ? 'text-emerald-400 font-semibold'
-                      : 'text-slate-400 font-medium'
+                      ? 'text-accent font-semibold'
+                      : 'text-muted font-medium'
                   }`}
                 >
                   {partnerName}
@@ -296,8 +296,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                   aria-label={`双人连续记录 ${partnerStreak.days} 天`}
                   className={`min-h-[36px] inline-flex items-center gap-1 px-1 text-xs font-num font-semibold active:opacity-70 transition-opacity shrink-0 ${
                     partnerStreak.status === 'active'
-                      ? 'text-amber-400'
-                      : 'text-slate-400'
+                      ? 'text-warning'
+                      : 'text-muted'
                   }`}
                 >
                   <MiniSparkIcon
@@ -309,19 +309,19 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               )}
             </div>
           ) : (
-            <div className="text-xs font-medium text-slate-400">
+            <div className="text-xs font-medium text-muted">
               {query || awaitingQuery ? totalLabel : monthLabel + '支出'}
             </div>
           )}
 
           <div className="text-right shrink-0 max-w-[50%]" aria-live={search ? 'polite' : 'off'}>
             {partnerName && (
-              <div className="flex justify-end gap-1 text-[11px] text-slate-400 leading-tight">
+              <div className="flex justify-end gap-1 text-[11px] text-muted leading-tight">
                 <span className="truncate">{ownerFilter === 'partner' ? partnerName : '我的'}</span>
                 <span className="shrink-0">· {totalLabel}</span>
               </div>
             )}
-            <div className="font-num text-lg sm:text-2xl font-bold tracking-tight text-[#fbfbfa] leading-tight">
+            <div className="font-num text-lg sm:text-2xl font-bold tracking-tight text-ink leading-tight">
               {ledgerPending || awaitingQuery ? '—' : formatCurrencyExact(monthTotal)}
             </div>
           </div>
@@ -335,15 +335,15 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
         >
           {/* Calendar or monthly list */}
           <div className={showDetailCard ? 'lg:col-span-7' : 'w-full'}>
-            <div className={`bg-[#fbfbfa] rounded-3xl shadow-[0_8px_28px_rgba(0,0,0,0.24)] ${displayMode === 'list' ? 'overflow-clip' : 'overflow-hidden'}`}>
-              <div className={`px-4 sm:px-5 pt-3 pb-1 ${displayMode === 'list' ? 'sticky z-10 top-[calc(env(safe-area-inset-top)+3rem)] sm:top-[calc(env(safe-area-inset-top)+3.25rem)] bg-[#fbfbfa]' : ''}`}>
+            <div className={`bg-surface rounded-3xl shadow-sm ${displayMode === 'list' ? 'overflow-clip' : 'overflow-hidden'}`}>
+              <div className={`px-4 sm:px-5 pt-3 pb-1 ${displayMode === 'list' ? 'sticky z-10 top-[calc(env(safe-area-inset-top)+3rem)] sm:top-[calc(env(safe-area-inset-top)+3.25rem)] bg-surface' : ''}`}>
                 {search && (
                   <div role="search" className="flex items-center gap-3 pb-2">
-                    <div className="flex items-center min-w-0 flex-1 rounded-xl bg-slate-100 pl-3 text-slate-500">
+                    <div className="flex items-center min-w-0 flex-1 rounded-xl bg-raised pl-3 text-muted">
                       <Search aria-hidden size={17} className="shrink-0" />
                       <input ref={searchField} type="search" enterKeyHint="search" autoComplete="off"
                         aria-label="搜索账单" placeholder="搜索名称或金额" value={search.query}
-                        className="min-w-0 flex-1 h-10 px-2 text-base text-slate-900 placeholder:text-slate-400 caret-emerald-600 outline-none appearance-none [&::-webkit-search-cancel-button]:hidden"
+                        className="min-w-0 flex-1 h-10 px-2 text-base text-ink placeholder:text-muted caret-accent outline-none appearance-none [&::-webkit-search-cancel-button]:hidden"
                         onChange={e => updateSearch({ ...search, query: e.target.value })}
                         onKeyDown={e => {
                           if (e.nativeEvent.isComposing) return;
@@ -351,14 +351,14 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           if (e.key === 'Escape') { e.preventDefault(); toggleSearch(false); }
                         }} />
                       {search.query && (
-                        <button type="button" aria-label="清空搜索" className="size-10 grid place-items-center text-slate-400"
+                        <button type="button" aria-label="清空搜索" className="size-10 grid place-items-center text-muted"
                           onPointerDown={e => e.preventDefault()}
                           onClick={() => { updateSearch({ ...search, query: '' }); searchField.current?.focus(); }}>
                           <CircleX size={18} fill="currentColor" stroke="white" />
                         </button>
                       )}
                     </div>
-                    <button type="button" className="h-10 text-sm font-medium text-emerald-700 active:opacity-60"
+                    <button type="button" className="h-10 text-sm font-medium text-accent active:opacity-60"
                       onClick={() => toggleSearch(false)}>取消</button>
                   </div>
                 )}
@@ -370,7 +370,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         onChange={value => updateSearch({ ...search, allMonths: value })} />
                     </div>
                   ) : (
-                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-ink whitespace-nowrap">
                       {monthLabel}
                     </h1>
                   )}
@@ -378,7 +378,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                     <div className="flex items-center gap-0.5 shrink-0">
                       {displayMode === 'list' && !search && (
                         <button ref={searchButton} type="button" aria-label="搜索账单" title="搜索账单"
-                          className="size-9 grid place-items-center rounded-full text-slate-500 active:bg-slate-100 mr-1"
+                          className="size-9 grid place-items-center rounded-full text-muted active:bg-raised mr-1"
                           onClick={() => toggleSearch(true)}>
                           <Search size={18} />
                         </button>
@@ -387,7 +387,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         type="button"
                         onClick={() => onChangeMonth(-1)}
                         aria-label="上个月"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 active:text-slate-800 transition-colors"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-muted active:bg-raised active:text-ink transition-colors"
                       >
                         <ChevronLeft className="w-4.5 h-4.5" />
                       </button>
@@ -395,7 +395,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         type="button"
                         onClick={() => onChangeMonth(1)}
                         aria-label="下个月"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-slate-500 active:bg-slate-100 active:text-slate-800 transition-colors"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-muted active:bg-raised active:text-ink transition-colors"
                       >
                         <ChevronRight className="w-4.5 h-4.5" />
                       </button>
@@ -411,7 +411,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                     {weekdayHeaders.map((wd) => (
                       <div
                         key={wd}
-                        className="py-1 text-center text-[11px] font-medium text-slate-400"
+                        className="py-1 text-center text-[11px] font-medium text-muted"
                       >
                         {wd}
                       </div>
@@ -456,25 +456,14 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           const isSelected = cell.dateKey === selectedDateKey;
                           const isNoSpend = noSpendDates.has(cell.dateKey);
 
-                          let tileStyle: string;
-                          if (isFuture) {
-                            tileStyle = 'bg-transparent';
-                          } else if (heatClass) {
-                            const ringClass = isSelected
-                              ? 'ring-2 ring-emerald-600 ring-offset-1'
-                              : cell.isToday
-                                ? 'ring-1.5 ring-emerald-500/80'
-                                : '';
-                            tileStyle = `${heatClass} ${ringClass}`.trim();
-                          } else if (isSelected) {
-                            tileStyle =
-                              'bg-emerald-50 ring-2 ring-emerald-600 ring-offset-1';
-                          } else if (cell.isToday) {
-                            tileStyle =
-                              'bg-emerald-50/70 ring-1.5 ring-emerald-500/75';
-                          } else {
-                            tileStyle = 'bg-slate-100/70';
-                          }
+                          const background = heatClass
+                            ?? (isSelected ? 'bg-accent/15' : cell.isToday ? 'bg-accent/10' : 'bg-raised');
+                          const ring = isSelected
+                            ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface'
+                            : cell.isToday ? 'ring-[1.5px] ring-accent/80' : '';
+                          const tileStyle = isFuture
+                            ? 'text-disabled bg-transparent'
+                            : `text-ink ${background} ${ring}`.trim();
 
                           return (
                             <button
@@ -491,19 +480,19 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                   ? `${cell.dateKey}，未来日期不可编辑`
                                   : ledgerPending ? cell.dateKey : `${cell.dateKey}，${total.toFixed(2)} 元`
                               }
-                              className={`flex flex-col items-center justify-start min-h-[42px] sm:min-h-[48px] py-1 px-0.5 text-center rounded-xl ${
+                              className={`flex flex-col items-center justify-start min-h-[42px] sm:min-h-[48px] pt-1 pb-0.5 px-0.5 text-center rounded-xl ${
                                 isFuture
                                   ? 'cursor-default'
                                   : 'active:scale-95 transition-transform'
                               }`}
                             >
                               <span
-                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center font-num text-[13px] sm:text-[14px] font-semibold text-slate-900 leading-none transition-all ${tileStyle}`}
+                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg inline-flex items-center justify-center font-num text-[13px] sm:text-[14px] font-semibold leading-none transition-all ${tileStyle}`}
                               >
                                 {cell.day}
                               </span>
 
-                              <div className="mt-0.5 w-full min-h-[11px] flex items-center justify-center text-emerald-700 leading-none whitespace-nowrap">
+                              <div className="mt-1 w-full min-h-[11px] flex items-center justify-center text-accent leading-none whitespace-nowrap">
                                 {!isFuture &&
                                   (total > 0 ? (
                                     <>
@@ -516,7 +505,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                     </>
                                   ) : (
                                     isNoSpend && (
-                                      <span className="text-[9.5px] font-medium text-slate-400">无消费</span>
+                                      <span className="text-[9.5px] font-medium text-muted">无消费</span>
                                     )
                                   ))}
                               </div>
@@ -550,7 +539,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                       className={allMonths ? '' : 'cursor-grab active:cursor-grabbing'}
                     >
                       {!groups.length ? (
-                        <div role="status" className="px-6 py-14 text-center text-sm text-slate-500">
+                        <div role="status" className="px-6 py-14 text-center text-sm text-muted">
                           {awaitingQuery ? '输入名称或金额，搜索全部月份'
                             : ledgerPending ? (query ? '正在搜索…' : '—')
                             : query ? '未找到相关账单' : '暂无记录'}
@@ -566,26 +555,26 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                 {/* Full-width Date + Total Header Bar */}
                                 <button type="button" aria-haspopup="dialog"
                                   onClick={() => openListDay(day.dateKey)}
-                                  className="w-full px-4 sm:px-5 py-1.5 flex items-center justify-between font-num text-[11px] sm:text-xs font-semibold bg-slate-100/90 text-slate-700 active:bg-slate-200">
+                                  className="w-full px-4 sm:px-5 py-1.5 flex items-center justify-between font-num text-[11px] sm:text-xs font-semibold bg-raised text-secondary active:bg-pressed">
                                   <span className="flex items-center gap-1.5">
                                     <span>
                                       {allMonths ? formatChineseFullDate(day.dateKey, currentYear) : formatChineseShortDate(day.dateKey)}{' '}
                                       {getWeekdayLabel(day.dateKey)}
                                     </span>
                                     {isToday && (
-                                      <span className="text-[10px] font-semibold text-emerald-600">
+                                      <span className="text-[10px] font-semibold text-accent">
                                         今天
                                       </span>
                                     )}
                                   </span>
-                                  <span className="flex items-center gap-1 font-semibold font-num text-slate-800">
+                                  <span className="flex items-center gap-1 font-semibold font-num text-ink">
                                     {isNoSpendDay ? '无消费' : `¥${formatMemoAmount(day.total)}`}
-                                    <ChevronRight aria-hidden size={12} className="text-slate-400" />
+                                    <ChevronRight aria-hidden size={12} className="text-muted" />
                                   </span>
                                 </button>
 
                                 {!isNoSpendDay && (
-                                  <div className="px-4 sm:px-5 py-2 font-num text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1.5 bg-[#fbfbfa]">
+                                  <div className="px-4 sm:px-5 py-2 font-num text-xs text-secondary flex flex-wrap gap-x-3 gap-y-1.5 bg-surface">
                                     {day.items
                                       .filter((item) => !isNoSpendExpense(item))
                                       .map((item) => {
@@ -597,15 +586,15 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                                           <button type="button" aria-haspopup="dialog"
                                             key={item.id}
                                             onClick={() => openListDay(item.date, item.id)}
-                                            className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-1 rounded-md px-1.5 py-1 -mx-1.5 -my-0.5 text-left active:bg-emerald-50"
+                                            className="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-1 rounded-md px-1.5 py-1 -mx-1.5 -my-0.5 text-left active:bg-accent/15"
                                           >
-                                            <span className="text-slate-900 font-medium wrap-anywhere">
+                                            <span className="text-ink font-medium wrap-anywhere">
                                               {item.title || '未命名'}
                                             </span>
                                             {query && item.currency === 'AUD' && (
-                                              <span className="text-emerald-700">A${formatMemoAmount(item.amount)}</span>
+                                              <span className="text-accent">A${formatMemoAmount(item.amount)}</span>
                                             )}
-                                            <span className="text-slate-500">
+                                            <span className="text-muted">
                                               {query && item.currency === 'AUD' && '≈'}¥{formatMemoAmount(cnyAmount)}
                                             </span>
                                           </button>
@@ -618,7 +607,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                           })}
                           {groups.length < monthDayGroups.length && (
                             <button type="button" onClick={() => setDayLimit(n => n + RESULT_DAYS)}
-                              className="w-full py-3 text-sm font-medium text-emerald-700">显示更多</button>
+                              className="w-full py-3 text-sm font-medium text-accent">显示更多</button>
                           )}
                         </div>
                       )}

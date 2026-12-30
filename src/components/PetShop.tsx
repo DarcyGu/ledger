@@ -73,7 +73,7 @@ export function PetShop({ pet, catalog = PET_CATALOG, equipped, preview, busy, o
                   {item.id === selected?.id && <span className="shop-check"><Check size={13} strokeWidth={3} /></span>}
                 </span>
                 <span className="shop-name">{item.name}</span>
-                {isActive(item) ? <span className="text-emerald-600">使用中</span>
+                {isActive(item) ? <span className="text-accent">使用中</span>
                   : ownsPetItem(pet, item) ? <span>已拥有</span>
                   : <span className="pet-price"><Coin />{item.price}<span className="sr-only">金币</span></span>}
               </button>
@@ -83,7 +83,7 @@ export function PetShop({ pet, catalog = PET_CATALOG, equipped, preview, busy, o
           <div className="shop-empty">
             <PackageOpen size={28} strokeWidth={1.5} />
             还没有{PET_CATEGORIES[category]}
-            <button type="button" className="text-emerald-600" onClick={() => selectTab(false, category)}>去商店看看</button>
+            <button type="button" className="text-accent" onClick={() => selectTab(false, category)}>去商店看看</button>
           </div>
         )}
       </div>
@@ -93,7 +93,7 @@ export function PetShop({ pet, catalog = PET_CATALOG, equipped, preview, busy, o
             <>
               <div className="min-w-0" aria-live="polite">
                 <div className="truncate text-base font-semibold">{selected.name}</div>
-                <div className="truncate text-xs text-slate-500">
+                <div className="truncate text-xs text-muted">
                   {missing > 0 ? `还差 ${missing} 金币`
                     : !owned ? `购买后剩余 ${pet.coins - selected.price} 金币`
                     : active ? (fixed ? '默认装扮' : '正在使用')

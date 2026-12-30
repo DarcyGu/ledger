@@ -1706,7 +1706,7 @@ export default function App({ onInitialReady }: AppProps) {
 
   return (
     <div
-      className={`flex flex-col bg-[#1a1a22] text-[#fbfbfa] ${
+      className={`flex flex-col bg-canvas text-ink ${
         inChatPage
           ? 'fixed inset-0 overflow-hidden'
           : isFullPage
@@ -1745,7 +1745,7 @@ export default function App({ onInitialReady }: AppProps) {
 
       <main className={`flex-1 flex flex-col w-full ${isFullPage ? 'min-h-0' : ''}`}>
         {blocked && !isFullPage && (
-          <button className="self-center py-2 text-sm text-emerald-400" onClick={retryLedger}>
+          <button className="self-center py-2 text-sm text-accent" onClick={retryLedger}>
             账单同步失败，点击重试
           </button>
         )}
@@ -1910,11 +1910,11 @@ export default function App({ onInitialReady }: AppProps) {
               ? `打开双人聊天，有 ${unreadChatCount} 条未读消息`
               : '打开双人聊天'
           }
-          className="fixed right-5 sm:right-8 bottom-[var(--safe-bottom)] z-30 w-14 h-14 rounded-full bg-gradient-to-b from-[#fbfbfa]/90 to-[#fbfbfa]/75 backdrop-blur-2xl backdrop-saturate-180 border border-[#fbfbfa]/90 text-slate-600 shadow-[0_10px_28px_rgba(0,0,0,0.35),inset_0_1px_2px_rgba(255,255,255,0.95)] flex items-center justify-center active:scale-95 transition-transform"
+          className="fixed right-5 sm:right-8 bottom-[var(--safe-bottom)] z-30 w-14 h-14 rounded-full bg-raised/90 backdrop-blur-2xl backdrop-saturate-180 border border-ink/10 text-ink shadow-lg flex items-center justify-center active:scale-95 transition-transform"
         >
           <MessageCircle className="w-[26px] h-[26px]" />
           {unreadChatCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-500 text-white font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-[#fbfbfa]">
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-action text-on-action font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-raised">
               {unreadChatCount > 99 ? '99+' : unreadChatCount}
             </span>
           )}
@@ -1930,25 +1930,25 @@ export default function App({ onInitialReady }: AppProps) {
       {cloudNotice}
       {(writes.problem?.message || writes.volatile) && (
         <ToastSlot>
-          <div role="alert" className="flex max-w-full items-center gap-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 px-4 py-2 text-xs text-slate-900 shadow-xl">
+          <div role="alert" className="flex max-w-full items-center gap-3 rounded-2xl bg-raised border border-line px-4 py-2 text-xs text-ink shadow-xl">
             <span>{writes.volatile ? '本机存储不可用，同步前请勿关闭页面' : writes.problem?.message}</span>
             {writes.problem?.canDiscard && <button type="button" onClick={writes.discard}
-              className="pointer-events-auto min-h-10 shrink-0 text-slate-600">放弃修改</button>}
+              className="pointer-events-auto min-h-10 shrink-0 text-secondary">放弃修改</button>}
             {writes.problem && <button type="button" onClick={writes.retry}
-              className="pointer-events-auto min-h-10 shrink-0 font-semibold text-emerald-700">重试</button>}
+              className="pointer-events-auto min-h-10 shrink-0 font-semibold text-accent">重试</button>}
           </div>
         </ToastSlot>
       )}
       {syncStatus === 'retrying' ? (
         <ToastSlot>
-          <div role="alert" className="flex items-center gap-3 rounded-2xl bg-[#fbfbfa] border border-slate-200 px-4 py-1 text-xs text-slate-900 shadow-xl">
+          <div role="alert" className="flex items-center gap-3 rounded-2xl bg-raised border border-line px-4 py-1 text-xs text-ink shadow-xl">
             <span>暂时无法同步账本</span>
-            <button type="button" className="pointer-events-auto min-h-10 shrink-0 font-semibold text-emerald-700" onClick={() => {
+            <button type="button" className="pointer-events-auto min-h-10 shrink-0 font-semibold text-accent" onClick={() => {
               setSyncStatus('syncing');
               setBootAttempt(n => n + 1);
             }}>立即重试</button>
             {verifying && (
-              <button type="button" className="pointer-events-auto min-h-10 shrink-0 text-slate-600" onClick={clearAccount}>
+              <button type="button" className="pointer-events-auto min-h-10 shrink-0 text-secondary" onClick={clearAccount}>
                 暂用本地
               </button>
             )}

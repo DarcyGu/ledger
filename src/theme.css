@@ -1,0 +1,42 @@
+/*
+ * Shared by Tailwind utilities (bg-surface, text-ink, …), CSS and SVG.
+ * A light palette can override these properties and color-scheme on
+ * :root[data-theme="light"]. Keep the names independent of brightness.
+ */
+@theme static {
+  --color-canvas: #17171e;
+  --color-surface: #25252e;
+  --color-raised: #32323c;
+  --color-pressed: #42424f;
+  --color-line: #393942;
+  --color-handle: #62626d;
+  --color-scrim: #06060b;
+
+  --color-ink: #fafafa;
+  --color-secondary: #d0d0d9;
+  --color-muted: #acacb6;
+  --color-disabled: #82828f;
+  --color-accent: #55ddb0;
+  --color-action: #00bd88;
+  --color-on-action: #09271f;
+  --color-danger: #ff7168;
+  --color-destructive: #cc3545;
+  --color-on-destructive: #fff;
+  --color-notification: #ff453a;
+  --color-warning: #ffca62;
+  --color-on-warning: #39260a;
+  --color-switch-off: #505058;
+  --color-switch-thumb: #fff;
+
+  /* Heat increases with spending. Cap the brightest green for light numerals. */
+  --color-heat-1: #153f2b;
+  --color-heat-2: #125536;
+  --color-heat-3: #126d3a;
+  --color-heat-4: #1a8341;
+  --color-chart-bar: #33866e;
+  --color-chart-partner: #95b9ff;
+}
+
+:root {
+  color-scheme: dark;
+}
