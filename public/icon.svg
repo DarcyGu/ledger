@@ -1,11 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="15" fill="#0F172A" />
-  <path
-    d="M21 17L32 32L43 17M32 32V49M21 35.5H43M21 42.5H43"
-    fill="none"
-    stroke="#FFFFFF"
-    stroke-width="4.2"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="29" fill="#17171e"/>
+  <g transform="translate(24 22)">
+    <path fill="#55efb6" fill-rule="evenodd" d="M11 0H39C65 0 83 16.5 83 42S65 84 39 84H11Q1 84 1 74V10Q1 0 11 0ZM19 54.5Q19 62 26.5 62H40C56.5 62 63.5 52.5 63.5 32.5C63.5 22.5 62 21.5 47 31.5Q41.5 30.4 36 31C22.5 18 19 18 19 37Z"/>
+    <g fill="#b5e5ff">
+      <ellipse cx="30.5" cy="47.2" rx="2.85" ry="4.25"/>
+      <ellipse cx="48.5" cy="48" rx="2.85" ry="4.25"/>
+    </g>
+  </g>
 </svg>

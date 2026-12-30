@@ -15,7 +15,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="达西记账" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 
     <!-- Unified Static iOS Standalone Splash Screens -->
     <link rel="apple-touch-startup-image" href="/splash/splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
@@ -64,7 +64,7 @@
         justify-content: center;
         padding: 0;
         background-color: var(--color-canvas, #17171e);
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Noto Sans SC", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
         opacity: 1;
         transition: opacity 220ms ease-out;
         user-select: none;
@@ -76,55 +76,22 @@
         pointer-events: none;
       }
 
-      .daxi-splash-lockup {
-        position: relative;
-        width: 220px;
-        height: 240px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        background: radial-gradient(circle at 50% 80px, rgba(16, 185, 129, 0.14), transparent 56%);
+      .daxi-splash-mark {
+        /* Balance the D's heavier left stroke. */
+        margin-left: 4px;
       }
 
-      .daxi-splash-badge {
-        position: relative;
-        margin-top: 41px;
-        width: 78px;
-        height: 78px;
-        border-radius: 22px;
-        background-color: var(--color-surface, #25252e);
-        border: 1px solid var(--color-line, #393942);
-        display: flex;
-        align-items: center;
-        justify-content: center;
+      @media (prefers-reduced-motion: no-preference) {
+        .daxi-splash-mark ellipse {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: daxi-blink 180ms ease-in-out 700ms;
+        }
       }
 
-      .daxi-splash-dot {
-        position: absolute;
-        top: 10px;
-        right: 10px;
-        width: 7px;
-        height: 7px;
-        border-radius: 9999px;
-        background-color: var(--color-action, #00bd88);
-      }
-
-      .daxi-splash-title {
-        margin-top: 22px;
-        font-size: 20px;
-        font-weight: 600;
-        letter-spacing: 0.08em;
-        color: inherit;
-        line-height: 1.25;
-      }
-
-      .daxi-splash-sub {
-        margin-top: 6px;
-        font-size: 12px;
-        font-weight: 500;
-        letter-spacing: 0.14em;
-        color: var(--color-muted, #acacb6);
-        line-height: 1.25;
+      @keyframes daxi-blink {
+        0%, 100% { transform: scaleY(1); }
+        45%, 55% { transform: scaleY(0.14); }
       }
 
       #app-splash-retry {
@@ -176,24 +143,14 @@ return g._w[u].apply(this,arguments)}),g("init",{env:{orgId:o,host:e,script:t}})
     </script>
   </head>
   <body class="antialiased selection:bg-accent/30">
-    <div id="app-splash" aria-label="达西记账">
-      <div class="daxi-splash-lockup">
-        <div class="daxi-splash-badge">
-          <span class="daxi-splash-dot" aria-hidden="true"></span>
-          <svg viewBox="0 0 64 64" width="42" height="42" aria-hidden="true">
-            <path
-              d="M21 17L32 32L43 17M32 32V49M21 35.5H43M21 42.5H43"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="4.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </div>
-        <div class="daxi-splash-title">达西记账</div>
-        <div class="daxi-splash-sub">月历 · 极简记账</div>
-      </div>
+    <div id="app-splash">
+      <svg class="daxi-splash-mark" viewBox="0 0 84 84" width="96" height="96" role="img" aria-label="达西记账">
+        <path fill="#55efb6" fill-rule="evenodd" d="M11 0H39C65 0 83 16.5 83 42S65 84 39 84H11Q1 84 1 74V10Q1 0 11 0ZM19 54.5Q19 62 26.5 62H40C56.5 62 63.5 52.5 63.5 32.5C63.5 22.5 62 21.5 47 31.5Q41.5 30.4 36 31C22.5 18 19 18 19 37Z"/>
+        <g fill="#b5e5ff">
+          <ellipse cx="30.5" cy="47.2" rx="2.85" ry="4.25"/>
+          <ellipse cx="48.5" cy="48" rx="2.85" ry="4.25"/>
+        </g>
+      </svg>
       <button id="app-splash-retry" type="button" onclick="window.location.reload()">
         加载较慢，点击刷新
       </button>
