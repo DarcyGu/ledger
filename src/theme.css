@@ -33,7 +33,7 @@
   --color-heat-2: #125536;
   --color-heat-3: #126d3a;
   --color-heat-4: #1a8341;
-  --color-chart-bar: #33866e;
+  --color-chart-bar: var(--color-action);
   --color-chart-partner: #95b9ff;
 }
 
