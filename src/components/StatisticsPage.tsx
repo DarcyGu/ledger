@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
-import { addDaysToKey, formatChineseFullDate, parseDateKey } from '../utils/date';
+import { addDaysToKey, formatChineseFullDate, formatChineseShortDate, parseDateKey } from '../utils/date';
 import {
-  coverageDates, getStatistics, groupByTitle, periodRange, stepPeriod, type Coverage, type DateRange, type Period,
+  calendarRange, coverageDates, getStatistics, groupByTitle, periodRange, stepPeriod, type Coverage, type DateRange, type Period,
   type StatisticsOwner, type StatRow,
 } from '../utils/statistics';
 import { StatisticsChart } from './StatisticsChart';
@@ -47,10 +47,15 @@ function rangeLabel({ start, end }: DateRange) {
   return compact(start) + ' – ' + compact(end);
 }
 
-function periodLabel(mode: Period['mode'], range: DateRange) {
+function periodLabel(mode: Period['mode'], range: DateRange, today: string) {
   const date = parseDateKey(range.start);
   if (mode === 'year') return date.getFullYear() + '年';
   if (mode === 'month') return date.getFullYear() + '年' + (date.getMonth() + 1) + '月';
+  if (mode === 'week') {
+    const year = today.slice(0, 4);
+    const includeYear = !range.start.startsWith(year) && !range.end.startsWith(year);
+    return range.start.slice(includeYear ? 2 : 5).replaceAll('-', '.') + '–' + range.end.slice(5).replace('-', '.');
+  }
   return rangeLabel(range);
 }
 
@@ -85,14 +90,14 @@ function DatePicker({ today, range, onApply, onClose }: {
   );
 }
 
-function Comparison({ stats, mode }: { stats: Stats; mode: Period['mode'] }) {
+function Comparison({ stats, mode, partial }: { stats: Stats; mode: Period['mode']; partial: boolean }) {
   const { total, previous, previousTotal, previousRecorded } = stats;
   if (!previousRecorded || (!stats.rows.length && !stats.noSpendDays)) return null;
   const delta = total - previousTotal;
-  const label = { week: '上周同期', month: '上月同期', year: '去年同期', custom: '上个时段' }[mode];
+  const label = { week: '上周', month: '上月', year: '去年', custom: '上个时段' }[mode];
   return (
     <p className="stats-comparison" title={rangeLabel(previous) + ' ' + yuan(previousTotal)}>
-      较{label}
+      较{label}{partial && '同期'}
       <strong className={delta > 0 ? 'more' : delta < 0 ? 'less' : ''}>
         {!delta ? '持平' : (delta > 0 ? '多 ' : '少 ') + yuan(Math.abs(delta))}
         {!!delta && previousTotal > 0 && ' (' + percent(Math.abs(delta), previousTotal) + ')'}
@@ -227,9 +232,19 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
   const [detail, setDetail] = useState<Detail | null>(null);
   const stats = useMemo(() => getStatistics(expenses, owner, period, today, rate),
     [expenses, owner, period, today, rate]);
-  const { range, rows, total, mine, days, spendingDays, noSpendDays, peak } = stats;
-  const label = periodLabel(period.mode, range);
+  const { range, rows, total, mine, days, dailyAverage, spendingDays, noSpendDays, peak } = stats;
+  const calendar = calendarRange(period, today);
+  const label = periodLabel(period.mode, calendar, today);
+  const pickerLabel = period.mode === 'week' ? rangeLabel(calendar) : label;
+  const partial = range.end < calendar.end;
   const next = stepPeriod(period, today, 1);
+  const canGoBack = stats.previous.start.length === 10;
+  const canGoForward = range.end < today && next !== period;
+  const navigate = (direction: -1 | 1) => {
+    if (direction === -1 ? !canGoBack : !canGoForward) return false;
+    onPeriodChange(direction === -1 ? stepPeriod(period, today, -1) : next);
+    return true;
+  };
   const current = range.end === today && period.mode !== 'custom';
   const hasRows = rows.length > 0;
   const hasAud = rows.some(row => row.item.currency === 'AUD');
@@ -248,14 +263,14 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
       </div>
       <div className="stats-between stats-controls">
         <div className="stats-period">
-          <button aria-label="上一时段" disabled={stats.previous.start.length !== 10}
-            onClick={() => onPeriodChange(stepPeriod(period, today, -1))}><ChevronLeft size={18} /></button>
-          <button aria-label={'选择时间段，' + label} onClick={() => setPicking(true)}>
+          <button aria-label="上一时段" disabled={!canGoBack}
+            onClick={() => navigate(-1)}><ChevronLeft size={18} /></button>
+          <button aria-label={'选择时间段，' + pickerLabel} onClick={() => setPicking(true)}>
             {period.mode === 'custom' || period.mode === 'week' ? <CalendarDays size={15} /> : null}
             <span>{label}</span>
           </button>
-          <button aria-label="下一时段" disabled={range.end >= today || next === period}
-            onClick={() => onPeriodChange(next)}><ChevronRight size={18} /></button>
+          <button aria-label="下一时段" disabled={!canGoForward}
+            onClick={() => navigate(1)}><ChevronRight size={18} /></button>
         </div>
         <StatisticsSegment label="统计周期" value={period.mode} options={periodOptions}
           onChange={mode => mode === 'custom' ? setPicking(true) : onPeriodChange({ mode })} />
@@ -266,7 +281,7 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
             <div className="stats-between">
               <div className="stats-total-label">
                 总支出
-                {current && period.mode !== 'week' && <small>截至 {formatChineseFullDate(today)}</small>}
+                {partial && <small>截至 {formatChineseShortDate(today)}</small>}
                 {!current && <button onClick={() => onPeriodChange({ mode: period.mode === 'custom' ? 'month' : period.mode })}>
                   回到本{period.mode === 'custom' ? '月' : modes[period.mode]}
                 </button>}
@@ -278,9 +293,9 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
             <div className={major[0].length > 8 ? 'stats-amount long' : 'stats-amount'}>
               <span>¥</span>{major[0]}<span>.{major[1]}</span>
             </div>
-            <Comparison stats={stats} mode={period.mode} />
+            <Comparison stats={stats} mode={period.mode} partial={partial} />
             <div className="stats-metrics">
-              <div><small>日均支出</small><strong>{yuan(total / days)}</strong></div>
+              <div><small>日均支出</small><strong>{dailyAverage === null ? '—' : yuan(dailyAverage)}</strong></div>
               <div><small>笔均支出</small><strong>{hasRows ? yuan(total / rows.length) : '—'}</strong></div>
               <div><small>支出笔数</small><strong>{rows.length} 笔</strong></div>
             </div>
@@ -298,16 +313,15 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
                 </div>
               </div>
             )}
-            {hasRows ? (
-              <StatisticsChart range={range} mode={period.mode} rows={rows}
-                onSelect={selected => setDetail({ type: 'range', range: selected })} />
-            ) : (
-              <div className="stats-empty">
-                <CalendarDays size={26} />
-                {noSpendDays === days ? '这段时间没有消费' : stats.recorded.size ? '这段时间没有支出记录' : '这段时间暂无记录'}
-                <button onClick={() => setPicking(true)}>选择其他时间</button>
-              </div>
-            )}
+            <StatisticsChart stats={stats} mode={period.mode} onNavigate={navigate}
+              onSelect={selected => setDetail({ type: 'range', range: selected })}>
+              {!hasRows && (
+                <div className="stats-empty">
+                  {noSpendDays === days ? '这段时间没有消费' : stats.recorded.size ? '这段时间没有支出记录' : '这段时间暂无记录'}
+                  <button onClick={() => setPicking(true)}>选择其他时间</button>
+                </div>
+              )}
+            </StatisticsChart>
             {peak && <button className="stats-peak" onClick={() => setDetail({ type: 'range', range: { start: peak[0], end: peak[0] } })}>
               <span>单日最高 · {formatChineseFullDate(peak[0])}</span>
               <strong>{yuan(peak[1])}</strong><ChevronRight size={14} />
@@ -323,7 +337,7 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
                 <div><small>未记账</small><strong>{days - spendingDays - noSpendDays} 天</strong></div>
               </div>
             )}
-            <p>日均支出按所选时段的自然日计算。{owner === 'both' && '记账或打卡无消费均算已记录。'}</p>
+            <p>日均支出按已记录天数计算，含无消费打卡。{owner === 'both' && '两人同日记录只算一天。'}</p>
             {hasAud && <p>澳元按 A$1 ≈ ¥{rate} 折算，明细保留原币金额。</p>}
           </section>
         </div>
