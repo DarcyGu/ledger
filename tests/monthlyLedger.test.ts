@@ -23,6 +23,8 @@ test('month planning includes yesterday at year rollover, adjacent pages and bot
     a: calendar({ '2027-01': 1, '2026-11': 1 }), b: calendar({ '2026-01': 1, '2026-12': 1, '2025-05': 1 }),
   } };
   assert.deepEqual(reportMonths(page, { mode: 'year' }, '2027-01-19').sort(), ['2026-01', '2027-01']);
+  // The axis extends to Sunday in January, but only December data is needed on Wednesday.
+  assert.deepEqual(reportMonths(page, { mode: 'week' }, '2026-12-30'), ['2026-12']);
   assert.deepEqual(searchMonths(page, 'a'), ['2027-01', '2026-11']);
   assert.deepEqual(searchMonths(page, 'b'), ['2026-12', '2026-01', '2025-05']);
   assert.deepEqual(searchMonths(page, 'missing'), []);

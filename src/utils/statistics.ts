@@ -15,7 +15,9 @@ export function daysInRange({ start, end }: DateRange) {
   return (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
 }
 
-export function periodRange(period: Period, today: string): DateRange {
+// The chart and period picker show the whole calendar period. Ledger queries
+// and all totals use periodRange, which ends at today for an ongoing period.
+export function calendarRange(period: Period, today: string): DateRange {
   if (period.mode === 'custom') return { start: period.start, end: period.end };
   const anchor = period.anchor && period.anchor < today ? period.anchor : today;
   const d = parseDateKey(anchor);
@@ -23,12 +25,16 @@ export function periodRange(period: Period, today: string): DateRange {
   const m = d.getMonth();
   if (period.mode === 'week') {
     const start = addDaysToKey(anchor, -((d.getDay() + 6) % 7));
-    const end = addDaysToKey(start, 6);
-    return { start, end: end < today ? end : today };
+    return { start, end: addDaysToKey(start, 6) };
   }
   const start = formatDateKey(new Date(y, period.mode === 'year' ? 0 : m, 1));
   const end = formatDateKey(new Date(y, period.mode === 'year' ? 12 : m + 1, 0));
-  return { start, end: end < today ? end : today };
+  return { start, end };
+}
+
+export function periodRange(period: Period, today: string): DateRange {
+  const range = calendarRange(period, today);
+  return range.end > today ? { ...range, end: today } : range;
 }
 
 export function stepPeriod(period: Period, today: string, direction: 1 | -1): Period {
@@ -46,19 +52,16 @@ export function stepPeriod(period: Period, today: string, direction: 1 | -1): Pe
 }
 
 export function comparisonRange(period: Period, today: string): DateRange {
-  const current = periodRange(period, today);
+  const current = calendarRange(period, today);
   const previous = periodRange(stepPeriod(period, today, -1), today);
-  if (current.end !== today || period.mode === 'custom') return previous;
-  const tomorrow = addDaysToKey(today, 1);
+  if (current.end <= today || period.mode === 'custom') return previous;
   // For a completed month/year compare the two entire periods. Otherwise use
   // the same calendar cutoff (Feb 29 becomes Feb 28 in a non-leap year).
   if (period.mode === 'year') {
-    if (tomorrow.endsWith('-01-01')) return previous;
     const cutoff = previous.start.slice(0, 4) + today.slice(4);
     return { ...previous, end: formatDateKey(parseDateKey(cutoff)) === cutoff ? cutoff : cutoff.slice(0, 8) + '28' };
   }
-  if (period.mode === 'month' && tomorrow.endsWith('-01')) return previous;
-  const cutoff = addDaysToKey(previous.start, daysInRange(current) - 1);
+  const cutoff = addDaysToKey(previous.start, daysInRange({ start: current.start, end: today }) - 1);
   return { ...previous, end: cutoff < previous.end ? cutoff : previous.end };
 }
 
@@ -133,6 +136,7 @@ export function getStatistics(
   const peak = [...daily].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
   return {
     range, previous, previousTotal, previousRecorded, days, total, mine, rows, peak,
+    dailyAverage: recorded.size ? total / recorded.size : null,
     spendingDays: daily.size, noSpendDays, recorded, coverage,
   };
 }
@@ -152,12 +156,17 @@ export function coverageDates({ recorded, range }: ReturnType<typeof getStatisti
   return dates;
 }
 
-export function makeTrend(range: DateRange, rows: StatRow[], mode: Period['mode']) {
+export function makeTrend(stats: ReturnType<typeof getStatistics>, mode: Period['mode']) {
+  const { range, rows, recorded, total, dailyAverage } = stats;
   const days = daysInRange(range);
   const unit = mode === 'year' ? '月' : days <= 35 ? '日' : days <= 168 ? '周' : days <= 730 ? '月' : '年';
-  const buckets: (DateRange & { cents: number; cumulative: number })[] = [];
+  const buckets: (DateRange & { cents: number })[] = [];
+  // Only check-ins can distinguish an empty period from a recorded zero.
+  // Group them by the exact same boundaries as the bars, including partial weeks.
+  const dates = unit === '日' ? [] : [...recorded.keys()].sort();
+  let recordedPeriods = unit === '日' ? recorded.size : 0;
+  let dateIndex = 0;
   let start = range.start;
-  let cumulative = 0;
   let pos = rows.length - 1; // getStatistics returns newest first
   while (start <= range.end) {
     const d = parseDateKey(start);
@@ -167,9 +176,14 @@ export function makeTrend(range: DateRange, rows: StatRow[], mode: Period['mode'
     if (end > range.end) end = range.end;
     let cents = 0;
     while (pos >= 0 && rows[pos].item.date <= end) cents += rows[pos--].cents;
-    cumulative += cents;
-    buckets.push({ start, end, cents, cumulative });
+    if (dateIndex < dates.length && dates[dateIndex] <= end) {
+      recordedPeriods++;
+      while (dateIndex < dates.length && dates[dateIndex] <= end) dateIndex++;
+    }
+    buckets.push({ start, end, cents });
     start = addDaysToKey(end, 1);
   }
-  return { unit, buckets };
+  const average = recordedPeriods < 2 || total <= 0 ? null
+    : unit === '日' ? dailyAverage : total / recordedPeriods;
+  return { unit, buckets, average };
 }

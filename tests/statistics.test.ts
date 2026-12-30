@@ -6,7 +6,7 @@ import { StatisticsChart } from '../src/components/StatisticsChart.tsx';
 import { StatisticsPage } from '../src/components/StatisticsPage.tsx';
 import type { Expense } from '../src/types/expense.ts';
 import {
-  comparisonRange, coverageDates, daysInRange, getStatistics, groupByTitle, makeTrend, periodRange, stepPeriod, type Period,
+  calendarRange, comparisonRange, coverageDates, daysInRange, getStatistics, groupByTitle, makeTrend, periodRange, stepPeriod, type Period,
 } from '../src/utils/statistics.ts';
 
 const month = { mode: 'month' } as const;
@@ -69,6 +69,22 @@ test('AUD rounds per item, preserve the original amount, separate people, no-spe
   assert.equal(groupByTitle(both.rows).find(g => g.name === '咖啡')?.rows.length, 2);
 });
 
+test('daily averages count distinct recorded dates, including no-spend check-ins but not missing days', () => {
+  function average(owner: 'mine' | 'partner' | 'both', expenses = bills) {
+    const page = renderToStaticMarkup(createElement(StatisticsPage, {
+      expenses, pending: false, today, rate: 4.7, owner, period: month,
+      partner: { id: 'b', username: 'partner', nickname: '小满' },
+      onOwnerChange() {}, onPeriodChange() {},
+    }));
+    return page.match(/日均支出<\/small><strong>([^<]+)<\/strong>/)?.[1];
+  }
+  assert.equal(average('mine'), '¥31.77'); // 127.07 / 4 dates
+  assert.equal(average('partner'), '¥5.06'); // 10.12 / 2 dates
+  assert.equal(average('both'), '¥34.30'); // 137.19 / 4 shared or individual dates
+  assert.equal(average('mine', bills.filter(item => item.title === '无消费')), '¥0.00');
+  assert.equal(average('mine', []), '—');
+});
+
 test('28 spending days can still include six days where only one partner recorded', () => {
   const expenses: Expense[] = [];
   for (let d = 1; d <= 28; d++) {
@@ -109,28 +125,139 @@ test('trend fills empty periods and matches totals for daily, weekly, monthly an
   ];
   for (const [period, label] of cases) {
     const stats = getStatistics(bills, 'both', period, today, 4.7);
-    const { unit, buckets } = makeTrend(stats.range, stats.rows, period.mode);
+    const { unit, buckets } = makeTrend(stats, period.mode);
     assert.equal(unit, label);
     assert.equal(buckets.at(-1)?.end, today);
     assert.equal(buckets[0].start, stats.range.start);
-    assert.equal(buckets.at(-1)?.cumulative, stats.total);
+    assert.equal(buckets.reduce((sum, b) => sum + b.cents, 0), stats.total);
     assert.equal(buckets.reduce((n, b) => n + daysInRange(b), 0), stats.days);
     assert.ok(buckets.some(b => b.cents === 0));
   }
 });
 
+test('average line counts recorded days once and excludes blank dates and future entries', () => {
+  const expenses = [...bills, { id: 'lunch', title: '午饭', date: '2026-03-03', amount: 18 }];
+  for (const owner of ['mine', 'partner', 'both'] as const) {
+    for (const period of [month, { mode: 'week', anchor: '2026-03-03' } as const]) {
+      const stats = getStatistics(expenses, owner, period, today, 4.7);
+      const { average } = makeTrend(stats, period.mode);
+      assert.equal(average, stats.recorded.size < 2 || !stats.total ? null : stats.dailyAverage);
+    }
+  }
+});
+
+test('month and custom averages include periods with only a check-in and ignore gaps', () => {
+  const expenses: Expense[] = [
+    { id: '1', title: '午饭', date: '2026-01-30', amount: 30 },
+    { id: '2', title: '交通', date: '2026-01-31', amount: 50 },
+    { id: '3', title: '无消费', date: '2026-03-01', amount: 0, isMine: false },
+  ];
+  for (const period of [{ mode: 'year' }, { mode: 'custom', start: '2026-01-30', end: today }] as const) {
+    const both = getStatistics(expenses, 'both', period, today, 4.7);
+    const mine = getStatistics(expenses, 'mine', period, today, 4.7);
+    assert.equal(makeTrend(both, period.mode).average, 4000);
+    assert.equal(makeTrend(mine, period.mode).average, null);
+  }
+});
+
+test('chart shows one average label without a duplicate amount and hides it on zero or insufficient data', () => {
+  function chart(expenses: Expense[]) {
+    const stats = getStatistics(expenses, 'mine', month, today, 4.7);
+    return renderToStaticMarkup(createElement(StatisticsChart, {
+      stats, mode: 'month', onSelect() {}, onNavigate: () => true,
+    }));
+  }
+  const html = chart(bills);
+  assert.equal(html.match(/class="stats-average-line"/g)?.length, 1);
+  assert.equal(html.match(/>平均<\/span>/g)?.length, 1);
+  assert.match(html, /aria-description="日均支出 ¥31.77"/);
+  assert.doesNotMatch(html, />¥31.77</);
+  for (const rows of [[], [bills[0]], bills.filter(b => b.title === '无消费')]) {
+    assert.doesNotMatch(chart(rows), /stats-average|>平均</);
+  }
+});
+
+function renderChart(period: Period, end: string) {
+  const first = calendarRange(period, end).start;
+  const stats = getStatistics([
+    { id: 'start', date: first, title: '早餐', amount: 10 },
+    { id: 'future', date: '2027-01-01', title: '预订', amount: 300 },
+  ], 'both', period, end, 4.7);
+  const html = renderToStaticMarkup(createElement(StatisticsChart, {
+    stats, mode: period.mode, onSelect() {}, onNavigate: () => true,
+  }));
+  assert.doesNotMatch(html, /累计|趋势类型|<polyline|¥300\.00/);
+  const axis = [...html.matchAll(/<small>([^<]+)<\/small>/g)].map(match => match[1]);
+  const slots = html.match(/class="stats-slot"/g)?.length;
+  const elapsed = html.match(/class="stats-bar"/g)?.length;
+  assert.equal(html.match(/支出 ¥/g)?.length, elapsed);
+  return { axis, slots, elapsed };
+}
+
+test('an ongoing week spans Monday to Sunday without counting future days', () => {
+  const week = { mode: 'week' } as const;
+  const wed = '2026-12-30';
+  assert.deepEqual(calendarRange(week, wed), { start: '2026-12-28', end: '2027-01-03' });
+  assert.deepEqual(periodRange(week, wed), { start: '2026-12-28', end: wed });
+  assert.deepEqual(comparisonRange(week, wed), { start: '2026-12-21', end: '2026-12-23' });
+  const stats = getStatistics([
+    { id: 'prev-wed', date: '2026-12-23', title: '早茶', amount: 10 },
+    { id: 'prev-thu', date: '2026-12-24', title: '出行', amount: 30 },
+    { id: 'wed', date: wed, title: '午饭', amount: 60 },
+    { id: 'fri', date: '2027-01-01', title: '午饭', amount: 60 },
+  ], 'mine', week, wed, 4.7);
+  assert.equal(stats.days, 3);
+  assert.equal(stats.total, 6000);
+  assert.equal(stats.previousTotal, 1000);
+  assert.equal(stats.coverage.neither, 2);
+  const { axis, slots, elapsed } = renderChart(week, wed);
+  assert.deepEqual(axis, ['周一', '周二', '周三', '周四', '周五', '周六', '周日']);
+  assert.equal(slots, 7);
+  assert.equal(elapsed, 3);
+  const past = stepPeriod(week, wed, -1);
+  assert.equal(renderChart(past, wed).elapsed, 7);
+  assert.deepEqual(stepPeriod(past, wed, 1), week);
+});
+
+test('month charts reserve every calendar day including leap day, with no future details', () => {
+  for (const [end, days] of [['2026-02-01', 28], ['2024-02-14', 29], ['2026-04-20', 30], [today, 31]] as const) {
+    const { axis, slots, elapsed } = renderChart(month, end);
+    assert.equal(slots, days);
+    assert.equal(axis[0], '1');
+    assert.equal(axis.at(-1), String(days));
+    assert.equal(elapsed, Number(end.slice(8)));
+  }
+});
+
 test('year charts label all twelve months but only elapsed months have data and open details', () => {
   for (const end of ['2026-01-01', today, '2026-12-31']) {
-    const { range, rows } = getStatistics(bills, 'both', { mode: 'year' }, end, 4.7);
-    const html = renderToStaticMarkup(createElement(StatisticsChart, {
-      range, rows, mode: 'year', onSelect() {},
-    }));
-    const axis = [...html.matchAll(/<small>([^<]+)<\/small>/g)].map(match => match[1]);
+    const { axis, elapsed } = renderChart({ mode: 'year' }, end);
     assert.deepEqual(axis, Array.from({ length: 12 }, (_, i) => String(i + 1)));
-    const elapsed = Number(end.slice(5, 7));
-    assert.equal(html.match(/class="stats-bar"/g)?.length, elapsed);
-    assert.equal(html.match(/支出 ¥/g)?.length, elapsed);
+    assert.equal(elapsed, Number(end.slice(5, 7)));
   }
+});
+
+test('headings distinguish ongoing and completed periods and keep navigation on empty charts', () => {
+  function page(period: Period, expenses = bills) {
+    return renderToStaticMarkup(createElement(StatisticsPage, {
+      expenses, pending: false, today, rate: 4.7, owner: 'mine', period,
+      partner: null, onOwnerChange() {}, onPeriodChange() {},
+    }));
+  }
+  const current = page(month);
+  assert.match(current, /截至 3月15日/);
+  assert.match(current, /较上月同期/);
+  assert.match(current, /共 15 天/);
+  const past = page(stepPeriod(month, today, -1), [
+    ...bills, { id: 'jan', date: '2026-01-02', title: '晚餐', amount: 58 },
+  ]);
+  assert.match(past, /较上月<strong/);
+  assert.doesNotMatch(past, /截至|同期/);
+  const empty = page({ mode: 'week' }, []);
+  assert.match(empty, /这段时间暂无记录/);
+  assert.match(empty, /周日/);
+  assert.doesNotMatch(empty, /支出 ¥/);
+  assert.equal(renderChart({ mode: 'custom', start: '2026-03-11', end: today }, today).slots, 5);
 });
 
 test('only identical expense titles are combined, without guessing categories', () => {
