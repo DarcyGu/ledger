@@ -77,6 +77,9 @@
       }
 
       .daxi-splash-mark {
+        /* The iOS launch image spans the screen, but the web view starts below the status bar. */
+        position: relative;
+        bottom: max(0px, (var(--launch-height, 100%) - 100%) / 2);
         /* Balance the D's heavier left stroke. */
         margin-left: 4px;
       }
@@ -144,6 +147,12 @@ return g._w[u].apply(this,arguments)}),g("init",{env:{orgId:o,host:e,script:t}})
   </head>
   <body class="antialiased selection:bg-accent/30">
     <div id="app-splash">
+      <script>
+        if (navigator.standalone && Array.from(document.querySelectorAll('link[rel="apple-touch-startup-image"]'))
+          .some(link => matchMedia(link.media).matches)) {
+          document.getElementById('app-splash').style.setProperty('--launch-height', screen.height + 'px');
+        }
+      </script>
       <svg class="daxi-splash-mark" viewBox="0 0 84 84" width="96" height="96" role="img" aria-label="达西记账">
         <path fill="#55efb6" fill-rule="evenodd" d="M11 0H39C65 0 83 16.5 83 42S65 84 39 84H11Q1 84 1 74V10Q1 0 11 0ZM19 54.5Q19 62 26.5 62H40C56.5 62 63.5 52.5 63.5 32.5C63.5 22.5 62 21.5 47 31.5Q41.5 30.4 36 31C22.5 18 19 18 19 37Z"/>
         <g fill="#b5e5ff">
