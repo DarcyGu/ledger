@@ -25,7 +25,7 @@ export const OfflineIndicator: React.FC = () => {
     <ToastSlot>
       <div
         role="status"
-        className="order-first self-start px-3 py-1.5 rounded-xl bg-[#fbfbfa] border border-slate-200 text-slate-700 text-xs font-medium shadow-lg"
+        className="order-first self-start px-3 py-1.5 rounded-xl bg-raised border border-line text-secondary text-xs font-medium shadow-lg"
       >
         离线模式 · 数据保存在本地
       </div>

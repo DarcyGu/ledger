@@ -43,13 +43,13 @@ export function SwipeableSheet({
 
   return (
     <dialog ref={ref} aria-label={title}
-      className={`fixed inset-x-0 top-auto bottom-0 m-0 mx-auto w-full max-w-[480px] max-h-none overflow-visible border-0 bg-transparent p-0 text-slate-900 outline-none backdrop:bg-black/45 ${className}`}
+      className={`fixed inset-x-0 top-auto bottom-0 m-0 mx-auto w-full max-w-[480px] max-h-none overflow-visible border-0 bg-transparent p-0 text-ink outline-none backdrop:bg-scrim/45 ${className}`}
       onClick={e => { if (e.target === e.currentTarget) dismiss(); }}
       onCancel={e => { e.preventDefault(); dismiss(); }}>
       <motion.div style={{ y }} inert={overlayOpen}
         initial={reduced ? false : { y: 60, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.2, ease: 'easeOut' }}
-        className="relative rounded-t-3xl bg-[#fbfbfa] shadow-2xl">
+        className="relative rounded-t-3xl bg-surface shadow-2xl">
         <motion.div
           aria-hidden="true"
           className="absolute inset-x-0 top-0 z-10 h-14 cursor-grab touch-none select-none active:cursor-grabbing"
@@ -58,10 +58,10 @@ export function SwipeableSheet({
             if (info.offset.y > 60 || (info.offset.y > 10 && info.velocity.y > 450)) dismiss();
             else if (!closing.current) animate(y, 0, { duration: reduced ? 0 : 0.15 });
           }}>
-          <div className="mx-auto mt-2.5 h-1 w-9 rounded-full bg-slate-300" />
+          <div className="mx-auto mt-2.5 h-1 w-9 rounded-full bg-handle" />
         </motion.div>
         <button type="button" aria-label={closeLabel} onClick={dismiss}
-          className="absolute right-2.5 top-4 z-20 grid size-11 place-items-center text-slate-500 active:opacity-65">
+          className="absolute right-2.5 top-4 z-20 grid size-11 place-items-center text-muted active:opacity-65">
           <X size={20} />
         </button>
         {children}

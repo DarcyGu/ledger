@@ -88,9 +88,9 @@ export function ImageCropper({ src, ratio, crop, change, busy }: {
         </>}
       </div>
     </div>
-    <div className="text-xs text-slate-400 h-5">{editing && '拖动边框调整大小，拖动框内移动'}</div>
+    <div className="text-xs text-muted h-5">{editing && '拖动边框调整大小，拖动框内移动'}</div>
     <div className="flex justify-center gap-3 py-1">
-      <button type="button" disabled={busy} className="flex items-center gap-2 px-4 h-11 rounded-full bg-white/10 text-sm"
+      <button type="button" disabled={busy} className="flex items-center gap-2 px-4 h-11 rounded-full bg-ink/10 text-sm"
         onClick={() => {
           if (editing) change(undefined);
           else if (!crop) change({ left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 });
@@ -98,7 +98,7 @@ export function ImageCropper({ src, ratio, crop, change, busy }: {
         }}>
         {editing ? <><RotateCcw size={17} />恢复原图</> : <><Crop size={17} />{crop ? '调整裁剪' : '自由裁剪'}</>}
       </button>
-      {crop && <button type="button" disabled={busy} className="flex items-center gap-2 px-4 h-11 rounded-full bg-white/10 text-sm"
+      {crop && <button type="button" disabled={busy} className="flex items-center gap-2 px-4 h-11 rounded-full bg-ink/10 text-sm"
         onClick={() => editing ? setEditing(false) : change(undefined)}>
         {editing ? <><Check size={17} />完成裁剪</> : <><RotateCcw size={17} />恢复原图</>}
       </button>}

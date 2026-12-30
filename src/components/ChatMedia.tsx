@@ -192,8 +192,8 @@ export function MediaBubble({ msg, ui, retry }: {
     <div className="flex items-center gap-2 max-w-full">
       {msg.deliveryStatus === 'failed' && msg.operationId &&
         <button type="button" aria-label="重发附件" title={msg.sendError} onClick={() => retry?.(msg.operationId!)}
-          className="size-8 grid place-items-center shrink-0 text-white bg-rose-500 rounded-full"><RotateCw size={16} /></button>}
-      {msg.deliveryStatus === 'sending' && <span className="flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
+          className="size-8 grid place-items-center shrink-0 text-on-destructive bg-destructive rounded-full"><RotateCw size={16} /></button>}
+      {msg.deliveryStatus === 'sending' && <span className="flex items-center gap-1 text-[11px] text-muted tabular-nums">
         <Loader2 size={15} className="animate-spin" />{msg.uploadProgress ? msg.uploadProgress + '%' : null}
       </span>}
       <button ref={buttonRef} type="button" disabled={!!msg.deliveryStatus} {...hold}
@@ -204,8 +204,8 @@ export function MediaBubble({ msg, ui, retry }: {
         }}
         aria-label={voice ? (playing ? '暂停' : '播放') + media.seconds + '秒语音' : '查看' + mediaLabel[media.kind]}
         className={`select-none [-webkit-touch-callout:none] overflow-hidden max-w-full ${voice
-          ? 'min-h-11 px-3.5 flex items-center gap-2 rounded-2xl ' + (msg.isMine ? 'bg-emerald-500 text-white rounded-tr-sm flex-row-reverse' : 'bg-[#fbfbfa] text-slate-900 rounded-tl-sm')
-          : sticker ? 'rounded-lg' : 'rounded-2xl bg-white/5'}`}
+          ? 'min-h-11 px-3.5 flex items-center gap-2 rounded-2xl ' + (msg.isMine ? 'bg-action text-on-action rounded-tr-sm flex-row-reverse' : 'bg-surface text-ink rounded-tl-sm')
+          : sticker ? 'rounded-lg' : 'rounded-2xl bg-ink/5'}`}
         style={voice ? { width: Math.min(238, 108 + (media.seconds || 1) * 2.5) } : {
           width: Math.max(70, Math.min(sticker ? 115 : 210, ratio * (sticker ? 130 : 270))), aspectRatio: Math.min(3, Math.max(0.45, ratio)),
         }}>
@@ -214,15 +214,15 @@ export function MediaBubble({ msg, ui, retry }: {
           <span className="text-[15px] tabular-nums">{media.seconds}″</span>
           {playing && <span className="flex gap-0.5 items-center">{[6, 13, 9, 15].map(h =>
             <i key={h} className="w-0.5 bg-current rounded-full animate-pulse" style={{ height: h, animationDelay: h * 60 + 'ms' }} />)}</span>}
-        </> : bad ? <span className="text-xs text-slate-400">点按重试</span> :
+        </> : bad ? <span className="text-xs text-muted">点按重试</span> :
           src && <img src={src} draggable={false} onError={() => setImgError(true)} alt={mediaLabel[media.kind]}
             className={`size-full pointer-events-none ${sticker ? 'object-contain' : 'object-cover'}`} />}
       </button>
       {voice && !msg.isMine && ui.library && !ui.library.played.includes(media.id) &&
-        <span className="size-2 bg-rose-500 rounded-full" aria-label="未播放" />}
+        <span className="size-2 bg-notification rounded-full" aria-label="未播放" />}
     </div>
     {voice && (ui.busy === media.id || caption) &&
-      <div className="text-sm text-slate-100 bg-white/10 px-3 py-2 rounded-xl whitespace-pre-wrap break-words">
+      <div className="text-sm text-ink bg-ink/10 px-3 py-2 rounded-xl whitespace-pre-wrap break-words">
         {caption || '正在转文字…'}
       </div>}
   </>;
@@ -834,7 +834,7 @@ function PhotoViewer({ media, close, onError }: { media: ChatMedia; close: () =>
         className="flex-1 min-h-0 flex items-center justify-center overflow-hidden touch-none"
       >
         {bad ? (
-          <div className="text-slate-400 text-center">图片加载失败</div>
+          <div className="text-white/75 text-center">图片加载失败</div>
         ) : !displaySrc ? (
           <Loader2 className="size-7 text-white/70 animate-spin" />
         ) : (
@@ -862,24 +862,24 @@ function PhotoActionSheet({ action, ui, onQuote, close }: {
   const remove = type === 'remove', voice = media.kind === 'voice';
   const { save, saving } = usePhotoSaver(media, ui.showError);
   return (
-    <div className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" onClick={close}>
+    <div className="fixed inset-0 z-50 bg-scrim/45 flex items-end justify-center select-none [-webkit-user-select:none] [-webkit-touch-callout:none]" onClick={close}>
       <div role="dialog" aria-label="附件操作" onClick={e => e.stopPropagation()}
-        className="w-full max-w-lg p-3 pb-[max(env(safe-area-inset-bottom),14px)] text-[16px] text-white space-y-2">
-        <div className="rounded-2xl overflow-hidden bg-[#2b2b36] text-center divide-y divide-white/10">
+        className="w-full max-w-lg p-3 pb-[max(env(safe-area-inset-bottom),14px)] text-[16px] text-ink space-y-2">
+        <div className="rounded-2xl overflow-hidden bg-surface text-center divide-y divide-ink/10">
           {action.type === 'menu' && action.message && <button type="button" className="w-full py-4" onClick={() => {
             close();
             onQuote(action.message!);
           }}>引用</button>}
-          {voice && <p className="p-3 text-xs text-slate-400">转写结果仅你可见</p>}
-          {remove && <p className="p-3 text-xs text-slate-400">移除收藏后，聊天记录里的表情仍然保留。</p>}
-          <button type="button" className={`w-full py-4 ${remove ? 'text-rose-400' : ''}`} disabled={!!ui.busy}
+          {voice && <p className="p-3 text-xs text-muted">转写结果仅你可见</p>}
+          {remove && <p className="p-3 text-xs text-muted">移除收藏后，聊天记录里的表情仍然保留。</p>}
+          <button type="button" className={`w-full py-4 ${remove ? 'text-danger' : ''}`} disabled={!!ui.busy}
             onClick={() => void ui.perform(remove ? 'remove' : voice ? 'transcribe' : 'favorite', media)}>
             {remove ? '从表情中移除' : voice ? '转文字' : '添加到表情'}
           </button>
           {!voice && !remove && <button type="button" className="block w-full py-4 disabled:opacity-50" disabled={saving}
             onClick={() => void save()}>{saving ? '正在准备…' : '保存图片'}</button>}
         </div>
-        <button type="button" onClick={close} className="w-full py-4 rounded-2xl bg-[#2b2b36]">取消</button>
+        <button type="button" onClick={close} className="w-full py-4 rounded-2xl bg-surface">取消</button>
       </div>
     </div>
   );

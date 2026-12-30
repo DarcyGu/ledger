@@ -453,10 +453,10 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
             onClick={handleCloseClick}
-            className="absolute inset-0 bg-black/55 backdrop-blur-[2px] touch-none"
+            className="absolute inset-0 bg-scrim/55 backdrop-blur-[2px] touch-none"
           />
 
-          {/* Bottom Sheet / Modal (#1a1a22 Theme Gray) */}
+          {/* Bottom sheet */}
           <motion.div
             initial={{
               y: prefersReducedMotion ? 0 : '100%',
@@ -525,10 +525,10 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
               }
               e.preventDefault();
             }}
-            className="relative z-10 w-full sm:max-w-md bg-[#1a1a22] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94dvh] flex flex-col border border-white/10"
+            className="relative z-10 w-full sm:max-w-md bg-canvas rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[94dvh] flex flex-col border border-line"
           >
             {/* Header Bar */}
-            <div className="flex items-center justify-between px-3 py-2.5 bg-[#1a1a22] border-b border-white/10 shrink-0 touch-none">
+            <div className="flex items-center justify-between px-3 py-2.5 bg-canvas border-b border-line shrink-0 touch-none">
               <button
                 type="button"
                 data-header-action="true"
@@ -563,16 +563,16 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                   handleCloseClick();
                 }}
                 aria-label="关闭"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-slate-300 active:bg-white/10"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-secondary active:bg-ink/10"
               >
                 <X className="w-5 h-5" />
               </button>
 
               <div className="text-center min-w-0">
-                <h2 className="text-[15px] font-semibold text-[#fbfbfa] leading-tight">
+                <h2 className="text-[15px] font-semibold text-ink leading-tight">
                   {mode === 'edit' ? '编辑消费' : '记一笔'}
                 </h2>
-                <div className="text-[11px] text-slate-400 font-num mt-0.5">
+                <div className="text-[11px] text-muted font-num mt-0.5">
                   {formatChineseFullDate(dateKey, currentYear)} {getWeekdayLabel(dateKey)}
                 </div>
               </div>
@@ -612,7 +612,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     handleDeleteClick();
                   }}
                   aria-label="删除此笔消费"
-                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-rose-400 active:bg-rose-500/15"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-danger active:bg-danger/15"
                 >
                   <Trash2 className="w-4.5 h-4.5" />
                 </button>
@@ -621,7 +621,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
               )}
             </div>
 
-            {/* Entry Inputs (Directly on #1a1a22) + Save Action */}
+            {/* Entry inputs and save action */}
             <div className="px-4 sm:px-5 pt-4 pb-3 space-y-4 overflow-y-auto overscroll-contain touch-pan-y">
               <div className="space-y-3.5">
                 {/* Amount Row (Native <input inputMode="none"> + mobile/iOS-safe blinking caret overlay) */}
@@ -636,7 +636,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label
                       htmlFor="expense-editor-amount"
-                      className="text-xs font-medium text-slate-400 cursor-pointer"
+                      className="text-xs font-medium text-muted cursor-pointer"
                     >
                       金额
                     </label>
@@ -644,7 +644,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     {showCurrencySelector && (
                       <div
                         data-currency-action="true"
-                        className="inline-flex items-center p-0.5 rounded-lg bg-white/10"
+                        className="inline-flex items-center p-0.5 rounded-lg bg-ink/10"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -657,8 +657,8 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                           onClick={() => setCurrency('AUD')}
                           className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                             currency === 'AUD'
-                              ? 'bg-emerald-500 text-white shadow-2xs'
-                              : 'text-slate-300'
+                              ? 'bg-action text-on-action shadow-2xs'
+                              : 'text-secondary'
                           }`}
                         >
                           澳元
@@ -673,8 +673,8 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                           onClick={() => setCurrency('CNY')}
                           className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                             currency === 'CNY'
-                              ? 'bg-emerald-500 text-white shadow-2xs'
-                              : 'text-slate-300'
+                              ? 'bg-action text-on-action shadow-2xs'
+                              : 'text-secondary'
                           }`}
                         >
                           人民币
@@ -687,7 +687,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     <div className="flex items-baseline gap-1 min-w-0 flex-1">
                       <span
                         className={`font-num text-xl font-semibold shrink-0 select-none ${
-                          currency === 'AUD' ? 'text-emerald-400' : 'text-slate-400'
+                          currency === 'AUD' ? 'text-accent' : 'text-muted'
                         }`}
                       >
                         {currency === 'AUD' ? 'A$' : '¥'}
@@ -738,10 +738,10 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                           }}
                           placeholder="0.00"
                           aria-label="金额"
-                          className={`w-full min-w-0 bg-transparent font-num text-[32px] leading-none font-bold tracking-tight text-[#fbfbfa] placeholder:text-slate-500 focus:outline-none selection:bg-emerald-500/30 ${
+                          className={`w-full min-w-0 bg-transparent font-num text-[32px] leading-none font-bold tracking-tight text-ink placeholder:text-muted focus:outline-none selection:bg-accent/30 ${
                             activeField === 'amount' && (isIosTouch || !isAmountFocused)
                               ? 'caret-transparent'
-                              : 'caret-emerald-400'
+                              : 'caret-accent'
                           }`}
                         />
                         {activeField === 'amount' && (isIosTouch || !isAmountFocused) && (
@@ -758,7 +758,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                               </span>
                               <span
                                 key={`${caretIndex}-${amountStr.length}`}
-                                className="animate-caret-blink inline-block w-[2.5px] h-[30px] rounded-full bg-emerald-400 shrink-0"
+                                className="animate-caret-blink inline-block w-[2.5px] h-[30px] rounded-full bg-accent shrink-0"
                               />
                             </div>
                           </div>
@@ -767,14 +767,14 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     </div>
 
                     {currency === 'AUD' && (
-                      <span className="font-num text-xs font-medium text-emerald-400 shrink-0 select-none">
+                      <span className="font-num text-xs font-medium text-accent shrink-0 select-none">
                         ≈ ¥{cnyEquivalent.toFixed(2)}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="h-px bg-white/10" />
+                <div className="h-px bg-line" />
 
                 {/* Name / Message Row (Uses Native System Keyboard Only) */}
                 <div
@@ -793,7 +793,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                 >
                   <label
                     htmlFor="expense-editor-title"
-                    className="text-xs font-medium text-slate-400 shrink-0 w-9 cursor-pointer"
+                    className="text-xs font-medium text-muted shrink-0 w-9 cursor-pointer"
                   >
                     名称
                   </label>
@@ -826,7 +826,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                       }
                     }}
                     placeholder="输入消费名称..."
-                    className="flex-1 min-w-0 bg-transparent text-[16px] text-[#fbfbfa] placeholder:text-slate-500 caret-emerald-400 focus:outline-none"
+                    className="flex-1 min-w-0 bg-transparent text-[16px] text-ink placeholder:text-muted caret-accent focus:outline-none"
                   />
                   {title.length > 0 && (
                     <button
@@ -839,7 +839,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => setTitle('')}
                       aria-label="清空名称"
-                      className="w-6 h-6 rounded-full bg-white/12 text-slate-300 flex items-center justify-center shrink-0 active:bg-white/20"
+                      className="w-6 h-6 rounded-full bg-ink/10 text-secondary flex items-center justify-center shrink-0 active:bg-ink/20"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -882,7 +882,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                   }
                   handleSave();
                 }}
-                className="w-full min-h-[46px] rounded-2xl bg-emerald-500 text-white text-[15px] font-semibold shadow-sm active:opacity-85 disabled:opacity-40 transition-opacity"
+                className="w-full min-h-[46px] rounded-2xl bg-action text-on-action text-[15px] font-semibold shadow-sm active:opacity-85 disabled:bg-raised disabled:text-muted transition-colors"
               >
                 {mode === 'edit' ? '保存' : '记一笔'}
               </button>
@@ -897,7 +897,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                   holdFocusLock('amount');
                 }}
                 onMouseDown={(e) => e.preventDefault()}
-                className="bg-[#20202a] border-t border-white/10 rounded-t-2xl px-2.5 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3.5 shrink-0 touch-none select-none"
+                className="bg-surface border-t border-line rounded-t-2xl px-2.5 pt-2.5 pb-[var(--safe-bottom-compact)] sm:pb-3.5 shrink-0 touch-none select-none"
                 role="group"
                 aria-label="数字键盘"
               >
@@ -912,7 +912,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                       }}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleKeypadPress(digit)}
-                      className="h-[50px] sm:h-[52px] rounded-xl bg-[#2f2f3b] border border-white/[0.06] text-[#fbfbfa] shadow-xs flex items-center justify-center text-[22px] font-normal active:bg-[#3d3d4b] active:scale-[0.97] transition-all"
+                      className="h-[50px] sm:h-[52px] rounded-xl bg-raised border border-ink/5 text-ink shadow-xs flex items-center justify-center text-[22px] font-normal active:bg-pressed active:scale-[0.97] transition-all"
                     >
                       {digit}
                     </button>
@@ -928,7 +928,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('.')}
                     aria-label="小数点"
-                    className="h-[50px] sm:h-[52px] rounded-xl flex items-center justify-center text-[24px] font-semibold text-[#fbfbfa]/90 active:bg-white/10 active:scale-95 transition-all"
+                    className="h-[50px] sm:h-[52px] rounded-xl flex items-center justify-center text-[24px] font-semibold text-ink/90 active:bg-ink/10 active:scale-95 transition-all"
                   >
                     .
                   </button>
@@ -941,7 +941,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('0')}
-                    className="h-[50px] sm:h-[52px] rounded-xl bg-[#2f2f3b] border border-white/[0.06] text-[#fbfbfa] shadow-xs flex items-center justify-center text-[22px] font-normal active:bg-[#3d3d4b] active:scale-[0.97] transition-all"
+                    className="h-[50px] sm:h-[52px] rounded-xl bg-raised border border-ink/5 text-ink shadow-xs flex items-center justify-center text-[22px] font-normal active:bg-pressed active:scale-[0.97] transition-all"
                   >
                     0
                   </button>
@@ -955,7 +955,7 @@ export const ExpenseEditorModal: React.FC<ExpenseEditorModalProps> = ({
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => handleKeypadPress('backspace')}
                     aria-label="退格"
-                    className="h-[50px] sm:h-[52px] rounded-xl flex items-center justify-center text-[#fbfbfa]/90 active:bg-white/10 active:scale-95 transition-all"
+                    className="h-[50px] sm:h-[52px] rounded-xl flex items-center justify-center text-ink/90 active:bg-ink/10 active:scale-95 transition-all"
                   >
                     <Delete className="w-6 h-6" />
                   </button>

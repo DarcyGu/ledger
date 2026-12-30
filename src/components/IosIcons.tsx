@@ -13,8 +13,8 @@ export function InitialAvatar({ name }: { name: string }) {
   const initial = Array.from(name.trim())[0] || '';
   return (
     <svg width="32" height="32" viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r="20" fill="#1e473e" />
-      <text x="20" y="26.5" textAnchor="middle" fontSize="18" fontWeight="600" fill="#abefd7">
+      <circle cx="20" cy="20" r="20" fill="var(--color-accent)" fillOpacity=".18" />
+      <text x="20" y="26.5" textAnchor="middle" fontSize="18" fontWeight="600" fill="var(--color-accent)">
         {/[a-z]/.test(initial) ? initial.toUpperCase() : initial}
       </text>
     </svg>

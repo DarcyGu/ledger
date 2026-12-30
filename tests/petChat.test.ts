@@ -1330,7 +1330,7 @@ test('ChatModal renders sending indicator and red retry button for optimistic me
   assert.match(html, /aria-label="正在发送"/);
   assert.match(html, /失败消息/);
   assert.match(html, /aria-label="发送失败，点击重新发送"/);
-  assert.match(html, /bg-rose-500/);
+  assert.match(html, /bg-destructive/);
 
   // Optimistic messages must not move or swallow pet exit notices from confirmed messages.
   const notices = petExitNotices(msgs, baseTime + 120_000);

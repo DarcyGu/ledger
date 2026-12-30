@@ -109,7 +109,7 @@ export function VoiceRecorder({ send, error, onStart }: {
 
   const cancelling = phase === 'cancel';
   return <>
-    <button type="button" className="min-w-0 flex-1 min-h-11 select-none touch-none rounded-2xl text-[15px] font-semibold text-slate-900 bg-[#fbfbfa] active:bg-slate-300 [-webkit-touch-callout:none]"
+    <button type="button" className="min-w-0 flex-1 min-h-11 select-none touch-none rounded-2xl text-[15px] font-semibold text-ink bg-surface active:bg-pressed [-webkit-touch-callout:none]"
       onContextMenu={e => e.preventDefault()}
       onPointerDown={e => {
         if (!e.isPrimary || e.button !== 0) return;
@@ -134,8 +134,8 @@ export function VoiceRecorder({ send, error, onStart }: {
     </button>
     {phase !== 'idle' && createPortal(
       <div className="fixed inset-0 z-[80] pointer-events-none grid place-items-center bg-black/25 select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
-        <div role="status" className={`flex flex-col items-center gap-3 rounded-[28px] px-9 py-6 shadow-2xl text-white backdrop-blur-2xl ${cancelling ? 'bg-rose-600/95' : 'bg-[#24242f]/95'}`}>
-          {cancelling ? <Trash2 size={34} /> : <AudioLines className="text-emerald-300 animate-pulse" size={38} />}
+        <div role="status" className={`flex flex-col items-center gap-3 rounded-[28px] px-9 py-6 shadow-2xl backdrop-blur-2xl ${cancelling ? 'bg-destructive/95 text-on-destructive' : 'bg-surface/95 text-ink'}`}>
+          {cancelling ? <Trash2 size={34} /> : <AudioLines className="text-accent animate-pulse" size={38} />}
           <span className="text-2xl font-num tabular-nums">{seconds < 60 ? '0:' + String(seconds).padStart(2, '0') : '1:00'}</span>
           <span className="text-sm">{phase === 'request' ? '正在准备…' : cancelling ? '松开手指，取消发送' : seconds >= 50 ? '还剩 ' + (60 - seconds) + ' 秒' : '松开发送，上滑取消'}</span>
         </div>

@@ -9,7 +9,7 @@
     <meta property="og:description" content="以月历与列表为核心的极简个人记账应用，支持左右滑动切换月份、每日表格直接编辑与本地自动保存。" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#1a1a22" />
+    <meta name="theme-color" content="#17171e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -50,8 +50,8 @@
       html, body {
         margin: 0;
         padding: 0;
-        background-color: #1a1a22;
-        color: #fbfbfa;
+        background-color: var(--color-canvas, #17171e);
+        color: var(--color-ink, #fafafa);
       }
 
       #app-splash {
@@ -63,7 +63,7 @@
         align-items: center;
         justify-content: center;
         padding: 0;
-        background-color: #1a1a22;
+        background-color: var(--color-canvas, #17171e);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Noto Sans SC", sans-serif;
         opacity: 1;
         transition: opacity 220ms ease-out;
@@ -92,8 +92,8 @@
         width: 78px;
         height: 78px;
         border-radius: 22px;
-        background-color: #24242f;
-        border: 1px solid #38384a;
+        background-color: var(--color-surface, #25252e);
+        border: 1px solid var(--color-line, #393942);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -106,7 +106,7 @@
         width: 7px;
         height: 7px;
         border-radius: 9999px;
-        background-color: #10b981;
+        background-color: var(--color-action, #00bd88);
       }
 
       .daxi-splash-title {
@@ -114,7 +114,7 @@
         font-size: 20px;
         font-weight: 600;
         letter-spacing: 0.08em;
-        color: #fbfbfa;
+        color: inherit;
         line-height: 1.25;
       }
 
@@ -123,7 +123,7 @@
         font-size: 12px;
         font-weight: 500;
         letter-spacing: 0.14em;
-        color: #94a3b8;
+        color: var(--color-muted, #acacb6);
         line-height: 1.25;
       }
 
@@ -133,9 +133,9 @@
         display: none;
         padding: 9px 18px;
         border-radius: 9999px;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background-color: #2a2a36;
-        color: #fbfbfa;
+        border: 1px solid var(--color-line, #393942);
+        background-color: var(--color-surface, #25252e);
+        color: inherit;
         font-size: 12px;
         font-weight: 500;
         cursor: pointer;
@@ -175,7 +175,7 @@ return g._w[u].apply(this,arguments)}),g("init",{env:{orgId:o,host:e,script:t}})
 }(window,document,"fullstory.com","edge.fullstory.com/s/fs.js","FS","o-25MC1E-na1");
     </script>
   </head>
-  <body class="bg-[#1a1a22] text-[#fbfbfa] antialiased selection:bg-emerald-600 selection:text-white">
+  <body class="antialiased selection:bg-accent/30">
     <div id="app-splash" aria-label="达西记账">
       <div class="daxi-splash-lockup">
         <div class="daxi-splash-badge">
@@ -184,7 +184,7 @@ return g._w[u].apply(this,arguments)}),g("init",{env:{orgId:o,host:e,script:t}})
             <path
               d="M21 17L32 32L43 17M32 32V49M21 35.5H43M21 42.5H43"
               fill="none"
-              stroke="#fbfbfa"
+              stroke="currentColor"
               stroke-width="4.4"
               stroke-linecap="round"
               stroke-linejoin="round"
