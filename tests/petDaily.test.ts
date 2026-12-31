@@ -299,7 +299,8 @@ test('the cat has a separate name and portrait for both readers, unrelated sende
       isOpen: true, onClose() {}, messages, isLoading: false, myAvatar: null, partner: partner!, onSendMessage: async () => {},
     }));
     assert.match(html, /麻薯/);
-    assert.match(html, /href="\/assets\/siamese\/seal-point\.png"/);
+    assert.match(html, /<svg[^>]*aria-label="暹罗猫"/);
+    assert.doesNotMatch(html, /\/assets\/siamese\/seal-point\.png/);
     assert.doesNotMatch(html, /\/assets\/pet\/acc_/);
     assert.match(html, /本喵来啦/);
     assert.doesNotMatch(html, /预览日报/);
