@@ -105,6 +105,21 @@ export async function getPetReply(cfg: UpstashConfig, request: Request, query: U
   }, 200);
 }
 
+// Anchor the divider to the last committed row. Don't append a chat message,
+// change a read cursor or enqueue a push for a room control.
+const exitPetChat = authorizeRoom + `
+  if room == '' then return {'changed'} end
+  local tail = redis.call('LINDEX', KEYS[5], -1)
+  if not tail then return {'changed'} end
+  local id = cjson.decode(tail).id
+  local exits = KEYS[5] .. ':pet-exits'
+  if redis.call('ZSCORE', exits, id) then return {'already', id} end
+  if redis.call('GET', KEYS[6]) ~= ARGV[3] then return {'stale'} end
+  redis.call('ZADD', exits, redis.call('LLEN', KEYS[5]) - 1, id)
+  redis.call('DEL', KEYS[6], KEYS[7], KEYS[8], KEYS[9])
+  return {'ok', id}
+`;
+
 // The room session is extended by human messages only. The same Redis
 // transaction stores the message, optional expense, receipt and retry token.
 const send = authorizeRoom + queueChatPush + writeBills + `
@@ -694,19 +709,36 @@ export async function sendRoomMessage(cfg: UpstashConfig, ctx: EdgeRequestContex
   const expected = ctx.request.headers.get('x-ledger-user');
   if (!pid || pid === uid || (expected && expected !== uid) ||
       (body.partnerId !== undefined && body.partnerId !== pid)) return denied('unpaired');
+  const base = [sessionKey(lookup.tokenHash), userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid)];
+  const room = chatRoomKey(uid, pid);
+  if (body.action === 'exitPetChat') {
+    if (!Number.isSafeInteger(body.petUntil) || Number(body.petUntil) <= 0) {
+      return jsonResponse({ error: '自动回复状态无效' }, 400);
+    }
+    const [state, afterId] = await redisCmd<string[]>(cfg, 'EVAL', exitPetChat, 9, ...base,
+      room, room + ':active', room + ':pending', ...petQueueKeys(room).slice(0, 2), uid, pid, String(body.petUntil));
+    if (state === 'stale') return jsonResponse({ error: '自动回复状态已更新，请重试' }, 409);
+    if (state !== 'ok' && state !== 'already') return denied(state);
+    if (state === 'ok') {
+      const clientId = extractClientId(ctx.request);
+      runInBackground(ctx, async () => broadcastSupabaseEvents(ctx.env, {
+        topics: await getTopicsForUserAndPartner(uid, pid, ctx.env),
+        event: 'chat:pet-exit', actorId: uid, clientId, extraPayload: { partnerId: pid, afterId },
+      }));
+    }
+    return jsonResponse({ afterId }, 200);
+  }
   const media = body.media as { id: string; kind: MediaKind; letPetSee?: boolean } | undefined;
   if (media !== undefined && (!validMediaId(media?.id) || !['photo', 'sticker', 'voice'].includes(media.kind) || body.share)) {
     return jsonResponse({ error: '附件无效' }, 400);
   }
   const parsed = validateChatMessagePayload(body, new Set([uid, pid]), !!media);
   if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400);
-  const base = [sessionKey(lookup.tokenHash), userKeyById(uid), userKeyById(pid), petRoomKey(uid, pid)];
   const { quoteId, quotePosition } = body;
   if ((quoteId !== undefined && (typeof quoteId !== 'string' || !quoteId || quoteId.length > 256)) ||
       (quotePosition !== undefined && (typeof quotePosition !== 'number' || !Number.isSafeInteger(quotePosition) || quotePosition < 0))) {
     return jsonResponse({ error: '引用信息无效' }, 400);
   }
-  const room = chatRoomKey(uid, pid);
   const [status, name, partnerName, raw, source] = await redisCmd<string[]>(
     cfg, 'EVAL', readPair, 5, ...base, room, uid, pid, String(quoteId ?? ''), typeof quotePosition === 'number' ? quotePosition : '');
   if (status === 'missing_quote') return jsonResponse({ error: '找不到引用的消息' }, 400);

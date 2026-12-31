@@ -44,7 +44,10 @@ const readPage = authorizePair + `
   end
   local rows = {}
   if start < finish then rows = redis.call('LRANGE', KEYS[4], start, finish - 1) end
-  return {'ok', me.username, partner.username, seen, start, finish, total, previous, rows, me.nickname or '', partner.nickname or ''}
+  -- An exit after the already downloaded tail does not advance the cursor.
+  local first = ARGV[5] ~= '' and start - 1 or start
+  local exits = redis.call('ZRANGEBYSCORE', KEYS[4] .. ':pet-exits', first, finish - 1)
+  return {'ok', me.username, partner.username, seen, start, finish, total, previous, rows, me.nickname or '', partner.nickname or '', exits}
 `;
 
 function integer(value: string | null) {
@@ -75,8 +78,8 @@ export async function readChatPage(cfg: UpstashConfig, request: Request, query: 
   }
   const { before, after, readAt } = params;
   const room = chatRoomKey(uid, pid);
-  const [status, username, partnerName, lastReadAt, start, end, total, previous, rows, nickname, partnerNickname] =
-    await redisCmd<[string, string, string, number, number, number, number, string, string[], string, string]>(
+  const [status, username, partnerName, lastReadAt, start, end, total, previous, rows, nickname, partnerNickname, petExitIds] =
+    await redisCmd<[string, string, string, number, number, number, number, string, string[], string, string, string[]]>(
       cfg, 'EVAL', readPage, 5, sessionKey(lookup.tokenHash), userKeyById(uid), userKeyById(pid),
       room, chatReadKey(uid, pid), uid, pid, CHAT_PAGE_SIZE,
       before ?? '', after ?? '', readAt ?? '', readAt === undefined ? '' : new Date(readAt).toISOString(),
@@ -92,6 +95,6 @@ export async function readChatPage(cfg: UpstashConfig, request: Request, query: 
   };
   return jsonResponse({
     messages: decodeChatMessages(rows, { id: uid, username, nickname }, partner, start),
-    partner, page, lastReadAt, canPreviewDigest: canPreviewDaily(request, username, partnerName),
+    partner, page, lastReadAt, petExitIds, canPreviewDigest: canPreviewDaily(request, username, partnerName),
   }, 200);
 }

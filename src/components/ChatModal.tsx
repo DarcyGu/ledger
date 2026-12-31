@@ -37,6 +37,7 @@ interface ChatModalProps {
   onReadThrough?: (timestamp: number) => void;
   onPreviewDaily?: () => Promise<DailyPreview | null>;
   onSendMessage: (payload: ChatDraft) => void | Promise<void>;
+  onExitPetChat?: (until: number) => Promise<void>;
   onRetryMessage?: (operationId: string) => void | Promise<void>;
 }
 
@@ -203,8 +204,12 @@ export function petReplyStaggerMs(text = ''): number {
   return Math.min(1300, Math.max(650, 450 + len * 28));
 }
 
-const EXIT_PET_COMMAND = '退出自动回复';
 const PET_EXIT_NOTICE = '自动回复模式已退出';
+
+function affectsPetSession(message: ChatMessage) {
+  return !message.deliveryStatus && (message.petUntil === 0 ||
+    (!message.senderId.startsWith('pet:') && !isLedgerReceipt(message)));
+}
 
 function PetFace({ small = false }: { small?: boolean }) {
   return (
@@ -256,7 +261,7 @@ export function petExitNotices(messages: ChatMessage[], now: number) {
   for (const message of messages) {
     if (message.deliveryStatus) continue;
     if (deadline && Date.parse(message.createdAt) >= deadline) expire();
-    if (!message.senderId.startsWith('pet:') && !isLedgerReceipt(message)) {
+    if (affectsPetSession(message)) {
       deadline = message.petUntil ?? 0;
       if (message.petUntil === 0) notices.set(message.id, PET_EXIT_NOTICE);
     }
@@ -278,6 +283,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   onReadThrough, onLoadOlder, token,
   onPreviewDaily,
   onSendMessage,
+  onExitPetChat,
   onRetryMessage,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -362,10 +368,21 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const [caret, setCaret] = useState(0);
   const [picking, setPicking] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const lastHuman = [...messages].reverse().find(m => !m.deliveryStatus && !m.senderId.startsWith('pet:') && !isLedgerReceipt(m));
-  const until = lastHuman?.petUntil;
+  const lastSessionMessage = messages.findLast(affectsPetSession);
+  const until = lastSessionMessage?.petUntil;
   const active = !!petName && !!until && until > now;
-  const exiting = active && messages.some(m => m.isMine && m.deliveryStatus === 'sending' && m.text === EXIT_PET_COMMAND && !m.media);
+  const [exiting, setExiting] = useState(false);
+  const exitAutoReply = async () => {
+    if (!onExitPetChat || !active || exiting) return;
+    setExiting(true);
+    try {
+      await onExitPetChat(until);
+    } catch (err) {
+      media.showError(err instanceof Error ? err.message : '退出失败，请稍后重试');
+    } finally {
+      setExiting(false);
+    }
+  };
   const waitingUntil = pendingPet && !petFailed ? Date.parse(pendingPet.createdAt) + PET_REPLY_MS : 0;
   const typing = !!petName && (staggeringReply || (active && waitingUntil > now));
   const notices = React.useMemo(() => petExitNotices(messages, now), [messages, now]);
@@ -1428,22 +1445,18 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     handleScroll();
   }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
-  const sendText = (text: string, quoted?: ChatQuote) => {
-    const operationId = crypto.randomUUID?.() ?? 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
-    dismissUnread();
-    isNearBottomRef.current = true;
-    hasInitiallyScrolledRef.current = true;
-    void onSendMessage({ text, operationId, quote: quoted });
-  };
-
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const cleanText = draftText.trim();
     if (!cleanText) return;
 
-    sendText(cleanText, quote);
+    const operationId = crypto.randomUUID?.() ?? 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
     setDraftText('');
     setPicking(false);
+    dismissUnread();
+    isNearBottomRef.current = true;
+    hasInitiallyScrolledRef.current = true;
+    void onSendMessage({ text: cleanText, operationId, quote });
     setQuote(undefined);
     autoMention.current = '';
     // Keep focus within the user gesture. Delayed focus cannot reopen the iOS keyboard.
@@ -1705,7 +1718,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                         style={{ animationDelay: i * 180 + 'ms' }} />)}</span>
                   </div>
                 )}
-                {!typing && pendingPet && lastHuman?.id === pendingPet.id && active && (
+                {!typing && pendingPet && lastSessionMessage?.id === pendingPet.id && active && (
                   <div role="status" className="text-center text-xs text-muted">
                     {petName}暂时没能回复
                     {petFailReason === 'missing_key' ? '（未配置 AI 密钥）'
@@ -1796,11 +1809,11 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                   {bookingHint ?? (active && (
                     <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
                       <i className="size-1.5 rounded-full bg-accent" />自动回复中
-                      <button type="button" aria-label="退出自动回复" disabled={exiting}
-                        onPointerDown={e => e.preventDefault()} onClick={() => sendText(EXIT_PET_COMMAND)}
+                      {onExitPetChat && <button type="button" aria-label="退出自动回复" disabled={exiting}
+                        onPointerDown={e => e.preventDefault()} onClick={exitAutoReply}
                         className="-my-1 min-h-11 min-w-11 text-[13px] font-medium text-accent disabled:opacity-50">
                         退出
-                      </button>
+                      </button>}
                     </span>
                   ))}
                 </div>
