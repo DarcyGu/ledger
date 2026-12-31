@@ -5,7 +5,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
-import { MessageCircle } from 'lucide-react';
 import {
   TAB_CLIENT_ID,
   adoptPetApi,
@@ -40,7 +39,7 @@ import {
   type AuthResponse,
   type AuthUser,
 } from './api/client';
-import { AppHeader, type AppActivePage } from './components/AppHeader';
+import { AccountButton, AppNavigation, type AppActivePage } from './components/AppNavigation';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
 import type { ChatDraft } from './types/chatMedia';
 import { applyPetExits } from './types/chatHistory';
@@ -1722,6 +1721,15 @@ export default function App() {
   const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
   const closeChatPage = closeSubpage;
   const closePetPage = closeSubpage;
+  const accountButton = (
+    <AccountButton
+      verifying={verifying}
+      syncing={syncStatus === 'syncing'}
+      accountName={myName}
+      avatarUrl={authUser?.avatar}
+      onOpenSettings={() => setIsSettingsOpen(true)}
+    />
+  );
 
   return (
     <div
@@ -1730,38 +1738,10 @@ export default function App() {
           ? 'fixed inset-0 overflow-hidden'
           : isFullPage
             ? 'h-dvh overflow-hidden'
-            : isCloudMode && partner && activePage !== 'statistics'
-              ? 'min-h-screen pb-24'
-              : 'min-h-screen pb-[var(--safe-bottom)]'
+            : 'ledger-screen'
       }`}
     >
-      {!isFullPage && (
-        <AppHeader
-          activePage={activePage}
-          verifying={verifying}
-          ledgerPending={sessionPending}
-          syncing={syncStatus === 'syncing'}
-          accountName={myName}
-          showPetEntry={Boolean(isCloudMode && partner)}
-          hasPetReward={hasPetReward}
-          avatarUrl={authUser?.avatar ?? null}
-          onSelectPage={page => {
-            if (page === 'pet') {
-              if (activePage !== 'pet') openSubpage('pet');
-              return;
-            }
-            if (page === 'chat') {
-              if (activePage !== 'chat') openSubpage('chat');
-              return;
-            }
-            if (page === 'statistics' || activePage === 'statistics') window.scrollTo(0, 0);
-            if (page !== 'list') setListSearch(null);
-            setActivePage(page);
-          }}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-        />
-      )}
-
+      <div className="ios-status-tint" aria-hidden="true" />
       <main className={`flex-1 flex flex-col w-full ${isFullPage ? 'min-h-0' : ''}`}>
         {blocked && !isFullPage && (
           <button className="self-center py-2 text-sm text-accent" onClick={retryLedger}>
@@ -1816,6 +1796,7 @@ export default function App() {
           />
         ) : activePage === 'statistics' ? (
           <StatisticsPage
+            accountButton={accountButton}
             expenses={activeExpenses}
             pending={ledgerPending}
             today={todayKey}
@@ -1828,6 +1809,7 @@ export default function App() {
           />
         ) : (
           <MonthCalendar
+            accountButton={accountButton}
             ledgerPending={ledgerPending}
             year={activeYm.year}
             monthIndex={activeYm.monthIndex}
@@ -1883,6 +1865,25 @@ export default function App() {
         )}
       </main>
 
+      {!isFullPage && (
+        <AppNavigation
+          activePage={activePage}
+          ledgerPending={sessionPending}
+          paired={Boolean(isCloudMode && partner)}
+          hasPetReward={hasPetReward}
+          unreadChatCount={unreadChatCount}
+          onSelectPage={page => {
+            if (page === 'chat' || page === 'pet') {
+              openSubpage(page);
+              return;
+            }
+            window.scrollTo(0, 0);
+            if (page !== 'list') setListSearch(null);
+            setActivePage(page);
+          }}
+        />
+      )}
+
       <StreakModal
         isOpen={isStreakOpen}
         streak={partnerStreak}
@@ -1919,27 +1920,6 @@ export default function App() {
         onUnpairPartner={handleUnpairPartner}
         onLogout={handleLogout}
       />
-
-      {/* Floating Two-Person Chat Launcher (Apple Liquid Glass Gray) */}
-      {!isFullPage && activePage !== 'statistics' && isCloudMode && partner && (
-        <button
-          type="button"
-          onClick={openChatPage}
-          aria-label={
-            unreadChatCount > 0
-              ? `打开双人聊天，有 ${unreadChatCount} 条未读消息`
-              : '打开双人聊天'
-          }
-          className="fixed right-5 sm:right-8 bottom-[var(--safe-bottom)] z-30 w-14 h-14 rounded-full bg-raised/90 backdrop-blur-2xl backdrop-saturate-180 border border-ink/10 text-ink shadow-lg flex items-center justify-center active:scale-95 transition-transform"
-        >
-          <MessageCircle className="w-[26px] h-[26px]" />
-          {unreadChatCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-action text-on-action font-num text-[11px] font-bold flex items-center justify-center ring-2 ring-raised">
-              {unreadChatCount > 99 ? '99+' : unreadChatCount}
-            </span>
-          )}
-        </button>
-      )}
 
       {deletedUndo && (
         <BottomToast message={`${writes.deleting(deletedUndo.id) ? '正在删除' : '已删除'}「${deletedUndo.title || '未命名'}」`} onUndo={handleUndoDelete} />

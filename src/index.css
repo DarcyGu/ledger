@@ -1,4 +1,5 @@
 @import "./components/StatisticsPage.css";
+@import "./components/AppNavigation.css";
 @import "./components/SettingsDrawer.css";
 @import "./components/PetShop.css";
 @import "./components/PetRoom.css";
@@ -44,6 +45,24 @@
   input[type="number"] {
     -moz-appearance: textfield;
     appearance: textfield;
+  }
+}
+
+.ios-status-tint { display: none; }
+
+/* Keep one fixed colour across route changes. iOS samples the computed background
+   of boxes taller than 10px. Clipping to empty text leaves the scene untouched. */
+@supports (-webkit-touch-callout: none) and (-webkit-background-clip: text) {
+  .ios-status-tint {
+    display: block;
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 100;
+    height: 12px;
+    pointer-events: none;
+    background-color: var(--color-canvas);
+    -webkit-background-clip: text;
+    background-clip: text;
   }
 }
 

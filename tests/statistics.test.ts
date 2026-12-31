@@ -237,6 +237,23 @@ test('year charts label all twelve months but only elapsed months have data and 
   }
 });
 
+test('compact statistics keeps period, owner and account controls together while loading and after sync', () => {
+  for (const partner of [null, { id: 'b', username: '小满' }]) {
+    for (const pending of [true, false]) {
+      const html = renderToStaticMarkup(createElement(StatisticsPage, {
+        expenses: bills, pending, today, rate: 4.7, owner: 'mine', period: month, partner,
+        accountButton: createElement('button', null, '账号与设置'), onOwnerChange() {}, onPeriodChange() {},
+      }));
+      const [header, content] = html.split('</header>');
+      assert.doesNotMatch(header, />支出统计</);
+      assert.match(header, /aria-label="统计周期".*自定义.*账号与设置/);
+      assert.equal(header.includes('aria-label="统计对象"'), Boolean(partner));
+      assert.match(content, /上一时段.*选择时间段，2026年3月.*下一时段/);
+      assert.equal(content.includes('全部明细'), !pending);
+    }
+  }
+});
+
 test('headings distinguish ongoing and completed periods and keep navigation on empty charts', () => {
   function page(period: Period, expenses = bills) {
     return renderToStaticMarkup(createElement(StatisticsPage, {

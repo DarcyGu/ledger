@@ -42,6 +42,12 @@ function render(search: ListSearch | null, ledgerPending = false, displayMode: '
   }));
 }
 
+test('list keeps month controls beside search except when searching all months', () => {
+  assert.match(render(null), /<h1[^>]*>12月<\/h1>.*aria-label="搜索账单".*aria-label="上个月".*aria-label="下个月"/);
+  assert.match(render({ query: '咖啡', allMonths: false }), /搜索范围.*aria-label="上个月".*aria-label="下个月"/);
+  assert.doesNotMatch(render({ query: '咖啡', allMonths: true }), /aria-label="(上|下)个月"/);
+});
+
 test('search is list-only and totals include only matched rows, including across years', () => {
   assert.doesNotMatch(render(null, false, 'calendar'), /搜索账单/);
   assert.match(render(null), /搜索账单/);
@@ -53,7 +59,7 @@ test('search is list-only and totals include only matched rows, including across
   assert.match(all, /2 条结果/);
   assert.match(all, /¥66.15/);
   assert.match(all, /2025年4月18日/);
-  assert.doesNotMatch(all, /上个月|下个月/);
+  assert.match(all, /class="ledger-month" disabled=""/);
   assert.match(render({ query: '书', allMonths: true }), /未找到相关账单/);
   const pending = render({ query: '咖啡', allMonths: true }, true);
   assert.match(pending, /搜索中/);
@@ -61,9 +67,10 @@ test('search is list-only and totals include only matched rows, including across
 });
 
 test('both dates and entries open details, including no-spend dates', () => {
-  assert.equal(render(null).match(/aria-haspopup="dialog"/g)?.length, 4);
+  const detailCount = (html: string) => html.split('</header>')[1].match(/aria-haspopup="dialog"/g)?.length;
+  assert.equal(detailCount(render(null)), 4);
   const matches = render({ query: '咖啡', allMonths: false });
-  assert.equal(matches.match(/aria-haspopup="dialog"/g)?.length, 2);
+  assert.equal(detailCount(matches), 2);
   assert.match(matches, /¥21.15/);
 });
 
