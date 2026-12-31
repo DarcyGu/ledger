@@ -8,6 +8,7 @@ import {
 import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { ChatMessage } from '../src/types/expense';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
   ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop, computePreservedScrollTop,
@@ -172,7 +173,7 @@ test('mode ends at 10 minutes after the last human, persists as a divider, and h
   });
   const messages = [message('a', 0, 'u', PET_IDLE_MS), message('b', 5000, 'v', 605000), message('c', 9000, 'pet:u:v')];
   assert.equal(petExitNotices(messages, 604999).size, 0);
-  assert.match(petExitNotices(messages, 605000).get('c')!, /10 分钟/);
+  assert.equal(petExitNotices(messages, 605000).get('c'), '自动回复模式已退出');
   assert.equal(petExitNotices([...messages, message('d', 606000)], 606000).size, 1);
   assert.equal(petExitNotices([...messages, message('stop', 9999, 'u', 0)], 606000).size, 1);
 });
@@ -886,6 +887,27 @@ test('computeUnreadChatState accurately isolates first unread message and unread
   assert.deepEqual(result.unreadMessages.map(m => m.id), ['unread-1', 'unread-2', 'unread-3']);
 });
 
+test('ChatModal offers exit only during auto-reply and prevents a second exit while sending', () => {
+  const now = Date.now();
+  const human = {
+    id: 'm1', senderId: 'me', senderName: '我', isMine: true, text: '@麻薯',
+    createdAt: new Date(now).toISOString(), petUntil: now + PET_IDLE_MS,
+  };
+  const exit = { ...human, id: 'm2', text: '退出自动回复', petUntil: 0 };
+  const render = (messages: ChatMessage[]) => renderToStaticMarkup(createElement(ChatModal, {
+    isOpen: true, isLoading: false, messages, myAvatar: null, petName: '麻薯',
+    partner: { id: 'p', username: '小满' }, onClose: () => {}, onSendMessage: () => {},
+  }));
+  const active = render([human]);
+  assert.match(active, /自动回复中/);
+  assert.match(active, /aria-label="退出自动回复"/);
+  assert.doesNotMatch(active, /闲置|10 分钟/);
+  assert.match(render([human, { ...exit, deliveryStatus: 'sending' }]), /aria-label="退出自动回复"[^>]* disabled=/);
+  assert.doesNotMatch(render([human, { ...exit, deliveryStatus: 'failed' }]), /aria-label="退出自动回复"[^>]* disabled=/);
+  assert.doesNotMatch(render([human, exit]), /aria-label="退出自动回复"/);
+  assert.doesNotMatch(render([{ ...human, petUntil: now - 1 }]), /aria-label="退出自动回复"|10 分钟/);
+});
+
 test('ChatModal renders unread divider and correct unread count above first unread message', () => {
   const baseTime = 1700000000000;
   const msgs = [
@@ -1334,7 +1356,7 @@ test('ChatModal renders sending indicator and red retry button for optimistic me
 
   // Optimistic messages must not move or swallow pet exit notices from confirmed messages.
   const notices = petExitNotices(msgs, baseTime + 120_000);
-  assert.equal(notices.get('m1'), '已静默 10 分钟，自动回复模式已退出');
+  assert.equal(notices.get('m1'), '自动回复模式已退出');
   assert.equal(notices.has('tmp-op-sending'), false);
   assert.equal(notices.has('tmp-op-failed'), false);
 });
