@@ -281,6 +281,7 @@ export function unpairPartnerApi(
 
 export interface ChatMessagesResponse {
   messages: ChatMessage[];
+  petExitIds?: string[];
   page?: ChatCursor;
   partner: PartnerInfo;
   lastReadAt?: number;
@@ -354,6 +355,7 @@ export async function fetchChatMessagesApi(
       throw new Error('聊天记录已更新，请重试');
     }
     result.lastReadAt = Math.max(result.lastReadAt ?? 0, next.lastReadAt ?? 0);
+    if (next.petExitIds?.length) (result.petExitIds ??= []).push(...next.petExitIds);
     if (older) {
       result.messages.unshift(...next.messages);
       page.before = next.page.before;
@@ -375,6 +377,12 @@ export function fetchPetReplyApi(replyTo: string, partnerId: string, token?: str
 
 export function chatMediaApi<T>(data: Record<string, unknown>, token?: string | null) {
   return requestJson<T>('/api/chat/media', { method: 'POST', body: JSON.stringify(data) }, token);
+}
+
+export function exitPetChatApi(partnerId: string, petUntil: number, token?: string | null) {
+  return requestJson<{ afterId: string }>('/api/chat', {
+    method: 'POST', body: JSON.stringify({ action: 'exitPetChat', partnerId, petUntil }),
+  }, token);
 }
 
 export function sendChatMessageApi(

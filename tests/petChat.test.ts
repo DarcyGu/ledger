@@ -9,6 +9,7 @@ import { createInitialSharedPetState } from '../edge-functions/_lib/petConfig.ts
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatMessage } from '../src/types/expense';
+import { applyPetExits } from '../src/types/chatHistory';
 import { PetBatchCard } from '../src/components/LedgerShareCard.tsx';
 import {
   ChatModal, computeAnchoredScrollTop, computeManualDragScrollTop, computePreservedScrollTop,
@@ -887,24 +888,34 @@ test('computeUnreadChatState accurately isolates first unread message and unread
   assert.deepEqual(result.unreadMessages.map(m => m.id), ['unread-1', 'unread-2', 'unread-3']);
 });
 
-test('ChatModal offers exit only during auto-reply and prevents a second exit while sending', () => {
+test('ChatModal attaches a single exit notice to the last row without adding a bubble or unread', () => {
   const now = Date.now();
   const human = {
     id: 'm1', senderId: 'me', senderName: '我', isMine: true, text: '@麻薯',
     createdAt: new Date(now).toISOString(), petUntil: now + PET_IDLE_MS,
   };
-  const exit = { ...human, id: 'm2', text: '退出自动回复', petUntil: 0 };
+  const reply = {
+    id: 'm2', senderId: 'pet:me:p', senderName: '麻薯', isMine: false, text: '喵～',
+    createdAt: new Date(now + 1).toISOString(),
+  };
   const render = (messages: ChatMessage[]) => renderToStaticMarkup(createElement(ChatModal, {
     isOpen: true, isLoading: false, messages, myAvatar: null, petName: '麻薯',
-    partner: { id: 'p', username: '小满' }, onClose: () => {}, onSendMessage: () => {},
+    partner: { id: 'p', username: '小满' }, onClose: () => {}, onSendMessage: () => {}, onExitPetChat: async () => {},
   }));
   const active = render([human]);
   assert.match(active, /自动回复中/);
   assert.match(active, /aria-label="退出自动回复"/);
   assert.doesNotMatch(active, /闲置|10 分钟/);
-  assert.match(render([human, { ...exit, deliveryStatus: 'sending' }]), /aria-label="退出自动回复"[^>]* disabled=/);
-  assert.doesNotMatch(render([human, { ...exit, deliveryStatus: 'failed' }]), /aria-label="退出自动回复"[^>]* disabled=/);
-  assert.doesNotMatch(render([human, exit]), /aria-label="退出自动回复"/);
+  for (const rows of [[human], [human, reply], [human, { ...reply, senderId: 'ledger:me:p' }]]) {
+    const ended = applyPetExits(rows, new Set([rows.at(-1)!.id]));
+    assert.deepEqual(ended.map(m => m.text), rows.map(m => m.text));
+    assert.equal(computeUnreadChatState(ended, now - 1).unreadCount, computeUnreadChatState(rows, now - 1).unreadCount);
+    const html = render(ended);
+    assert.doesNotMatch(html, /退出自动回复|自动回复中/);
+    assert.equal(html.match(/自动回复模式已退出/g)?.length, 1);
+    assert.equal(petExitNotices(ended, now + PET_IDLE_MS).size, 1);
+    assert.match(render([...ended, { ...human, id: 'm3' }]), /aria-label="退出自动回复"/);
+  }
   assert.doesNotMatch(render([{ ...human, petUntil: now - 1 }]), /aria-label="退出自动回复"|10 分钟/);
 });
 

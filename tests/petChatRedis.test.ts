@@ -254,9 +254,14 @@ test('one room drains both senders in order, handles a dropped answer and never 
   const cancelling = Promise.withResolvers<void>();
   const drainCancelled = Promise.withResolvers<void>();
   const prompts: any[] = [];
+  const events: { event: string; topic: string; payload: { afterId: string } }[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     if (url === env.UPSTASH_REDIS_REST_URL) return Response.json({ result: db(...body) });
+    if (url === 'https://realtime.invalid/realtime/v1/api/broadcast') {
+      events.push(...body.messages);
+      return Response.json({});
+    }
     if (!url.startsWith('https://generativelanguage.googleapis.com/')) throw Error('Unexpected fetch');
     const prompt = JSON.parse(body.contents[0].parts[0].text);
     prompts.push(prompt);
@@ -343,7 +348,35 @@ test('one room drains both senders in order, handles a dropped answer and never 
   const cancelled = await post(mom, '以后叫我草莓');
   await cancelling.promise;
   const queued = await post(dad, '以后叫我咖啡');
-  await post(dad, '退出自动回复');
+  const exit = async (from: string, petUntil: number, status = 200) => {
+    const request = new Request('https://test.invalid/api/chat', {
+      method: 'POST', headers: { cookie: cookies.get(from)!, 'x-requested-with': 'fetch' },
+      body: JSON.stringify({ action: 'exitPetChat', partnerId: from === dad ? mom : dad, petUntil }),
+    });
+    const broadcasts: Promise<unknown>[] = [];
+    const response = await onRequestPost({
+      env: { ...env, SUPABASE_URL: 'https://realtime.invalid', SUPABASE_ANON_KEY: 'mock' },
+      request, waitUntil: job => broadcasts.push(job),
+    });
+    await Promise.all(broadcasts);
+    assert.equal(response.status, status);
+    return response.json();
+  };
+  const beforeExit = rows();
+  const exits = await Promise.all([exit(dad, queued.message.petUntil), exit(mom, queued.message.petUntil)]);
+  assert.deepEqual(exits, [{ afterId: queued.message.id }, { afterId: queued.message.id }]);
+  assert.equal(new Set(events.map(event => event.topic)).size, 2);
+  assert.deepEqual(events.map(event => event.event), ['chat:pet-exit', 'chat:pet-exit']);
+  assert.ok(events.every(event => event.payload.afterId === queued.message.id));
+  assert.deepEqual(rows(), beforeExit);
+  assert.equal(db('ZCARD', room + ':pet-exits'), 1);
+  const catchUp = await onRequestGet({ env, request: new Request(
+    'https://test.invalid/api/chat?partnerId=' + dad + '&after=' + beforeExit.length,
+    { headers: { cookie: cookies.get(mom)! } },
+  ) });
+  const page = await catchUp.json();
+  assert.deepEqual(page.messages, []);
+  assert.deepEqual(page.petExitIds, [queued.message.id]);
   drainCancelled.resolve();
   await Promise.all(jobs);
   assert.equal((await poll(cancelled.message.id)).state, 'stale');
@@ -361,6 +394,8 @@ test('one room drains both senders in order, handles a dropped answer and never 
   const op = crypto.randomUUID();
   const quoted = await post(mom, '就这个', op, replies[2]);
   assert.equal(quoted.message.petPending, true);
+  await exit(dad, queued.message.petUntil, 409);
+  assert.equal(Number(db('GET', room + ':active')), quoted.message.petUntil);
   assert.equal(quoted.message.quote.text, '三');
   assert.equal(quoted.message.replyTo, undefined);
   await Promise.all(jobs);

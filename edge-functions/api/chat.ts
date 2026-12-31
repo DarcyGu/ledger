@@ -58,10 +58,12 @@ export async function onRequestPost(context: EdgeRequestContext): Promise<Respon
   }
 
   if (!body || typeof body !== 'object') return jsonResponse({ error: '消息格式无效' }, 400);
+  const payload = body as Record<string, unknown>;
   try {
-    return await sendRoomMessage(cfg, context, body as Record<string, unknown>);
+    return await sendRoomMessage(cfg, context, payload);
   } catch {
-    console.error('[Edge Chat POST] Failed to save message');
-    return jsonResponse({ error: '发送消息失败，请稍后重试' }, 500);
+    console.error('[Edge Chat POST] Request failed');
+    const error = payload.action === 'exitPetChat' ? '退出自动回复失败，请稍后重试' : '发送消息失败，请稍后重试';
+    return jsonResponse({ error }, 500);
   }
 }
