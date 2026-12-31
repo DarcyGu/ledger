@@ -1,11 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'motion/react';
-import { ChevronLeft, ChevronRight, CircleX, Search } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, CircleX, Search } from 'lucide-react';
 import type { Expense, OwnerFilter } from '../types/expense';
 import { getExpenseCnyAmount } from '../utils/currency';
 import { searchExpenses, type ListSearch } from '../utils/expenseSearch';
 import { StatisticsSegment } from './StatisticsSegment';
+import { StatisticsSheet } from './StatisticsSheet';
 import { isNoSpendExpense, type PartnerStreak } from '../utils/streak';
 import { MiniSparkIcon } from './IosIcons';
 import {
@@ -23,6 +24,7 @@ import {
 export type CalendarDisplayMode = 'calendar' | 'list';
 
 interface MonthCalendarProps {
+  accountButton?: React.ReactNode;
   year: number;
   monthIndex: number;
   direction: number;
@@ -79,7 +81,42 @@ function getMonthHeatmap(groups: { dateKey: string; total: number }[], todayKey:
   return colors;
 }
 
+function MonthPicker({ year, monthIndex, todayKey, onChangeMonth, onClose }: Pick<MonthCalendarProps,
+  'year' | 'monthIndex' | 'todayKey' | 'onChangeMonth'> & { onClose: () => void }) {
+  const [viewYear, setViewYear] = useState(year);
+  const choose = (y: number, m: number) => {
+    const delta = (y - year) * 12 + m - monthIndex;
+    if (delta) onChangeMonth(delta);
+    onClose();
+  };
+  return (
+    <StatisticsSheet title="选择月份" onClose={onClose}>
+      <div className="flex items-center justify-center gap-5 mb-2">
+        <button type="button" className="grid size-11 place-items-center text-secondary disabled:opacity-30"
+          disabled={viewYear <= 1000} aria-label="上一年" onClick={() => setViewYear(viewYear - 1)}>
+          <ChevronLeft size={19} />
+        </button>
+        <strong className="tabular-nums" aria-live="polite">{viewYear}年</strong>
+        <button type="button" className="grid size-11 place-items-center text-secondary disabled:opacity-30"
+          disabled={viewYear >= 9999} aria-label="下一年" onClick={() => setViewYear(viewYear + 1)}>
+          <ChevronRight size={19} />
+        </button>
+      </div>
+      <div className="grid grid-cols-4 gap-2">
+        {Array.from({ length: 12 }, (_, i) => (
+          <button key={i} type="button" aria-pressed={year === viewYear && monthIndex === i}
+            className="h-12 rounded-2xl bg-raised text-sm font-medium aria-pressed:bg-action aria-pressed:text-on-action"
+            onClick={() => choose(viewYear, i)}>{i + 1}月</button>
+        ))}
+      </div>
+      <button className="mt-2 w-full min-h-11 text-sm font-semibold text-accent" type="button"
+        onClick={() => choose(Number(todayKey.slice(0, 4)), Number(todayKey.slice(5, 7)) - 1)}>回到本月</button>
+    </StatisticsSheet>
+  );
+}
+
 export const MonthCalendar: React.FC<MonthCalendarProps> = ({
+  accountButton,
   year,
   monthIndex,
   direction,
@@ -106,6 +143,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   const searchField = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
   const [dayLimit, setDayLimit] = useState(RESULT_DAYS);
+  const [choosingMonth, setChoosingMonth] = useState(false);
   const weekdayHeaders = useMemo(() => getWeekdayHeaders(), []);
   const currentYear = Number(todayKey.slice(0, 4));
 
@@ -127,6 +165,12 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
     setDayLimit(RESULT_DAYS);
     onSearchChange(next);
     if (window.scrollY > 0) window.scrollTo(0, 0);
+  }
+
+  function stepMonth(delta: -1 | 1) {
+    // The list toolbar stays visible even when the first days are offscreen.
+    if (displayMode === 'list' && window.scrollY > 0) window.scrollTo(0, 0);
+    onChangeMonth(delta);
   }
 
   function toggleSearch(open: boolean) {
@@ -193,7 +237,8 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
   const monthKey = `${year}-${monthIndex}`;
   const monthLabel = formatChineseMonth(year, monthIndex, currentYear);
   const totalLabel = query ? (ledgerPending ? '搜索中…' : `${results.length} 条结果`)
-    : awaitingQuery ? '全部月份' : monthLabel;
+    : awaitingQuery ? '全部月份' : year === currentYear ? monthLabel + '支出' : monthLabel;
+  const amount = ledgerPending || awaitingQuery ? '—' : formatCurrencyExact(monthTotal);
   const groups = allMonths ? monthDayGroups.slice(0, dayLimit) : monthDayGroups;
 
   const handleDragStart = () => {
@@ -250,82 +295,45 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
       aria-busy={ledgerPending}
       className="w-full flex-1 flex flex-col"
     >
-      {/* Main Content Canvas */}
-      <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-0.5 pb-6 space-y-2.5 sm:space-y-3.5">
-        {/* Monthly Overview + Two-Person Switcher + Streak Spark */}
-        <div className="flex min-h-[37px] sm:min-h-[44px] items-center justify-between gap-2 px-0.5">
-          {partnerName && onChangeOwnerFilter ? (
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                role="tablist"
-                aria-label="账单归属"
-                className="flex items-center gap-3 min-w-0"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={ownerFilter === 'mine'}
-                  onClick={() => onChangeOwnerFilter('mine')}
-                  className={`min-h-[36px] px-1 text-sm whitespace-nowrap shrink-0 transition-colors active:opacity-70 ${
-                    ownerFilter === 'mine'
-                      ? 'text-accent font-semibold'
-                      : 'text-muted font-medium'
-                  }`}
-                >
-                  我的
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={ownerFilter === 'partner'}
-                  onClick={() => onChangeOwnerFilter('partner')}
-                  className={`min-h-[36px] px-1 text-sm truncate transition-colors active:opacity-70 ${
-                    ownerFilter === 'partner'
-                      ? 'text-accent font-semibold'
-                      : 'text-muted font-medium'
-                  }`}
-                >
-                  {partnerName}
-                </button>
-              </div>
-
+      <div className="max-w-5xl mx-auto w-full px-3.5 sm:px-6">
+        <header className="ledger-heading">
+          <button type="button" className="ledger-month"
+            disabled={allMonths} aria-haspopup={allMonths ? undefined : 'dialog'}
+            aria-expanded={allMonths ? undefined : choosingMonth}
+            onClick={() => setChoosingMonth(true)}
+            onKeyDown={event => {
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault();
+                onChangeMonth(event.key === 'ArrowLeft' ? -1 : 1);
+              }
+            }}>
+            <span className="inline-flex items-center gap-1 font-medium text-muted">
+              {totalLabel}
+              {!allMonths && <ChevronDown aria-hidden size={14} />}
+            </span>
+            <strong className="ledger-amount" style={{ '--characters': amount.length } as React.CSSProperties}
+              aria-live={search ? 'polite' : 'off'}>
+              {amount}
+            </strong>
+          </button>
+          {partnerName && onChangeOwnerFilter && (
+            <>
+              <StatisticsSegment label="账单归属" value={ownerFilter} onChange={onChangeOwnerFilter}
+                options={[['mine', '我的'], ['partner', partnerName]]} />
               {partnerStreak && partnerStreak.days > 0 && (
-                <button
-                  type="button"
-                  onClick={onOpenStreak}
+                <button type="button" onClick={onOpenStreak}
                   aria-label={`双人连续记录 ${partnerStreak.days} 天`}
-                  className={`min-h-[36px] inline-flex items-center gap-1 px-1 text-xs font-num font-semibold active:opacity-70 transition-opacity shrink-0 ${
-                    partnerStreak.status === 'active'
-                      ? 'text-warning'
-                      : 'text-muted'
-                  }`}
-                >
-                  <MiniSparkIcon
-                    lit={partnerStreak.status === 'active'}
-                    className="w-4 h-4 shrink-0"
-                  />
-                  <span>{partnerStreak.days}</span>
+                  className={`min-h-11 inline-flex items-center justify-center gap-0.5 text-[13px] tabular-nums font-semibold shrink-0 ${partnerStreak.status === 'active' ? 'text-warning' : 'text-muted'}`}>
+                  <MiniSparkIcon lit={partnerStreak.status === 'active'} className="size-[18px]" />
+                  {partnerStreak.days}
                 </button>
               )}
-            </div>
-          ) : (
-            <div className="text-xs font-medium text-muted">
-              {query || awaitingQuery ? totalLabel : monthLabel + '支出'}
-            </div>
+            </>
           )}
-
-          <div className="text-right shrink-0 max-w-[50%]" aria-live={search ? 'polite' : 'off'}>
-            {partnerName && (
-              <div className="flex justify-end gap-1 text-[11px] text-muted leading-tight">
-                <span className="truncate">{ownerFilter === 'partner' ? partnerName : '我的'}</span>
-                <span className="shrink-0">· {totalLabel}</span>
-              </div>
-            )}
-            <div className="font-num text-lg sm:text-2xl font-bold tracking-tight text-ink leading-tight">
-              {ledgerPending || awaitingQuery ? '—' : formatCurrencyExact(monthTotal)}
-            </div>
-          </div>
-        </div>
+          {accountButton}
+        </header>
+        {choosingMonth && <MonthPicker year={year} monthIndex={monthIndex} todayKey={todayKey}
+          onChangeMonth={onChangeMonth} onClose={() => setChoosingMonth(false)} />}
 
         {/* Responsive Card Layout: Stacked Half-Height Calendar + Detail Card on Mobile, 2-Column on Desktop */}
         <div
@@ -336,14 +344,14 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
           {/* Calendar or monthly list */}
           <div className={showDetailCard ? 'lg:col-span-7' : 'w-full'}>
             <div className={`bg-surface rounded-3xl shadow-sm ${displayMode === 'list' ? 'overflow-clip' : 'overflow-hidden'}`}>
-              <div className={`px-4 sm:px-5 pt-3 pb-1 ${displayMode === 'list' ? 'sticky z-10 top-[calc(env(safe-area-inset-top)+3rem)] sm:top-[calc(env(safe-area-inset-top)+3.25rem)] bg-surface' : ''}`}>
+              <div className={`px-4 sm:px-5 pt-3 pb-1.5 ${displayMode === 'list' ? 'sticky z-10 top-[env(safe-area-inset-top)] bg-surface' : ''}`}>
                 {search && (
                   <div role="search" className="flex items-center gap-3 pb-2">
                     <div className="flex items-center min-w-0 flex-1 rounded-xl bg-raised pl-3 text-muted">
                       <Search aria-hidden size={17} className="shrink-0" />
                       <input ref={searchField} type="search" enterKeyHint="search" autoComplete="off"
                         aria-label="搜索账单" placeholder="搜索名称或金额" value={search.query}
-                        className="min-w-0 flex-1 h-10 px-2 text-base text-ink placeholder:text-muted caret-accent outline-none appearance-none [&::-webkit-search-cancel-button]:hidden"
+                        className="min-w-0 flex-1 h-11 px-2 text-base text-ink placeholder:text-muted caret-accent outline-none appearance-none [&::-webkit-search-cancel-button]:hidden"
                         onChange={e => updateSearch({ ...search, query: e.target.value })}
                         onKeyDown={e => {
                           if (e.nativeEvent.isComposing) return;
@@ -370,34 +378,23 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
                         onChange={value => updateSearch({ ...search, allMonths: value })} />
                     </div>
                   ) : (
-                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-ink whitespace-nowrap">
-                      {monthLabel}
-                    </h1>
+                    <h1 className="text-base sm:text-lg font-bold tracking-tight text-ink">{monthLabel}</h1>
                   )}
                   {!allMonths && (
                     <div className="flex items-center gap-0.5 shrink-0">
                       {displayMode === 'list' && !search && (
-                        <button ref={searchButton} type="button" aria-label="搜索账单" title="搜索账单"
-                          className="size-9 grid place-items-center rounded-full text-muted active:bg-raised mr-1"
-                          onClick={() => toggleSearch(true)}>
-                          <Search size={18} />
+                        <button ref={searchButton} type="button" aria-label="搜索账单" onClick={() => toggleSearch(true)}
+                          className="mr-1 size-9 grid place-items-center rounded-full text-muted active:bg-raised">
+                          <Search aria-hidden size={18} />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onChangeMonth(-1)}
-                        aria-label="上个月"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-muted active:bg-raised active:text-ink transition-colors"
-                      >
-                        <ChevronLeft className="w-4.5 h-4.5" />
+                      <button type="button" aria-label="上个月" onClick={() => stepMonth(-1)}
+                        className="size-9 grid place-items-center rounded-full text-muted active:bg-raised active:text-ink transition-colors">
+                        <ChevronLeft size={18} />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onChangeMonth(1)}
-                        aria-label="下个月"
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-muted active:bg-raised active:text-ink transition-colors"
-                      >
-                        <ChevronRight className="w-4.5 h-4.5" />
+                      <button type="button" aria-label="下个月" onClick={() => stepMonth(1)}
+                        className="size-9 grid place-items-center rounded-full text-muted active:bg-raised active:text-ink transition-colors">
+                        <ChevronRight size={18} />
                       </button>
                     </div>
                   )}
@@ -405,7 +402,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
               </div>
 
               {displayMode === 'calendar' ? (
-                <div className="px-2.5 sm:px-4 pb-2.5 pt-0.5">
+                <div className="px-2.5 sm:px-4 pb-2.5">
                   {/* Weekday Strip */}
                   <div className="grid grid-cols-7 mb-0.5">
                     {weekdayHeaders.map((wd) => (
@@ -620,7 +617,7 @@ export const MonthCalendar: React.FC<MonthCalendarProps> = ({
 
           {/* Card 2: Selected Day Detail Card (Shown in Calendar Mode Only) */}
           {showDetailCard && (
-            <div className="lg:col-span-5 lg:sticky lg:top-16">{detailPanel}</div>
+            <div className="lg:col-span-5 lg:sticky lg:top-3 lg:has-[.fixed]:z-40">{detailPanel}</div>
           )}
           {displayMode === 'list' && detailPanel}
         </div>
