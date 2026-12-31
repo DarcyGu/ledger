@@ -11,6 +11,7 @@ import {
   adoptPetApi,
   claimYesterdayCoinsApi,
   createPairCodeApi,
+  exitPetChatApi,
   feedPetApi,
   petTasksApi,
   fetchAudCnyRateApi,
@@ -42,6 +43,7 @@ import {
 import { AppHeader, type AppActivePage } from './components/AppHeader';
 import { BottomToast, ToastSlot, useToast } from './components/BottomToast';
 import type { ChatDraft } from './types/chatMedia';
+import { applyPetExits } from './types/chatHistory';
 import { setChatImageCacheAccount } from './utils/chatImageCache';
 import { uploadAttachment } from './utils/chatMedia';
 import { ChatModal, computeUnreadChatState, petReplyStaggerMs } from './components/ChatModal';
@@ -241,7 +243,12 @@ export default function App() {
   const [statsOwner, setStatsOwner] = useState<StatisticsOwner>('mine');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isStreakOpen, setIsStreakOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [receivedChatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [petExitIds, setPetExitIds] = useState<Set<string>>(() => new Set());
+  const chatMessages = useMemo(() => applyPetExits(receivedChatMessages, petExitIds), [receivedChatMessages, petExitIds]);
+  const addPetExits = useCallback((ids: string[]) => {
+    setPetExitIds(prev => ids.every(id => prev.has(id)) ? prev : new Set([...prev, ...ids]));
+  }, []);
   const [outgoingChatMessages, setOutgoingChatMessages] = useState<ChatMessage[]>([]);
   const [staggeringPetReply, setStaggeringPetReply] = useState(false);
   const [canPreviewDigest, setCanPreviewDigest] = useState(false);
@@ -739,8 +746,9 @@ export default function App() {
     }
     const incoming = res.messages.filter(m => !staggerHoldRef.current.has(m.id));
     if (incoming.length) setChatMessages(prev => mergeChatMessages(prev, incoming));
+    if (res.petExitIds?.length) addPetExits(res.petExitIds);
     applyServerReadAt(res.lastReadAt);
-  }, [applyServerReadAt]);
+  }, [addPetExits, applyServerReadAt]);
 
   const refreshChat = useCallback(async () => {
     const cursor = chatHistory.current;
@@ -759,8 +767,30 @@ export default function App() {
     }
   }, [fetchChat]);
 
+  const acceptPetExit = useCallback((afterId: string) => {
+    const known = staggerHoldRef.current.has(afterId) || chatMessagesRef.current.some(m => m.id === afterId);
+    flushStaggerQueue();
+    addPetExits([afterId]);
+    if (!known) void refreshChat().catch(() => {});
+  }, [addPetExits, flushStaggerQueue, refreshChat]);
+
+  const handleExitPetChat = useCallback(async (until: number) => {
+    const pid = partnerRef.current?.id;
+    if (!pid) return;
+    const cursor = chatHistory.current;
+    try {
+      const { afterId } = await exitPetChatApi(pid, until, authTokenRef.current);
+      if (cursor === chatHistory.current) acceptPetExit(afterId);
+    } catch (err) {
+      if (cursor !== chatHistory.current) return;
+      if (err instanceof ApiError && err.status === 409) void refreshChat().catch(() => {});
+      throw err;
+    }
+  }, [acceptPetExit, refreshChat]);
+
   useEffect(() => {
     chatHistory.current = {};
+    setPetExitIds(new Set());
     setHasOlderChat(false);
     setChatMessages([]);
     lastSyncedReadAtRef.current = 0;
@@ -1054,6 +1084,13 @@ export default function App() {
               });
             }
           })
+          .on('broadcast', { event: 'chat:pet-exit' }, (msg) => {
+            const data = msg?.payload;
+            const me = authUserRef.current?.id, partner = partnerRef.current?.id;
+            if (!me || !partner || data?.clientId === TAB_CLIENT_ID || typeof data?.afterId !== 'string') return;
+            if ((data.actorId === me && data.partnerId === partner) ||
+                (data.actorId === partner && data.partnerId === me)) acceptPetExit(data.afterId);
+          })
           .on('broadcast', { event: 'chat:read' }, (msg) => {
             const payload = msg?.payload as
               | {
@@ -1116,6 +1153,7 @@ export default function App() {
       }
     };
   }, [
+    acceptPetExit,
     applyServerReadAt,
     authToken,
     authUser?.id,
@@ -1773,6 +1811,7 @@ export default function App() {
             partner={partner}
             onPreviewDaily={canPreviewDigest ? () => previewDailyApi(authToken) : undefined}
             onSendMessage={handleSendChatMessageOptimistic}
+            onExitPetChat={handleExitPetChat}
             onRetryMessage={handleRetryChatMessage}
           />
         ) : activePage === 'statistics' ? (

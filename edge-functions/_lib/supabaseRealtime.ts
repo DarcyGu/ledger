@@ -5,6 +5,7 @@ export type RealtimeBroadcastEvent =
   | 'profile:changed'
   | 'pair:changed'
   | 'chat:message'
+  | 'chat:pet-exit'
   | 'chat:read'
   | 'pet:changed';
 
