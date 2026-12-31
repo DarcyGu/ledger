@@ -203,13 +203,29 @@ export function petReplyStaggerMs(text = ''): number {
   return Math.min(1300, Math.max(650, 450 + len * 28));
 }
 
+const EXIT_PET_COMMAND = '退出自动回复';
+const PET_EXIT_NOTICE = '自动回复模式已退出';
+
 function PetFace({ small = false }: { small?: boolean }) {
   return (
-    <svg role="img" aria-label="暹罗猫" viewBox="2 -48 486 486"
-      className={`shrink-0 rounded-full bg-[#fff0dd] overflow-hidden ${small ? 'size-6' : 'size-8 mt-0.5'}`}>
-      <image href="/assets/siamese/seal-point.png" width="512" height="768" />
+    <svg role="img" aria-label="暹罗猫" viewBox="2 4 78 78"
+      className={`shrink-0 ${small ? 'size-6' : 'size-8 mt-0.5'}`}>
+      <circle cx="41" cy="43" r="39" fill="#55efb6" />
+      <path d="M19 54.5Q19 62 26.5 62H40C56.5 62 63.5 52.5 63.5 32.5C63.5 22.5 62 21.5 47 31.5Q41.5 30.4 36 31C22.5 18 19 18 19 37Z" fill="#17171e" />
+      <g fill="#b5e5ff">
+        <ellipse cx="30.5" cy="47.2" rx="2.85" ry="4.25" />
+        <ellipse cx="48.5" cy="48" rx="2.85" ry="4.25" />
+      </g>
     </svg>
   );
+}
+
+function PartnerAvatar({ src, alt = '', small = false }: { src?: string | null; alt?: string; small?: boolean }) {
+  const size = small ? 'size-6' : 'size-8';
+  return src ? (
+    <img src={src} alt={alt} draggable={false} referrerPolicy="no-referrer"
+      className={`${size} shrink-0 rounded-full object-cover ring-1 ring-ink/20`} />
+  ) : <IosUserIcon className={`${size} shrink-0 text-muted`} />;
 }
 
 function formatMessageTime(iso: string): string {
@@ -234,7 +250,7 @@ export function petExitNotices(messages: ChatMessage[], now: number) {
   let deadline = 0;
   let previous = '';
   const expire = () => {
-    notices.set(previous, '已静默 10 分钟，自动回复模式已退出');
+    notices.set(previous, PET_EXIT_NOTICE);
     deadline = 0;
   };
   for (const message of messages) {
@@ -242,7 +258,7 @@ export function petExitNotices(messages: ChatMessage[], now: number) {
     if (deadline && Date.parse(message.createdAt) >= deadline) expire();
     if (!message.senderId.startsWith('pet:') && !isLedgerReceipt(message)) {
       deadline = message.petUntil ?? 0;
-      if (message.petUntil === 0) notices.set(message.id, '自动回复模式已退出');
+      if (message.petUntil === 0) notices.set(message.id, PET_EXIT_NOTICE);
     }
     previous = message.id;
   }
@@ -349,18 +365,26 @@ export const ChatModal: React.FC<ChatModalProps> = ({
   const lastHuman = [...messages].reverse().find(m => !m.deliveryStatus && !m.senderId.startsWith('pet:') && !isLedgerReceipt(m));
   const until = lastHuman?.petUntil;
   const active = !!petName && !!until && until > now;
+  const exiting = active && messages.some(m => m.isMine && m.deliveryStatus === 'sending' && m.text === EXIT_PET_COMMAND && !m.media);
   const waitingUntil = pendingPet && !petFailed ? Date.parse(pendingPet.createdAt) + PET_REPLY_MS : 0;
   const typing = !!petName && (staggeringReply || (active && waitingUntil > now));
   const notices = React.useMemo(() => petExitNotices(messages, now), [messages, now]);
   const start = draftText.slice(0, caret);
   const partial = picking && /(?:^|[\s，,。!！])[@＠]([^\s@＠]*)$/u.exec(start);
   const partnerName = partner.nickname || partner.username;
-  const candidates = partial ? [petName, partnerName].filter((name): name is string =>
-    !!name && name.toLowerCase().startsWith(partial[1].toLowerCase())) : [];
+  const candidates = partial ? [
+    { name: petName ?? '', isPet: true },
+    { name: partnerName, isPet: false },
+  ].filter(({ name }) => name && name.toLowerCase().startsWith(partial[1].toLowerCase())) : [];
   const address = addressPet(draftText, petName ?? '', partnerName);
   const booking = !quote && !address.mentioned && !address.other
     ? parsePetBooking(address.body, false, audMode)
     : undefined;
+  const bookingHint = booking?.items ? <span className="text-accent">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
+    : booking?.error ? <span className="text-warning">请检查每笔的名称和金额</span>
+    : !quote && !address.mentioned && !address.other && isExplicitBookingCommand(address.body)
+      ? <span className="text-secondary">在后面输入品名和金额，如 鸡排11 奶茶8</span>
+      : null;
   React.useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input || !isOpen) return;
@@ -1404,18 +1428,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
     handleScroll();
   }, [isOpen, viewport?.height, viewport?.top, viewport?.keyboardOpen, viewport?.trackingCollapse, clearForcePinTimers]);
 
+  const sendText = (text: string, quoted?: ChatQuote) => {
+    const operationId = crypto.randomUUID?.() ?? 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    dismissUnread();
+    isNearBottomRef.current = true;
+    hasInitiallyScrolledRef.current = true;
+    void onSendMessage({ text, operationId, quote: quoted });
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const cleanText = draftText.trim();
     if (!cleanText) return;
 
-    const operationId = crypto.randomUUID?.() ?? 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    sendText(cleanText, quote);
     setDraftText('');
     setPicking(false);
-    dismissUnread();
-    isNearBottomRef.current = true;
-    hasInitiallyScrolledRef.current = true;
-    void onSendMessage({ text: cleanText, operationId, quote });
     setQuote(undefined);
     autoMention.current = '';
     // Keep focus within the user gesture. Delayed focus cannot reopen the iOS keyboard.
@@ -1489,16 +1517,7 @@ export const ChatModal: React.FC<ChatModalProps> = ({
               </button>
 
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                {partner.avatar ? (
-                  <img
-                    src={partner.avatar}
-                    alt={partnerName}
-                    referrerPolicy="no-referrer"
-                    className="w-8 h-8 rounded-full object-cover ring-1 ring-ink/20 shrink-0"
-                  />
-                ) : (
-                  <IosUserIcon className="w-8 h-8 text-muted shrink-0" />
-                )}
+                <PartnerAvatar src={partner.avatar} alt={partnerName} />
                 <div className="text-[16px] font-semibold text-ink truncate">
                   {partnerName}
                 </div>
@@ -1747,22 +1766,22 @@ export const ChatModal: React.FC<ChatModalProps> = ({
 
               {candidates.length > 0 && (
                 <div className="flex flex-wrap gap-2 pb-1" aria-label="选择提及对象">
-                  {candidates.map((name, i) => (
-                    <button key={i} type="button" onPointerDown={e => e.preventDefault()} onClick={() => insertMention(name)}
+                  {candidates.map(({ name, isPet }) => (
+                    <button key={isPet ? 'pet' : 'partner'} type="button" onPointerDown={e => e.preventDefault()} onClick={() => insertMention(name)}
                       className="inline-flex items-center gap-2 rounded-xl bg-ink/10 px-3 py-2.5 text-sm text-ink max-w-full">
-                      {name === petName ? <PetFace small /> : <IosUserIcon className="size-6 text-muted" />}
+                      {isPet ? <PetFace small /> : <PartnerAvatar src={partner.avatar} small />}
                       <span className="truncate">{name}</span>
-                      <span className="text-xs text-muted">{name === petName ? '宠物' : '搭档'}</span>
+                      <span className="shrink-0 text-xs text-muted">{isPet ? '宠物' : '搭档'}</span>
                     </button>
                   ))}
                 </div>
               )}
               {!viewport?.keyboardOpen && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <div className={`flex items-center gap-2 text-xs text-muted ${bookingHint ? 'flex-wrap' : ''}`}>
                   {petName && (
                     <button type="button" aria-label={'@' + petName} onPointerDown={e => e.preventDefault()}
                       onClick={() => insertMention(petName, true)}
-                      className="flex max-w-[43%] items-center gap-1.5 rounded-full bg-accent/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-accent active:bg-accent/20">
+                      className="flex min-w-0 max-w-[43%] items-center gap-1.5 rounded-full bg-accent/10 py-1.5 pl-1.5 pr-3 font-medium text-[13px] text-accent active:bg-accent/20">
                       <PetFace small /><span className="truncate">@{petName}</span>
                     </button>
                   )}
@@ -1774,11 +1793,16 @@ export const ChatModal: React.FC<ChatModalProps> = ({
                     </span>
                     <span>记账</span>
                   </button>
-                  {booking?.items ? <span className="text-accent">今天将记 {booking.items.length} 笔 · {petCurrencyTotals(booking.items)}</span>
-                    : booking?.error ? <span className="text-warning">请检查每笔的名称和金额</span>
-                    : !quote && !address.mentioned && !address.other && isExplicitBookingCommand(address.body) ? <span className="text-secondary">在后面输入品名和金额，如 鸡排11 奶茶8</span>
-                    : active ? <span className="flex items-center gap-1.5"><i className="size-1.5 rounded-full bg-accent" />自动回复中 · 闲置 10 分钟退出</span>
-                    : null}
+                  {bookingHint ?? (active && (
+                    <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                      <i className="size-1.5 rounded-full bg-accent" />自动回复中
+                      <button type="button" aria-label="退出自动回复" disabled={exiting}
+                        onPointerDown={e => e.preventDefault()} onClick={() => sendText(EXIT_PET_COMMAND)}
+                        className="-my-1 min-h-11 min-w-11 text-[13px] font-medium text-accent disabled:opacity-50">
+                        退出
+                      </button>
+                    </span>
+                  ))}
                 </div>
               )}
               {quote && <div
