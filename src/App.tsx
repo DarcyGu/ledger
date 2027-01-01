@@ -66,7 +66,7 @@ import type {
   PartnerInfo,
 } from './types/expense';
 import { ledgerSenderId, PET_REPLY_MS } from '../edge-functions/_lib/petChatIntent';
-import { petSenderId, type PetTaskInput } from './types/pet';
+import { petSenderId, type PetFoodId, type PetTaskInput } from './types/pet';
 import { usePetRoom } from './hooks/usePetRoom';
 import { useExpenseWrites } from './hooks/useExpenseWrites';
 import { newExpense, operationId } from './utils/expenseOutbox';
@@ -1417,8 +1417,8 @@ export default function App() {
   );
 
   const handleFeedPet = useCallback(
-    (expectedCost: number) => commitPet(ctx =>
-      feedPetApi({ mode: 'once', expectedCost, todayKey }, ctx)),
+    (expectedCost: number, foodId: PetFoodId) => commitPet(ctx =>
+      feedPetApi({ mode: 'once', foodId, expectedCost, todayKey }, ctx)),
     [commitPet, todayKey],
   );
 
@@ -1721,6 +1721,25 @@ export default function App() {
   const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
   const closeChatPage = closeSubpage;
   const closePetPage = closeSubpage;
+  const navigation = (
+    <AppNavigation
+      activePage={activePage}
+      ledgerPending={sessionPending}
+      paired={Boolean(isCloudMode && partner)}
+      hasPetReward={hasPetReward}
+      unreadChatCount={unreadChatCount}
+      onSelectPage={page => {
+        if (page === 'pet' && activePage === page) return;
+        if (page === 'chat' || page === 'pet') {
+          openSubpage(page);
+          return;
+        }
+        window.scrollTo(0, 0);
+        if (page !== 'list') setListSearch(null);
+        setActivePage(page);
+      }}
+    />
+  );
   const accountButton = (
     <AccountButton
       verifying={verifying}
@@ -1750,6 +1769,7 @@ export default function App() {
         )}
         {inPetRoom ? (
           <PetPage
+            navigation={navigation}
             onBack={closePetPage}
             myUserId={authUser.id}
             partner={partner}
@@ -1865,24 +1885,7 @@ export default function App() {
         )}
       </main>
 
-      {!isFullPage && (
-        <AppNavigation
-          activePage={activePage}
-          ledgerPending={sessionPending}
-          paired={Boolean(isCloudMode && partner)}
-          hasPetReward={hasPetReward}
-          unreadChatCount={unreadChatCount}
-          onSelectPage={page => {
-            if (page === 'chat' || page === 'pet') {
-              openSubpage(page);
-              return;
-            }
-            window.scrollTo(0, 0);
-            if (page !== 'list') setListSearch(null);
-            setActivePage(page);
-          }}
-        />
-      )}
+      {!isFullPage && navigation}
 
       <StreakModal
         isOpen={isStreakOpen}

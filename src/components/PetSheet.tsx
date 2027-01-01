@@ -5,13 +5,14 @@ import { useSheetMotion } from '../hooks/useSheetMotion';
 
 interface PetSheetProps {
   title: string;
+  headerArt?: ReactNode;
   children: ReactNode;
   busy: boolean;
   onClose: () => void;
   onBack?: () => void;
 }
 
-export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetProps) {
+export function PetSheet({ title, headerArt, children, busy, onClose, onBack }: PetSheetProps) {
   const container = useRef<HTMLDivElement>(null);
   const { present, pan, backdropProps, panelProps } = useSheetMotion(onClose, busy);
 
@@ -46,7 +47,7 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
 
   return (
     <div
-      className="pet-overlay"
+      className={headerArt ? 'pet-overlay is-feeding' : 'pet-overlay'}
       ref={container}
       onClick={e => { if (present && !busy && e.target === e.currentTarget) onClose(); }}
       onKeyDown={e => {
@@ -83,6 +84,7 @@ export function PetSheet({ title, children, busy, onClose, onBack }: PetSheetPro
         <motion.div className="pet-sheet-heading" {...pan}>
           {onBack && <button type="button" disabled={busy} onClick={onBack} aria-label="返回"><ChevronLeft /></button>}
           <h2 tabIndex={-1}>{title}</h2>
+          {headerArt}
           {!onBack && <button type="button" disabled={busy} onClick={onClose} aria-label="关闭"><X size={20} /></button>}
         </motion.div>
         <div key={title} className="pet-sheet-body">{children}</div>

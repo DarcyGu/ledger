@@ -2,6 +2,7 @@ import {
   DEFAULT_PET_RULES, STORED_PET_RULES, defaultItem, listedItem,
   MAX_ACTION_HISTORY,
   setTaskProgress,
+  petMenu,
   shiftUtcDateKey,
   isDailyTask,
   TASK_REWARDS,
@@ -248,6 +249,7 @@ export function applyClaimYesterdayCoins(
 }
 
 export interface FeedParams {
+  foodId?: unknown;
   mode?: unknown;
   expectedCost?: unknown;
   timezoneOffset?: unknown;
@@ -269,28 +271,32 @@ export function applyFeedPet(
   if (!existingPet) {
     return { ok: false, status: 404, error: '请先领养一只暹罗猫' };
   }
-  if (params?.expectedCost !== undefined && params.expectedCost !== rules.feedCostCoins) {
+  // Clients predating the menu send only the base price.
+  const foodId = params?.foodId === undefined ? 'kibble' : params.foodId;
+  const food = petMenu(rules).find(item => item.id === foodId);
+  if (!food) return { ok: false, status: 400, error: '请选择可用的食物' };
+  if ((params?.foodId !== undefined || params?.expectedCost !== undefined) && params?.expectedCost !== food.cost) {
     return { ok: false, status: 409, error: '喂食价格已变化，请重新确认' };
   }
   if (params?.mode !== undefined && params.mode !== 'once') {
-    return { ok: false, status: 400, error: '现在每次只能喂一条小鱼干' };
+    return { ok: false, status: 400, error: '每次只能喂一份食物' };
   }
   const now = Date.now();
   const day = localDay(now, params?.timezoneOffset ?? 0);
   if (!day || (params?.todayKey !== undefined && day !== params.todayKey)) {
     return { ok: false, status: 409, error: '日期已变化，请刷新后重试' };
   }
-  if (existingPet.coins < rules.feedCostCoins) {
+  if (existingPet.coins < food.cost) {
     return {
       ok: false,
       status: 400,
-      error: `金币不足，投喂需要 ${rules.feedCostCoins} 金币`,
+      error: `金币不足，投喂需要 ${food.cost} 金币`,
     };
   }
 
   const feedCount = 1;
-  const spentCoins = rules.feedCostCoins;
-  const gainedExp = rules.feedGainExp;
+  const spentCoins = food.cost;
+  const gainedExp = food.exp;
 
   const nextExp = existingPet.exp + gainedExp;
   const levelInfo = computePetLevel(nextExp, rules);
@@ -303,15 +309,15 @@ export function applyFeedPet(
   const elapsed = previous ? now - Date.parse(previous.createdAt) : Infinity;
   // Older activities have no price snapshot. Never charge them at today's rate.
   const merge = previous?.actorId === actor.id && previous.dateKey === day &&
-    previous.feedCount && previous.spentCoins && elapsed >= 0 && elapsed < 60_000;
+    previous.foodId === food.id && previous.feedCount && previous.spentCoins && elapsed >= 0 && elapsed < 60_000;
   const count = merge ? (previous.feedCount ?? 0) + 1 : 1;
   const action: PetLastAction = {
     ...(merge ? previous : {}),
     actorId: actor.id, actorName: actor.username, createdAt: nowIso,
-    dateKey: day, feedCount: count,
+    dateKey: day, feedCount: count, foodId: food.id,
     spentCoins: spentCoins + (merge ? previous.spentCoins ?? 0 : 0),
     ...(first ? { taskId: 'feed' } : {}),
-    summary: `喂了${existingPet.name}${count > 1 ? count + '条' : ''}小鱼干`,
+    summary: `给${existingPet.name}喂了${count > 1 ? count + '份' : ''}${food.name}`,
   };
 
   const nextPet: SharedPetState = {
@@ -320,6 +326,10 @@ export function applyFeedPet(
     exp: nextExp,
     level: levelInfo.level,
     totalFeeds: existingPet.totalFeeds + feedCount,
+    lastFeedByUser: {
+      ...existingPet.lastFeedByUser,
+      [actor.id]: { foodId: food.id, createdAt: nowIso },
+    },
     ...(merge
       ? { lastAction: action, actionHistory: [action, ...existingPet.actionHistory.slice(1)] }
       : buildActionHistory(existingPet, action)),
@@ -334,7 +344,8 @@ export function applyFeedPet(
     delta: -spentCoins,
     balanceBefore: existingPet.coins,
     balanceAfter: nextBalance,
-    summary: '投喂 1 次小鱼干',
+    foodId: food.id,
+    summary: `投喂 1 份${food.name}`,
     dateKey: day,
     createdAt: nowIso,
   };
@@ -405,7 +416,7 @@ export function applyPetTasks(
     coinEntries.push({
       id: buildCoinEntryId(), type: 'task', taskId: id, actorId: actor.id, actorName: actor.username,
       dateKey: day, createdAt, delta, balanceBefore: pet.coins, balanceAfter,
-      summary: '每日任务 · ' + ({ touch: '摸猫', feed: '投喂', record: '记账或无消费打卡' })[id],
+      summary: '每日任务 · ' + ({ touch: '摸猫', feed: '喂一次猫', record: '记账或无消费打卡' })[id],
     });
     // An old action may have fallen off the feed. Never resurrect it or
     // require it to exist in order to collect a completed task.

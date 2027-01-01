@@ -60,7 +60,8 @@ function mutate(
   switch (action) {
     case 'adopt': return applyAdoptPet(pet, me, partner, body.name, body.partnerDailyBudget, rules);
     case 'feed': return applyFeedPet(pet, me, {
-      mode: body.mode, expectedCost: body.expectedCost ?? DEFAULT_PET_RULES.feedCostCoins,
+      mode: body.mode, foodId: body.foodId,
+      expectedCost: body.foodId === undefined ? body.expectedCost ?? DEFAULT_PET_RULES.feedCostCoins : body.expectedCost,
       timezoneOffset: body.timezoneOffset, todayKey: body.todayKey,
     }, rules);
     case 'tasks': return applyPetTasks(pet, me, parseHashListResult(bills, me, true), body, config.limits.defaultAudCnyRate);

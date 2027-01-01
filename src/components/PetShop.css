@@ -112,7 +112,14 @@
   border-radius: 50%;
 }
 .shop-name { font-size: 14px; color: var(--color-ink); font-weight: 600; margin-top: 6px; }
-.shop-tile .pet-price { font-size: 13px; }
+.shop-tile .pet-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.shop-tile .pet-price .pet-coin { width: 15px; }
 .shop-empty, .shop-hint {
   display: flex;
   flex-direction: column;

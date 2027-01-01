@@ -49,16 +49,18 @@
   color: var(--color-accent);
   font-weight: 650;
 }
-.stats-page .stats-controls { margin-left: 0; }
-.stats-controls .stats-segment { flex: 1 1 0; max-width: 180px; }
-.stats-controls .stats-segment:first-child { flex-grow: 1.1; max-width: 206px; margin-right: auto; }
-.stats-controls .stats-segment button {
+.stats-page .ledger-heading:has(.stats-segment) { padding-left: 0; }
+.stats-page .ledger-heading .stats-segment { flex: 1; max-width: 260px; margin-right: auto; }
+.stats-controls { max-width: 440px; margin-bottom: 12px; }
+.stats-page :is(.ledger-heading, .stats-controls) .stats-segment button {
   flex: 1 1 0;
+  max-width: none;
   min-height: 32px;
   min-width: 0;
   padding-inline: 2px;
+  font-size: 14px;
 }
-.stats-controls .stats-segment:first-child button:last-child { flex-grow: 1.75; min-width: 3.6em; }
+.stats-page :is(.ledger-heading, .stats-controls) .stats-segment button:last-child { min-width: 3.6em; }
 .stats-period { display: flex; align-items: center; margin-left: -9px; }
 .stats-period button {
   display: flex;
@@ -252,8 +254,6 @@
   .stats-grid .stats-records { grid-column: 2; }
 }
 @media (max-width: 374px) {
-  .stats-controls .stats-segment:first-child { flex-grow: 1.2; }
-  .stats-controls .stats-segment button { font-size: 12px; }
   .stats-period button { min-width: 28px; }
   .stats-period button:nth-child(2) svg { display: none; }
 }

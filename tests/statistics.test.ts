@@ -237,7 +237,7 @@ test('year charts label all twelve months but only elapsed months have data and 
   }
 });
 
-test('compact statistics keeps period, owner and account controls together while loading and after sync', () => {
+test('paired statistics separates owner tabs from the period picker and keeps the single-user header compact', () => {
   for (const partner of [null, { id: 'b', username: '小满' }]) {
     for (const pending of [true, false]) {
       const html = renderToStaticMarkup(createElement(StatisticsPage, {
@@ -246,8 +246,15 @@ test('compact statistics keeps period, owner and account controls together while
       }));
       const [header, content] = html.split('</header>');
       assert.doesNotMatch(header, />支出统计</);
-      assert.match(header, /aria-label="统计周期".*自定义.*账号与设置/);
-      assert.equal(header.includes('aria-label="统计对象"'), Boolean(partner));
+      assert.equal(html.match(/aria-label="统计周期"/g)?.length, 1);
+      if (partner) {
+        assert.match(header, /aria-label="统计对象".*我的.*小满.*双人.*账号与设置/);
+        assert.doesNotMatch(header, /统计周期/);
+        assert.match(content, /aria-label="统计周期".*自定义.*上一时段/);
+      } else {
+        assert.match(header, /aria-label="统计周期".*自定义.*账号与设置/);
+        assert.doesNotMatch(header, /统计对象/);
+      }
       assert.match(content, /上一时段.*选择时间段，2026年3月.*下一时段/);
       assert.equal(content.includes('全部明细'), !pending);
     }

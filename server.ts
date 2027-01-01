@@ -1273,7 +1273,7 @@ async function startServer() {
           id: req.authUser!.id,
           username: req.authUser!.username,
         },
-        { mode: req.body?.mode, expectedCost: req.body?.expectedCost,
+        { mode: req.body?.mode, foodId: req.body?.foodId, expectedCost: req.body?.expectedCost,
           todayKey: req.body?.todayKey, timezoneOffset: req.body?.timezoneOffset },
       );
       if (!result.ok) {

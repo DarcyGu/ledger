@@ -67,6 +67,26 @@ export function isDailyTask(value: unknown): value is DailyTask {
   return DAILY_TASKS.some(id => value === id);
 }
 
+const PET_FOODS = [
+  { id: 'kibble', name: '猫粮', multiplier: 1 },
+  { id: 'chicken', name: '鸡肉冻干', multiplier: 1.5 },
+  { id: 'salmon', name: '三文鱼', multiplier: 2 },
+] as const;
+
+export type PetFoodId = typeof PET_FOODS[number]['id'];
+
+function isPetFoodId(value: unknown): value is PetFoodId {
+  return PET_FOODS.some(food => food.id === value);
+}
+
+export function petMenu(rules: { feedCostCoins: number; feedGainExp: number }) {
+  return PET_FOODS.map(({ id, name, multiplier }) => ({
+    id, name,
+    cost: Math.round(rules.feedCostCoins * multiplier),
+    exp: Math.round(rules.feedGainExp * multiplier),
+  }));
+}
+
 export interface PetLastAction {
   actorId: string;
   actorName: string;
@@ -75,6 +95,7 @@ export interface PetLastAction {
   taskId?: DailyTask;
   dateKey?: string;
   reward?: number;
+  foodId?: PetFoodId;
   feedCount?: number;
   spentCoins?: number;
 }
@@ -98,6 +119,7 @@ export interface PetCoinLedgerEntry {
   balanceBefore: number;
   balanceAfter: number;
   itemId?: string;
+  foodId?: PetFoodId;
   taskId?: DailyTask;
   feedCount?: number;
   summary: string;
@@ -123,6 +145,8 @@ export interface SharedPetState {
   claimedDaysByUser: Record<string, string[]>;
   lastClaimByUser: Record<string, PetClaimReceipt>;
   dailyTasksByUser?: Record<string, TaskCalendar>;
+  // Keep one serving per person independent of the capped activity history.
+  lastFeedByUser?: Record<string, { foodId: PetFoodId; createdAt: string }>;
   unlockedItems: string[];
   equippedAccessories: string[];
   equippedDecorations: string[];
@@ -537,6 +561,15 @@ export function sanitizeSharedPetState(
     Object.entries(obj.dailyTasksByUser && typeof obj.dailyTasksByUser === 'object' ? obj.dailyTasksByUser : {})
       .map(([uid, days]) => [uid, recentTasks(days)]),
   );
+  const lastFeedByUser = Object.fromEntries(
+    Object.entries(obj.lastFeedByUser && typeof obj.lastFeedByUser === 'object' ? obj.lastFeedByUser : {})
+      .flatMap(([uid, entry]) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const { foodId, createdAt } = entry as Record<string, unknown>;
+        return isPetFoodId(foodId) && typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt))
+          ? [[uid, { foodId, createdAt }] as const] : [];
+      }),
+  );
   const parseActionItem = (rawAction: unknown): PetLastAction | null => {
     if (!rawAction || typeof rawAction !== 'object') return null;
     const la = rawAction as Record<string, unknown>;
@@ -550,6 +583,7 @@ export function sanitizeSharedPetState(
         actorName: la.actorName,
         summary: la.summary,
         ...(isDailyTask(la.taskId) ? { taskId: la.taskId } : {}),
+        ...(isPetFoodId(la.foodId) ? { foodId: la.foodId } : {}),
         ...(typeof la.dateKey === 'string' && isValidDateKey(la.dateKey) ? { dateKey: la.dateKey } : {}),
         ...(typeof la.reward === 'number' && Number.isSafeInteger(la.reward) && la.reward > 0 ? { reward: la.reward } : {}),
         ...(typeof la.feedCount === 'number' && Number.isSafeInteger(la.feedCount) && la.feedCount > 0 ? { feedCount: la.feedCount } : {}),
@@ -590,6 +624,7 @@ export function sanitizeSharedPetState(
     claimedDaysByUser,
     lastClaimByUser,
     dailyTasksByUser,
+    ...(Object.keys(lastFeedByUser).length ? { lastFeedByUser } : {}),
     unlockedItems: Array.from(unlockedSet),
     equippedAccessories: Array.from(equippedAccessorySet),
     equippedDecorations: Array.from(equippedDecorSet),
@@ -633,6 +668,7 @@ export function sanitizePetCoinLedgerEntry(raw: unknown): PetCoinLedgerEntry | n
       ? obj.balanceBefore : balanceAfter - delta,
     balanceAfter,
     ...(type === 'shop' && typeof obj.itemId === 'string' ? { itemId: obj.itemId } : {}),
+    ...(type === 'feed' && isPetFoodId(obj.foodId) ? { foodId: obj.foodId } : {}),
     ...(type === 'task' && isDailyTask(obj.taskId) ? { taskId: obj.taskId } : {}),
     ...(type === 'feed' && typeof obj.feedCount === 'number' && Number.isSafeInteger(obj.feedCount)
       ? { feedCount: obj.feedCount } : {}),

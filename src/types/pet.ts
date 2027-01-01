@@ -6,6 +6,8 @@ export {
   MAX_ACTION_HISTORY,
   DAILY_TASKS,
   TASK_REWARDS,
+  petMenu,
+  type PetFoodId,
   type DailyTask,
   type PetReward,
   MAX_DAILY_BUDGET_CNY,

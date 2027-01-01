@@ -254,6 +254,10 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
     onPeriodChange(next);
     setPicking(false);
   };
+  const periodControl = (
+    <StatisticsSegment label="统计周期" value={period.mode} options={periodOptions}
+      onChange={mode => mode === 'custom' ? setPicking(true) : onPeriodChange({ mode })} />
+  );
   const periodNavigation = (
     <div className="stats-period">
       <button aria-label="上一时段" disabled={!canGoBack}
@@ -269,13 +273,14 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
 
   return (
     <section className="stats-page" aria-label="支出统计" aria-busy={pending}>
-      <header className="ledger-heading stats-controls">
-        <StatisticsSegment label="统计周期" value={period.mode} options={periodOptions}
-          onChange={mode => mode === 'custom' ? setPicking(true) : onPeriodChange({ mode })} />
-        {partner && <StatisticsSegment label="统计对象" value={owner} onChange={onOwnerChange}
-          options={[['mine', '我的'], ['partner', partnerName], ['both', '双人']]} />}
+      <header className="ledger-heading">
+        {partner ? (
+          <StatisticsSegment variant="tabs" label="统计对象" value={owner} onChange={onOwnerChange}
+            options={[['mine', '我的'], ['partner', partnerName, '搭档'], ['both', '双人']]} />
+        ) : periodControl}
         {accountButton}
       </header>
+      {partner && <div className="stats-controls">{periodControl}</div>}
       {pending ? (
         <div className="stats-card stats-overview">
           {periodNavigation}

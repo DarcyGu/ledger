@@ -1,4 +1,12 @@
-import type { PetLastAction } from '../types/pet';
+import type { PetLastAction, SharedPetState } from '../types/pet';
+import { formatDateKey } from './date';
+
+export function todaysServings(pet: SharedPetState | null, myId: string, partnerId: string, todayKey: string) {
+  return [myId, partnerId].flatMap(uid => {
+    const feed = pet?.lastFeedByUser?.[uid];
+    return feed && formatDateKey(new Date(feed.createdAt)) === todayKey ? [{ uid, foodId: feed.foodId }] : [];
+  });
+}
 
 // Display the price paid at the time, even if the item has since been repriced
 // or removed. Leave the full stored description intact for the pet's memory.

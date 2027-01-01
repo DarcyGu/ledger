@@ -1,9 +1,10 @@
-/* Reserve the same space at the end of each ledger page and below its notices. */
-#root:has(.ledger-dock) {
+/* Full-screen destinations can keep actions clear of the dock's last touch targets. */
+:root {
   --dock-height: 56px;
   /* Let the capsule extend into the bottom inset without touching the home indicator. */
-  --dock-bottom: max(16px, env(safe-area-inset-bottom, 0px) - 14px);
-  --dock-clearance: calc(var(--dock-bottom) + var(--dock-height) + 16px);
+  --dock-bottom: max(16px, var(--safe-area-bottom) - 14px);
+  --dock-edge: calc(var(--dock-bottom) + var(--dock-height));
+  --dock-clearance: calc(var(--dock-edge) + 16px);
 }
 #root:has(.ledger-dock):not(:has(dialog[open])) { --toast-bottom: var(--dock-clearance); }
 .ledger-screen {
@@ -14,54 +15,66 @@
 .ledger-heading {
   display: flex;
   align-items: center;
-  gap: clamp(5px, 10vw - 28px, 14px);
-  min-height: 74px;
-  margin: 0 3px 6px 6px;
+  gap: 12px;
+  min-height: 62px;
+  padding: 0 1px 4px 6px;
 }
-.ledger-month {
+.ledger-owner-tabs {
+  position: relative;
   display: flex;
   flex: 1;
-  container-type: inline-size;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  margin-right: auto;
   min-width: 0;
-  max-width: 240px;
-  text-align: left;
-  line-height: 1.2;
+  gap: 10px;
+  margin-left: -6px;
+  overflow: clip;
 }
-.ledger-month > span {
-  font-size: 13px;
-  font-size: clamp(11px, 14cqw, 13px);
+.ledger-owner-tabs button[aria-pressed] {
+  position: relative;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
   white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 15px;
+  font-weight: 500;
+}
+.ledger-owner-tabs button[aria-pressed=true] { color: var(--color-ink); font-weight: 650; }
+.ledger-owner-tabs button span:first-child { display: inline-block; }
+.ledger-owner-tabs button:not([data-compact]) span:last-child { display: none; }
+.ledger-owner-tabs button[data-compact] span:first-child {
+  position: absolute;
+  width: max-content;
+  visibility: hidden;
+}
+.ledger-owner-tabs[data-ready]::after {
+  content: "";
+  position: absolute;
+  inset: auto auto 2px 0;
+  width: 17px;
+  height: 2.5px;
+  border-radius: 3px;
+  background: var(--color-accent);
+  transform: translateX(calc(var(--selection-x) + var(--selection-width) / 2)) translateX(-50%);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ledger-owner-tabs::after { transition: transform .23s cubic-bezier(.22, 1, .36, 1); }
+  .ledger-owner-tabs button { transition: color .15s ease; }
+}
+.ledger-month {
+  min-width: 36px;
+  min-height: 44px;
 }
 .ledger-amount {
-  /* Fit tabular figures in the space left by the account and streak. */
-  font-size: 21px;
-  font-size: clamp(11px, 150cqw / var(--characters), min(6.1vw, 25px));
-  line-height: 1.15;
-  letter-spacing: -.025em;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-  max-width: 100%;
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
 }
-.ledger-month + .stats-segment { flex: none; }
-.ledger-month + .stats-segment button {
-  min-width: 51px;
-  max-width: clamp(51px, 100vw - 325px, 90px);
-  min-height: 32px;
-  font-size: 14px;
-}
-.ledger-heading .stats-segment[data-ready]::before { background: var(--color-pressed); }
-@media (max-width: 374px) {
-  .ledger-heading { gap: 5px; margin-inline: 1px; }
-  .ledger-month + .stats-segment button {
-    min-width: 44px;
-    max-width: clamp(44px, 100vw - 287px, 56px);
-    padding-inline: 6px;
-    font-size: 13px;
-  }
+/* Keep the standard amount size unless a long total would touch the month controls. */
+.ledger-amount > :last-child {
+  font-size: clamp(11px, 158cqw / var(--characters), 1em);
 }
 .ledger-dock {
   position: fixed;
@@ -89,7 +102,7 @@
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .ledger-dock nav {
-    background: color-mix(in srgb, var(--color-raised) 36%, transparent);
+    background: color-mix(in srgb, var(--color-raised) var(--dock-tint, 36%), transparent);
     -webkit-backdrop-filter: blur(12px) saturate(145%);
     backdrop-filter: blur(12px) saturate(145%);
   }

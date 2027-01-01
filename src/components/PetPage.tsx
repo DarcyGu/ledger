@@ -2,13 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, useReducedMotion } from 'motion/react';
 import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack';
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Fish, Gift, Pencil, ShoppingBag,
+  ChevronDown, ChevronLeft, Pencil, ShoppingBag,
 } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import {
   MAX_ACTION_HISTORY,
   DAILY_TASKS,
   TASK_REWARDS,
+  petMenu,
+  type PetFoodId,
   normalizePetName,
   equippedPetItems,
   ownsPetItem,
@@ -22,7 +24,7 @@ import {
   type SharedPetState,
 } from '../types/pet';
 import { getPetRewards } from '../utils/petRewards';
-import { petActivity } from '../utils/petActivity';
+import { petActivity, todaysServings } from '../utils/petActivity';
 import { formatChineseShortDate, formatCurrency, formatDateKey } from '../utils/date';
 import { templateOf } from '../../edge-functions/_lib/petConfig';
 import type { RuntimeConfig } from '../../edge-functions/_lib/runtimeConfig';
@@ -30,9 +32,11 @@ import { usePetConfig, refreshPetConfig } from '../hooks/usePetPlacements';
 import { useToast } from './BottomToast';
 import { PetShop, Coin } from './PetShop';
 import { SiameseCatScene } from './SiameseCatScene';
+import { FoodPicker, PetBowl } from './PetFeeding';
 import { PetSheet } from './PetSheet';
 
 interface PetPageProps {
+  navigation: React.ReactNode;
   studio?: { config: RuntimeConfig['pet']; items: PetCatalogItem[]; shop: boolean; selected: PetCatalogItem };
   onBack: () => void;
   myUserId: string;
@@ -45,7 +49,7 @@ interface PetPageProps {
   audToCnyRate: number;
   onAdopt: (name: string, partnerDailyBudget: number) => Promise<void>;
   onClaimYesterday: (yesterdayKey: string) => Promise<number>;
-  onFeed: (expectedCost: number) => Promise<PetFeedResponse>;
+  onFeed: (expectedCost: number, foodId: PetFoodId) => Promise<PetFeedResponse>;
   onTask: (input: PetTaskInput) => Promise<number>;
   todayExpenseId?: string;
   syncingTask?: boolean;
@@ -68,20 +72,13 @@ function formatRelativeActionTime(iso: string): string {
   return `${diffDay} 天前`;
 }
 
-// The full log also contains XP and level-up details. Keep the home line short.
-function shortAction(summary: string) {
-  const batch = summary.match(/^一键投喂了 (\d+) 次小鱼干/);
-  if (batch) return `喂了 ${batch[1]} 条小鱼干`;
-  if (summary.startsWith('投喂了小鱼干')) return '喂了小鱼干';
-  return summary.replace(/^将 .+ 的每日预算设为 /, '设置了每日预算 ').replace('把小猫名字改为了', '改名为');
-}
-
 const sheetTitles = {
   adopt: '领养暹罗猫',
   firstBudget: '一起养猫',
   profile: '成长档案',
   rename: '修改昵称',
   tasks: '每日任务',
+  feed: '喂食',
   wallet: '金币与预算',
   budget: '修改每日预算',
   history: '最近动态',
@@ -104,6 +101,7 @@ function historyGroup(iso: string, today: string, yesterday: string) {
 
 export const PetPage: React.FC<PetPageProps> = ({
   myUserId,
+  navigation,
   onBack,
   partner,
   pet,
@@ -126,7 +124,15 @@ export const PetPage: React.FC<PetPageProps> = ({
   const partnerName = partner.nickname || partner.username;
   const petName = pet?.name ?? '暹罗';
   const rules = usePetConfig(studio?.config);
-  const { catalog, feedGainExp: FEED_GAIN_EXP, feedCostCoins: FEED_COST_COINS,
+  const [foodId, setFoodId] = useState<PetFoodId>('kibble');
+  const menu = petMenu(rules);
+  const selectedFood = menu.find(food => food.id === foodId)!;
+  const servings = todaysServings(pet, myUserId, partner.id, todayKey);
+  const portions = servings.map(serving => {
+    const food = menu.find(item => item.id === serving.foodId)!;
+    return (serving.uid === myUserId ? '我' : partnerName) + '喂了' + food.name;
+  });
+  const { catalog,
     maxPetNameLength: MAX_PET_NAME_LENGTH, minDailyBudgetCny: MIN_DAILY_BUDGET_CNY,
     maxDailyBudgetCny: MAX_DAILY_BUDGET_CNY } = rules;
   const [sheet, setSheet] = useState<Sheet | null>(null);
@@ -228,6 +234,7 @@ export const PetPage: React.FC<PetPageProps> = ({
     if (!sheet) opener.current = document.activeElement as HTMLElement | null;
     setFormError('');
     clearToast();
+    if (next === 'feed') setFoodId('kibble');
     if (next === 'adopt' || next === 'rename') setName(petName);
     if (next === 'budget' || next === 'firstBudget' || next === 'adopt') {
       setBudget(partnerBudget?.toString() ?? '');
@@ -300,9 +307,6 @@ export const PetPage: React.FC<PetPageProps> = ({
   const loading = !pet && isLoading;
   const busy = busyAction !== null;
   const { level, stageLabel, expInLevel, expForNextLevel } = levelInfo;
-  const remainingFeeds = Math.ceil((expForNextLevel - expInLevel) / FEED_GAIN_EXP);
-  const canFeed = (pet?.coins ?? 0) >= FEED_COST_COINS;
-  const latest = actionHistory[0];
   const progress = (
     <span className="pet-progress" role="progressbar" aria-label="成长值" aria-valuenow={expInLevel}
       aria-valuemin={0} aria-valuemax={expForNextLevel}>
@@ -326,16 +330,12 @@ export const PetPage: React.FC<PetPageProps> = ({
   }
 
   function handleFeed() {
-    if (!canFeed) {
-      openSheet('tasks');
-      return;
-    }
+    if (sheet !== 'feed' || pendingClose || !pet || pet.coins < selectedFood.cost) return;
     void runAction('feed', async () => {
-      const res = await onFeed(FEED_COST_COINS);
-      if (sheet) closeSheet();
+      const res = await onFeed(selectedFood.cost, selectedFood.id);
+      closeSheet();
       setHappyPulseKey(k => k + 1);
-      const levelUp = res.leveledUp && res.pet ? `，升至 Lv.${res.pet.level}` : '';
-      showSuccess(`喂了小鱼干，-${res.spentCoins} 金币，成长值 +${res.gainedExp}${levelUp}`);
+      showSuccess(`+${res.gainedExp} 经验值`, { textOnly: true });
     });
   }
 
@@ -359,7 +359,8 @@ export const PetPage: React.FC<PetPageProps> = ({
   function performTask(id: PetReward) {
     if (available.includes(id)) return claim([id]);
     if (id === 'yesterday') return handleSettlement();
-    if (id === 'touch' || id === 'feed') return closeSheet();
+    if (id === 'feed') return openSheet('feed');
+    if (id === 'touch') return closeSheet();
     if (!todayExpenseId) return closeSheet(todayKey);
     void runAction('record', async () => {
       await onTask({ op: 'record', expenseId: todayExpenseId });
@@ -396,7 +397,6 @@ export const PetPage: React.FC<PetPageProps> = ({
     });
   }
 
-  const claimLabel = availableCoins ? `领 ${availableCoins}` : '每日任务';
   const setupLabel = pet ? '设置每日预算' : '领养暹罗猫';
   const sheetParent = sheet === 'rename' ? 'profile' : sheet === 'budget' ? 'wallet' : null;
 
@@ -410,13 +410,23 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   return (
     <section ref={sectionRef} aria-label="双人暹罗猫小窝" className="pet-home">
-      <div className={shopOpen ? 'pet-content is-shopping' : 'pet-content'} inert={!!sheet}>
+      <div className={shopOpen ? 'pet-content is-shopping' : 'pet-content'} data-feeding={sheet === 'feed' && !pendingClose} inert={!!sheet}>
         <div className="pet-scene" data-background={background}>
           <div className="pet-nav">
-            <button type="button" className="pet-glass pet-back"
-              aria-label={shopOpen ? '返回小窝' : '返回账本'} onClick={leaveScene}>
-              <ChevronLeft size={24} />
-            </button>
+            {ready && !shopOpen ? (
+              <div className="pet-glass pet-shortcuts">
+                <button type="button" onClick={() => openSheet('tasks')} disabled={busy}
+                  aria-label={availableCoins ? `每日任务，可领 ${availableCoins} 金币` : '每日任务'}>
+                  任务{availableCoins > 0 && <span className="pet-task-dot" />}
+                </button>
+                <button type="button" onClick={() => openSheet('history')} aria-label={sheetTitles.history}>动态</button>
+              </div>
+            ) : (
+              <button type="button" className="pet-glass pet-back"
+                aria-label={shopOpen ? '返回小窝' : '返回账本'} onClick={leaveScene}>
+                <ChevronLeft size={24} />
+              </button>
+            )}
             {shopOpen && <h1>小窝商店</h1>}
             {ready && (
               <button type="button" className="pet-glass pet-balance" onClick={() => openSheet('wallet')}
@@ -446,32 +456,11 @@ export const PetPage: React.FC<PetPageProps> = ({
           <SiameseCatScene petName={petName} items={sceneItems}
             placements={rules.placements} interactive={!loading} externalHappyKey={happyPulseKey} onPet={handleTouch} />
           {!shopOpen && (ready ? (
-            <div className="pet-controls">
-              <button type="button" className={toast ? 'pet-recent invisible' : 'pet-recent'}
-                onClick={() => openSheet('history')} aria-label={sheetTitles.history}>
-                <span className="truncate">
-                  {latest
-                    ? `${latest.actorId === myUserId ? '我' : latest.actorId === partner.id ? partnerName : latest.actorName}${shortAction(latest.summary)}`
-                    : `与${partnerName}共同养育`}
-                </span>
-                <CoinChange amount={latest?.coinDelta} bonus={latest?.taskBonus} />
-                {latest && <span className="pet-when">{formatRelativeActionTime(latest.createdAt)}</span>}
-                <ChevronRight size={15} />
-              </button>
-              <div className="pet-actions">
-                <button type="button" className={availableCoins ? 'pet-glass pet-reward available' : 'pet-glass pet-reward'}
-                  onClick={() => openSheet('tasks')} disabled={busy}
-                  aria-label={availableCoins ? `每日任务，可领 ${availableCoins} 金币` : '每日任务'}>
-                  <Gift size={19} />{busyAction === 'claim' ? '领取中…' : claimLabel}
-                </button>
-                <button type="button" className="pet-feed" onClick={handleFeed} disabled={busy}>
-                  <Fish size={20} />
-                  {busyAction === 'feed' ? '投喂中…' : canFeed
-                    ? <>喂小鱼干<span className="pet-price"><Coin />{FEED_COST_COINS}</span></>
-                    : <>喂小鱼干<span className="pet-insufficient">金币不足</span></>}
-                </button>
-              </div>
-            </div>
+            <button type="button" className="pet-feeder" onClick={() => openSheet('feed')} disabled={busy}
+              aria-label={['喂食', ...portions].join('，')}>
+              <PetBowl servings={servings.map(serving => serving.foodId)} />
+              <span className="pet-glass">喂食</span>
+            </button>
           ) : onRetry ? (
             <div className="pet-controls">
               <button type="button" className="pet-primary" onClick={onRetry}>小窝暂时连不上，点此重试</button>
@@ -485,6 +474,7 @@ export const PetPage: React.FC<PetPageProps> = ({
             </div>
           ))}
         </div>
+        {ready && !shopOpen && navigation}
         {shopOpen && pet && (
           <PetShop key={studio?.selected.category} pet={pet} catalog={catalog} equipped={equipped}
             preview={studio?.selected ?? preview} busy={busy}
@@ -495,7 +485,12 @@ export const PetPage: React.FC<PetPageProps> = ({
 
       <AnimatePresence onExitComplete={finishClose}>{sheet && !pendingClose && (
         <PetSheet title={sheetTitles[sheet]} onClose={() => closeSheet()} busy={busy}
+          headerArt={sheet === 'feed' ? <PetBowl servings={[selectedFood.id]} /> : undefined}
           onBack={sheetParent ? () => openSheet(sheetParent) : undefined}>
+          {sheet === 'feed' && pet && (
+            <FoodPicker menu={menu} selected={selectedFood} onSelect={setFoodId} onFeed={handleFeed}
+              busy={busy} petName={pet.name} balance={pet.coins} portions={portions} />
+          )}
           {(sheet === 'adopt' || sheet === 'firstBudget' || sheet === 'rename' || sheet === 'budget') && (
             <form className="grid gap-4" onSubmit={saveForm} onChange={() => setFormError('')} noValidate>
               {(sheet === 'adopt' || sheet === 'rename') && (
@@ -532,12 +527,14 @@ export const PetPage: React.FC<PetPageProps> = ({
                 <button className="pet-link" type="button" onClick={() => openSheet('rename')}><Pencil size={16} />改名</button>
               </div>
               <div>
-                <div className="pet-row mb-2 text-sm"><span>再喂 {remainingFeeds} 条小鱼干升级</span><span>{expInLevel} / {expForNextLevel}</span></div>
+                <div className="pet-row mb-2 text-sm"><span>再获 {expForNextLevel - expInLevel} 成长值升级</span><span>{expInLevel} / {expForNextLevel}</span></div>
                 {progress}
               </div>
               <div className="pet-group">
                 <div className="pet-row"><span>累计投喂</span><strong>{pet.totalFeeds} 次</strong></div>
-                <div className="pet-row"><span>每条小鱼干</span><span>{FEED_COST_COINS} 金币 · 成长值 +{FEED_GAIN_EXP}</span></div>
+                {menu.map(item => (
+                  <div key={item.id} className="pet-row"><span>{item.name}</span><span>{item.cost} 金币 · 成长值 +{item.exp}</span></div>
+                ))}
               </div>
               <button type="button" className="pet-primary" onClick={() => openSheet('history')}>{sheetTitles.history}</button>
             </>
@@ -569,7 +566,7 @@ export const PetPage: React.FC<PetPageProps> = ({
                 </div>
                 <div>
                   {DAILY_TASKS.map(id => {
-                    const label = { touch: '摸摸' + pet.name, feed: '喂一次小鱼干', record: '记账或无消费打卡' }[id];
+                    const label = { touch: '摸摸' + pet.name, feed: '喂一次猫', record: '记账或无消费打卡' }[id];
                     const cta = { touch: '去摸摸', feed: '去投喂', record: syncingTask || ledgerPending ? '同步中' : todayExpenseId ? '重试' : '去记账' }[id];
                     const claimed = tasks[id] === 'claimed';
                     const done = tasks[id] === 'done';

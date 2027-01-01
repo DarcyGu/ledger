@@ -43,9 +43,26 @@ function render(search: ListSearch | null, ledgerPending = false, displayMode: '
 }
 
 test('list keeps month controls beside search except when searching all months', () => {
-  assert.match(render(null), /<h1[^>]*>12月<\/h1>.*aria-label="搜索账单".*aria-label="上个月".*aria-label="下个月"/);
-  assert.match(render({ query: '咖啡', allMonths: false }), /搜索范围.*aria-label="上个月".*aria-label="下个月"/);
-  assert.doesNotMatch(render({ query: '咖啡', allMonths: true }), /aria-label="(上|下)个月"/);
+  assert.match(render(null), /aria-label="上个月".*<h1.*12月.*<\/h1>.*aria-label="下个月".*aria-label="搜索账单".*月支出.*¥25\.65/);
+  assert.doesNotMatch(render(null), /<h1[^>]*>.*?2026年12月.*?<\/h1>/);
+  assert.match(render({ query: '咖啡', allMonths: false }), /搜索范围.*aria-label="上个月".*aria-label="下个月".*选择月份/);
+  assert.doesNotMatch(render({ query: '咖啡', allMonths: true }), /aria-label="(上|下)个月"|选择月份|ledger-month/);
+});
+
+test('both ledger views keep the owner, streak and settings separate from the month and its total', () => {
+  for (const displayMode of ['calendar', 'list'] as const) {
+    const html = renderToStaticMarkup(createElement(MonthCalendar, {
+      year: 2025, monthIndex: 3, direction: 0, todayKey: '2026-12-12', selectedDateKey: null,
+      expenses: rows.slice(3), audToCnyRate: 4.7, ledgerPending: false, displayMode,
+      partnerName: '小满今天也要早点睡', ownerFilter: 'partner', onChangeOwnerFilter() {},
+      partnerStreak: { status: 'active', days: 128 }, accountButton: createElement('button', null, '账号与设置'),
+      search: null, onSearchChange() {}, onChangeMonth() {}, onSelectDate() {}, onOpenDay() {},
+    }));
+    const [header, content] = html.split('</header>');
+    assert.match(header, /账单归属.*我的.*aria-label="小满今天也要早点睡" aria-pressed="true".*搭档.*双人连续记录 128 天.*账号与设置/);
+    assert.doesNotMatch(header, /ledger-month|¥45/);
+    assert.match(content, /上个月.*<h1.*2025年4月.*<\/h1>.*下个月.*月支出.*¥45\.00/);
+  }
 });
 
 test('search is list-only and totals include only matched rows, including across years', () => {
@@ -59,7 +76,7 @@ test('search is list-only and totals include only matched rows, including across
   assert.match(all, /2 条结果/);
   assert.match(all, /¥66.15/);
   assert.match(all, /2025年4月18日/);
-  assert.match(all, /class="ledger-month" disabled=""/);
+  assert.doesNotMatch(all, /ledger-month|选择月份/);
   assert.match(render({ query: '书', allMonths: true }), /未找到相关账单/);
   const pending = render({ query: '咖啡', allMonths: true }, true);
   assert.match(pending, /搜索中/);
@@ -67,7 +84,7 @@ test('search is list-only and totals include only matched rows, including across
 });
 
 test('both dates and entries open details, including no-spend dates', () => {
-  const detailCount = (html: string) => html.split('</header>')[1].match(/aria-haspopup="dialog"/g)?.length;
+  const detailCount = (html: string) => html.match(/aria-haspopup="dialog"(?! aria-expanded)/g)?.length;
   assert.equal(detailCount(render(null)), 4);
   const matches = render({ query: '咖啡', allMonths: false });
   assert.equal(detailCount(matches), 2);

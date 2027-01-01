@@ -1,0 +1,162 @@
+.pet-feeder {
+  position: absolute;
+  bottom: var(--dock-clearance);
+  left: calc(50% - min(27cqw, 160px));
+  translate: -50%;
+  width: clamp(70px, 22cqw, 90px);
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  touch-action: manipulation;
+}
+.pet-feeder .pet-glass {
+  min-height: 23px;
+  padding-inline: 11px;
+  font-size: 12px;
+}
+.pet-bowl {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.5;
+  background: url('/assets/pet/food/bowl.webp') center / contain no-repeat;
+  filter: drop-shadow(1px 4px 3px #5a301f55);
+}
+.pet-bowl-fill {
+  position: absolute;
+  left: 10%;
+  top: -9%;
+  width: 80%;
+  height: 67%;
+  clip-path: ellipse(50% 85% at 50% 15%);
+}
+.pet-bowl-fill img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  filter: drop-shadow(1px 3px 3px #59311873);
+}
+.pet-bowl-fill img[data-food="kibble"] { top: auto; height: 85%; }
+.pet-bowl-fill[data-double="true"] img { width: 63%; bottom: 4%; top: auto; }
+.pet-bowl-fill img + img { left: auto; }
+
+/* Make room for the dish while keeping the cat, bed and furniture together. */
+.pet-content[data-feeding="true"] .pet-feeder { visibility: hidden; }
+@media (orientation: portrait) {
+  .pet-content[data-feeding="true"] .pet-room {
+    transform: translateY(clamp(-90px, var(--paws) - 315px, 0px));
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .pet-content:not(.is-shopping) .pet-room { transition: transform .2s ease-out; }
+  }
+}
+.is-feeding > [aria-hidden] {
+  background: linear-gradient(#36241912, transparent 46%, #3b211522);
+}
+/* Keep the floating dish inside the sheet's bounds during the entire swipe. */
+.is-feeding .pet-sheet {
+  padding-top: 52px;
+  background: transparent;
+  color: #352d24;
+  box-shadow: none;
+  border-radius: 0;
+}
+.is-feeding .pet-sheet::before {
+  content: "";
+  position: absolute;
+  inset: 52px 0 0;
+  background: linear-gradient(165deg, #fffaf1f5, #f9efe2ed);
+  -webkit-backdrop-filter: blur(28px) saturate(120%);
+  backdrop-filter: blur(28px) saturate(120%);
+  border-radius: 28px 28px 0 0;
+  box-shadow: 0 3px 20px #4b36231a;
+}
+.is-feeding .pet-sheet-heading {
+  min-height: 48px;
+  padding: 0 20px;
+  justify-content: flex-start;
+}
+.is-feeding .pet-sheet-heading::before { display: none; }
+.is-feeding .pet-sheet-heading h2 { font-size: 15px; color: #554335; }
+.is-feeding .pet-sheet-heading button { color: #6c5a4b; right: 6px; }
+.pet-sheet-heading .pet-bowl {
+  position: absolute;
+  width: 106px;
+  top: 0;
+  left: 50%;
+  translate: -50% -60%;
+}
+.is-feeding .pet-sheet-body {
+  position: relative;
+  padding: 0 16px var(--safe-bottom-compact);
+  gap: 12px;
+}
+.pet-servings {
+  display: flex;
+  justify-content: center;
+  font-size: 12px;
+  color: #6c5844;
+  gap: 12px;
+}
+.pet-servings span + span { border-left: 1px solid #6c584437; padding-left: 12px; }
+.pet-menu {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pet-menu button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 110px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #a3724012;
+  border-radius: 17px;
+}
+.pet-menu button[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1.5px #00976f;
+  background: #00a57512;
+}
+.pet-menu button > svg {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  color: white;
+  background: #00976f;
+  border-radius: 50%;
+  padding: 2px;
+}
+.pet-menu img {
+  width: 76%;
+  height: 43px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 2px #6a321327);
+}
+.pet-food-cost { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #6c5844; }
+.pet-food-cost .pet-coin { width: 13px; }
+.is-feeding .pet-primary {
+  padding-inline: 16px;
+  border-radius: 99px;
+  box-shadow: none;
+  font-size: 15px;
+}
+.is-feeding .pet-primary:disabled { background: #8161411c; color: #75634f; opacity: 1; }
+@media (min-width: 600px) {
+  .is-feeding .pet-sheet::before { border-radius: 28px; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .pet-feeder { left: 74%; bottom: var(--dock-clearance); width: 68px; }
+  .is-feeding { justify-content: flex-end; padding: 0 12px 12px; }
+  .is-feeding .pet-sheet { width: 48%; }
+  .is-feeding .pet-sheet::before { border-radius: 24px; }
+  .is-feeding .pet-sheet-body { padding: 0 12px 12px; gap: 8px; }
+  .pet-menu button { height: 92px; }
+  .pet-menu img { height: 34px; }
+}

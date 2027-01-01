@@ -15,6 +15,7 @@ import type {
   PetCoinLedgerResponse,
   PetFeedResponse,
   PetTaskInput,
+  PetFoodId,
   PetStateResponse,
 } from '../types/pet';
 
@@ -509,7 +510,7 @@ export function claimYesterdayCoinsApi(
   return petWrite<PetClaimResponse>('claim', ctx, payload);
 }
 
-export function feedPetApi(payload: { mode: 'once'; expectedCost?: number; todayKey?: string }, ctx: PetContext) {
+export function feedPetApi(payload: { mode: 'once'; foodId?: PetFoodId; expectedCost?: number; todayKey?: string }, ctx: PetContext) {
   return petWrite<PetFeedResponse>('feed', ctx, { ...payload, timezoneOffset: new Date().getTimezoneOffset() });
 }
 

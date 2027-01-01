@@ -4,15 +4,24 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import App from '../src/App.tsx';
 import { AppNavigation } from '../src/components/AppNavigation.tsx';
-import { formatDateKey } from '../src/utils/date.ts';
+import { formatDateKey, getMonthGrid } from '../src/utils/date.ts';
+
+test('calendar fills four, five or six weeks without an empty last row', () => {
+  for (const [year, month, days, weeks] of [[2027, 2, 28, 4], [2028, 2, 29, 5], [2027, 5, 31, 6]]) {
+    const grid = getMonthGrid(year, month - 1, '2027-02-01');
+    assert.equal(grid.length, weeks * 7);
+    assert.equal(grid.filter(cell => cell.inCurrentMonth).length, days);
+    assert.ok(grid.slice(-7).some(cell => cell.inCurrentMonth));
+  }
+});
 
 test('first render has the real month and today, with no unverified balances or writes', () => {
   const html = renderToStaticMarkup(createElement(App));
   assert.match(html, /aria-label="月度记账视图" aria-busy="true"/);
   assert.match(html, /class="ledger-month"[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"/);
-  assert.ok(html.includes((new Date().getMonth() + 1) + '月支出'));
-  assert.match(html, /<h1[^>]*>\d{1,2}月<\/h1>.*aria-label="上个月".*aria-label="下个月"/);
-  assert.match(html, /<header class="ledger-heading">.*账号与设置.*<\/header>/);
+  const heading = html.match(/<h1[^>]*>(.*?)<\/h1>/)?.[1].replace(/<[^>]+>/g, '');
+  assert.equal(heading, (new Date().getMonth() + 1) + '月');
+  assert.match(html, /<header class="ledger-heading">.*我的账本.*账号与设置.*<\/header>.*aria-label="上个月".*<h1.*aria-label="下个月".*月支出.*—/);
   assert.doesNotMatch(html, /账单归属|打开双人聊天|暹罗猫小窝/);
   assert.ok(html.includes(`aria-pressed="true" aria-label="${formatDateKey(new Date())}"`));
   assert.equal(html.match(/>—</g)?.length, 2);
