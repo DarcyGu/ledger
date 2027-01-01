@@ -102,7 +102,7 @@
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .ledger-dock nav {
-    background: color-mix(in srgb, var(--color-raised) var(--dock-tint, 36%), transparent);
+    background: color-mix(in srgb, var(--color-raised) 20%, transparent);
     -webkit-backdrop-filter: blur(12px) saturate(145%);
     backdrop-filter: blur(12px) saturate(145%);
   }

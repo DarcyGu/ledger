@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, useReducedMotion } from 'motion/react';
-import { useEdgeSwipeBack } from '../hooks/useEdgeSwipeBack';
+import { AnimatePresence } from 'motion/react';
 import {
   ChevronDown, ChevronLeft, Pencil, ShoppingBag,
 } from 'lucide-react';
@@ -36,7 +35,6 @@ import { FoodPicker, PetBowl } from './PetFeeding';
 import { PetSheet } from './PetSheet';
 
 interface PetPageProps {
-  navigation: React.ReactNode;
   studio?: { config: RuntimeConfig['pet']; items: PetCatalogItem[]; shop: boolean; selected: PetCatalogItem };
   onBack: () => void;
   myUserId: string;
@@ -101,7 +99,6 @@ function historyGroup(iso: string, today: string, yesterday: string) {
 
 export const PetPage: React.FC<PetPageProps> = ({
   myUserId,
-  navigation,
   onBack,
   partner,
   pet,
@@ -306,9 +303,9 @@ export const PetPage: React.FC<PetPageProps> = ({
 
   const loading = !pet && isLoading;
   const busy = busyAction !== null;
-  const { level, stageLabel, expInLevel, expForNextLevel } = levelInfo;
+  const { level, expInLevel, expForNextLevel } = levelInfo;
   const progress = (
-    <span className="pet-progress" role="progressbar" aria-label="成长值" aria-valuenow={expInLevel}
+    <span className="pet-progress" role="progressbar" aria-label="经验值" aria-valuenow={expInLevel}
       aria-valuemin={0} aria-valuemax={expForNextLevel}>
       <span style={{ width: `${Math.min(100, expInLevel / expForNextLevel * 100)}%` }} />
     </span>
@@ -400,16 +397,8 @@ export const PetPage: React.FC<PetPageProps> = ({
   const setupLabel = pet ? '设置每日预算' : '领养暹罗猫';
   const sheetParent = sheet === 'rename' ? 'profile' : sheet === 'budget' ? 'wallet' : null;
 
-  const sectionRef = useRef<HTMLElement | null>(null);
-  const prefersReducedMotion = useReducedMotion();
-  useEdgeSwipeBack(sectionRef, {
-    enabled: !studio && !sheet,
-    onBack: leaveScene,
-    reducedMotion: Boolean(prefersReducedMotion),
-  });
-
   return (
-    <section ref={sectionRef} aria-label="双人暹罗猫小窝" className="pet-home">
+    <section aria-label="双人暹罗猫小窝" className="pet-home">
       <div className={shopOpen ? 'pet-content is-shopping' : 'pet-content'} data-feeding={sheet === 'feed' && !pendingClose} inert={!!sheet}>
         <div className="pet-scene" data-background={background}>
           <div className="pet-nav">
@@ -474,7 +463,6 @@ export const PetPage: React.FC<PetPageProps> = ({
             </div>
           ))}
         </div>
-        {ready && !shopOpen && navigation}
         {shopOpen && pet && (
           <PetShop key={studio?.selected.category} pet={pet} catalog={catalog} equipped={equipped}
             preview={studio?.selected ?? preview} busy={busy}
@@ -522,21 +510,20 @@ export const PetPage: React.FC<PetPageProps> = ({
               <div className="pet-row">
                 <div className="min-w-0">
                   <div className="truncate text-xl font-bold">{pet.name}</div>
-                  <p className="pet-caption">Lv.{level} · {stageLabel}</p>
+                  <p className="pet-caption">Lv.{level}</p>
                 </div>
                 <button className="pet-link" type="button" onClick={() => openSheet('rename')}><Pencil size={16} />改名</button>
               </div>
               <div>
-                <div className="pet-row mb-2 text-sm"><span>再获 {expForNextLevel - expInLevel} 成长值升级</span><span>{expInLevel} / {expForNextLevel}</span></div>
+                <div className="pet-row mb-2 text-sm"><span>再获 {expForNextLevel - expInLevel} 经验值升级</span><span>{expInLevel} / {expForNextLevel}</span></div>
                 {progress}
               </div>
               <div className="pet-group">
                 <div className="pet-row"><span>累计投喂</span><strong>{pet.totalFeeds} 次</strong></div>
                 {menu.map(item => (
-                  <div key={item.id} className="pet-row"><span>{item.name}</span><span>{item.cost} 金币 · 成长值 +{item.exp}</span></div>
+                  <div key={item.id} className="pet-row"><span>{item.name}</span><span>{item.cost} 金币 · 经验值 +{item.exp}</span></div>
                 ))}
               </div>
-              <button type="button" className="pet-primary" onClick={() => openSheet('history')}>{sheetTitles.history}</button>
             </>
           )}
           {sheet === 'history' && (
