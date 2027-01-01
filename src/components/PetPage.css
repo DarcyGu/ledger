@@ -1,5 +1,6 @@
 .pet-home {
-  position: fixed;
+  /* The body is fixed while in the room. Keep sheets above the sibling dock. */
+  position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
@@ -180,8 +181,10 @@ button .pet-name, .pet-level, .pet-primary {
   box-shadow: 1px 1px #fff6bb;
 }
 
+/* Keep the shared dock mounted so its selection can slide into the room. */
+main:has(> .pet-home):not(:has(.pet-feeder)) + .ledger-dock { display: none; }
+main:has(.pet-content[inert]) + .ledger-dock { interactivity: inert; }
 .pet-content:has(.pet-feeder) {
-  --dock-tint: 20%;
   --pet-controls-top: calc(var(--dock-edge) + 97px);
 }
 .pet-controls {

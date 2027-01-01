@@ -224,6 +224,7 @@ export default function App() {
   const sessionEpoch = useRef(0);
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('mine');
 
+  const chatFromPet = useRef(false);
   const ledgerReturn = useRef<{ page: 'calendar' | 'list' | 'statistics'; scrollY: number }>({ page: 'calendar', scrollY: 0 });
   const [activePage, setActivePage] = useState<AppActivePage>('calendar');
   const [listSearch, setListSearch] = useState<ListSearch | null>(null);
@@ -1707,6 +1708,7 @@ export default function App() {
   }, [verifying, awaitingSnapshot, activePage, authUser, partner, isCloudMode]);
 
   const openSubpage = useCallback((page: 'chat' | 'pet') => {
+    if (page === 'chat') chatFromPet.current = activePage === 'pet';
     if (activePage === 'calendar' || activePage === 'list' || activePage === 'statistics') {
       ledgerReturn.current = { page: activePage, scrollY: window.scrollY };
     }
@@ -1714,13 +1716,11 @@ export default function App() {
     setActivePage(page);
   }, [activePage]);
 
-  const closeSubpage = useCallback(() => {
-    restoreLedgerFromSubpage();
-  }, [restoreLedgerFromSubpage]);
-
   const openChatPage = useCallback(() => openSubpage('chat'), [openSubpage]);
-  const closeChatPage = closeSubpage;
-  const closePetPage = closeSubpage;
+  const closeChatPage = useCallback(() => {
+    if (chatFromPet.current) setActivePage('pet');
+    else restoreLedgerFromSubpage();
+  }, [restoreLedgerFromSubpage]);
   const navigation = (
     <AppNavigation
       activePage={activePage}
@@ -1769,8 +1769,7 @@ export default function App() {
         )}
         {inPetRoom ? (
           <PetPage
-            navigation={navigation}
-            onBack={closePetPage}
+            onBack={restoreLedgerFromSubpage}
             myUserId={authUser.id}
             partner={partner}
             pet={petState}
@@ -1885,7 +1884,7 @@ export default function App() {
         )}
       </main>
 
-      {!isFullPage && navigation}
+      {!inChatPage && navigation}
 
       <StreakModal
         isOpen={isStreakOpen}

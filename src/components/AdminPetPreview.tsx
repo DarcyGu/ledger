@@ -52,12 +52,14 @@ export function AdminPetPreview({ device, config, items, shop, selected }: Previ
         setDoc(frame);
       }} />
     {doc && createPortal(
-      <PetPage studio={{ config, items, shop, selected }} myUserId="a" partner={{ id: 'b', username: '小满' }}
-        navigation={<AppNavigation activePage="pet" paired ledgerPending={false} hasPetReward={false}
+      <>
+        <PetPage studio={{ config, items, shop, selected }} myUserId="a" partner={{ id: 'b', username: '小满' }}
+          pet={pet} isLoading={false} expenses={[]} todayKey="2026-01-02" audToCnyRate={5}
+          onBack={noAction} onAdopt={noAction} onFeed={noAction} onTask={noAction} onClaimYesterday={noAction}
+          onUpdatePet={noAction} onSetPartnerBudget={noAction} onGoToDate={noAction} />
+        {!shop && <AppNavigation activePage="pet" paired ledgerPending={false} hasPetReward={false}
           unreadChatCount={0} onSelectPage={noAction} />}
-        pet={pet} isLoading={false} expenses={[]} todayKey="2026-01-02" audToCnyRate={5}
-        onBack={noAction} onAdopt={noAction} onFeed={noAction} onTask={noAction} onClaimYesterday={noAction}
-        onUpdatePet={noAction} onSetPartnerBudget={noAction} onGoToDate={noAction} />,
+      </>,
       doc.body,
     )}
   </>;
