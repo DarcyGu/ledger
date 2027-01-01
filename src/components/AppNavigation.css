@@ -1,0 +1,177 @@
+/* Full-screen destinations can keep actions clear of the dock's last touch targets. */
+:root {
+  --dock-height: 56px;
+  /* Let the capsule extend into the bottom inset without touching the home indicator. */
+  --dock-bottom: max(16px, var(--safe-area-bottom) - 14px);
+  --dock-edge: calc(var(--dock-bottom) + var(--dock-height));
+  --dock-clearance: calc(var(--dock-edge) + 16px);
+}
+#root:has(.ledger-dock):not(:has(dialog[open])) { --toast-bottom: var(--dock-clearance); }
+.ledger-screen {
+  min-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: var(--dock-clearance);
+}
+.ledger-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 0 1px 4px 6px;
+}
+.ledger-owner-tabs {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  margin-left: -6px;
+  overflow: clip;
+}
+.ledger-owner-tabs button[aria-pressed] {
+  position: relative;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 15px;
+  font-weight: 500;
+}
+.ledger-owner-tabs button[aria-pressed=true] { color: var(--color-ink); font-weight: 650; }
+.ledger-owner-tabs button span:first-child { display: inline-block; }
+.ledger-owner-tabs button:not([data-compact]) span:last-child { display: none; }
+.ledger-owner-tabs button[data-compact] span:first-child {
+  position: absolute;
+  width: max-content;
+  visibility: hidden;
+}
+.ledger-owner-tabs[data-ready]::after {
+  content: "";
+  position: absolute;
+  inset: auto auto 2px 0;
+  width: 17px;
+  height: 2.5px;
+  border-radius: 3px;
+  background: var(--color-accent);
+  transform: translateX(calc(var(--selection-x) + var(--selection-width) / 2)) translateX(-50%);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ledger-owner-tabs::after { transition: transform .23s cubic-bezier(.22, 1, .36, 1); }
+  .ledger-owner-tabs button { transition: color .15s ease; }
+}
+.ledger-month {
+  min-width: 36px;
+  min-height: 44px;
+}
+.ledger-amount {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+}
+/* Keep the standard amount size unless a long total would touch the month controls. */
+.ledger-amount > :last-child {
+  font-size: clamp(11px, 158cqw / var(--characters), 1em);
+}
+.ledger-dock {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 0 max(20px, env(safe-area-inset-right)) var(--dock-bottom) max(20px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+.ledger-dock nav {
+  --pad: 5px;
+  --slot: calc((100% - 2 * var(--pad)) / var(--tabs));
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  width: min(100%, calc(62px * var(--tabs) + 2 * var(--pad)));
+  height: var(--dock-height);
+  padding: var(--pad);
+  border-radius: 100px;
+  background: var(--color-raised);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ledger-dock nav {
+    background: color-mix(in srgb, var(--color-raised) var(--dock-tint, 36%), transparent);
+    -webkit-backdrop-filter: blur(12px) saturate(145%);
+    backdrop-filter: blur(12px) saturate(145%);
+  }
+}
+.ledger-dock nav::before, .ledger-dock nav::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border-radius: inherit;
+}
+/* A fine edge in the glass, fading to almost nothing at the sides. */
+.ledger-dock nav::before {
+  inset: 0;
+  padding: 1px;
+  background: linear-gradient(#ffffff33, #ffffff0a 23%, #ffffff06 70%, #ffffff24);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+.ledger-dock nav::after {
+  inset: var(--pad) auto var(--pad) var(--pad);
+  width: var(--slot);
+  transform: translateX(calc(var(--drag-position, var(--selected)) * 100%));
+  background: color-mix(in srgb, var(--color-ink) 7%, transparent);
+}
+.ledger-dock nav, .ledger-dock button { touch-action: pan-y; }
+.ledger-dock button {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  color: var(--color-secondary);
+}
+.ledger-dock button > * { pointer-events: none; }
+.ledger-dock button[aria-current] { color: var(--color-accent); }
+.ledger-dock button:disabled { opacity: .4; }
+.ledger-dock button span {
+  position: absolute;
+  border-radius: 100px;
+  box-shadow: 0 0 0 1.5px var(--color-raised);
+}
+.ledger-reward-dot {
+  top: calc(50% - 15px);
+  left: calc(50% + 8px);
+  width: 7px;
+  height: 7px;
+  background: var(--color-notification);
+}
+.ledger-unread {
+  top: calc(50% - 22px);
+  left: calc(50% + 5px);
+  display: grid;
+  place-items: center;
+  height: 18px;
+  min-width: 18px;
+  padding: 0 4px;
+  background: var(--color-accent);
+  color: var(--color-on-action);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ledger-dock nav::after { transition: transform .36s cubic-bezier(.25, 1.27, .32, 1); }
+  .ledger-dock nav[data-dragging]::after { transition: none; }
+  .ledger-dock button { transition: color .2s; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ledger-dock nav { background: var(--color-raised); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

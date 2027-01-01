@@ -79,10 +79,10 @@ db('SET', petRoomKey('alpha', 'beta'), JSON.stringify({
   name: offline ? '麻薯' : '小瑶', exp: 800, coins: adminPreview ? 8000 : 520, totalFeeds: 80, budgetsByUser: { alpha: 140, beta: 110 }, createdAt: now,
   actionHistory: taskPreview ? Array.from({ length: MAX_ACTION_HISTORY }, (_, i) => ({
     actorId: i % 2 ? 'alpha' : 'beta', actorName: i % 2 ? '阿青' : '小满',
-    summary: ['摸了摸麻薯', '完成了今日记账', '喂了麻薯小鱼干', '摸了摸麻薯', '完成了无消费打卡', '喂了麻薯小鱼干'][i % 6],
+    summary: ['摸了摸麻薯', '完成了今日记账', '给麻薯喂了猫粮', '摸了摸麻薯', '完成了无消费打卡', '给麻薯喂了猫粮'][i % 6],
     ...(i % 3 === 2 ? { feedCount: 1, spentCoins: FEED_COST_COINS, reward: TASK_REWARDS.feed } : {}),
     createdAt: new Date(now.getTime() - (24 + i * 4) * 3600000),
-  })) : [{ actorId: 'beta', actorName: '小满', summary: '喂了 3 条小鱼干', createdAt: now }],
+  })) : [{ actorId: 'beta', actorName: '小满', summary: '喂了 3 份猫粮', createdAt: now }],
 }));
 db('RPUSH', chatRoomKey('alpha', 'beta'), JSON.stringify({
   id: 'first', senderId: 'beta', text: taskPreview ? '周末我们去海边散步吧？' : '刚喂完小瑶，周末我们去海边散步吧？', createdAt: now,

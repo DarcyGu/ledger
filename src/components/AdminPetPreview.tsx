@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createInitialSharedPetState, type PetCatalogItem } from '../../edge-functions/_lib/petConfig';
 import type { RuntimeConfig } from '../../edge-functions/_lib/runtimeConfig';
+import { AppNavigation } from './AppNavigation';
 import { PetPage } from './PetPage';
 
 export const devices = [
@@ -34,8 +35,7 @@ export function AdminPetPreview({ device, config, items, shop, selected }: Previ
   useLayoutEffect(() => {
     if (!doc) return;
     const root = doc.documentElement.style;
-    root.setProperty('--safe-bottom', Math.max(34, device.bottom + 16) + 'px');
-    root.setProperty('--safe-bottom-compact', Math.max(24, device.bottom + 10) + 'px');
+    root.setProperty('--safe-area-bottom', device.bottom + 'px');
     for (const [side, inset] of Object.entries({ top: device.top, bottom: device.bottom, left: device.side, right: device.side })) {
       root.setProperty('--pet-inset-' + side, inset + 'px');
     }
@@ -53,6 +53,8 @@ export function AdminPetPreview({ device, config, items, shop, selected }: Previ
       }} />
     {doc && createPortal(
       <PetPage studio={{ config, items, shop, selected }} myUserId="a" partner={{ id: 'b', username: '小满' }}
+        navigation={<AppNavigation activePage="pet" paired ledgerPending={false} hasPetReward={false}
+          unreadChatCount={0} onSelectPage={noAction} />}
         pet={pet} isLoading={false} expenses={[]} todayKey="2026-01-02" audToCnyRate={5}
         onBack={noAction} onAdopt={noAction} onFeed={noAction} onTask={noAction} onClaimYesterday={noAction}
         onUpdatePet={noAction} onSetPartnerBudget={noAction} onGoToDate={noAction} />,

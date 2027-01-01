@@ -5,7 +5,7 @@
   --bed-width: min(72vw, var(--preview-height) * .62, 450px);
   --shop-paws: max(var(--preview-height) * .2, var(--bed-width) * .23 + var(--shop-overlap) + 8px);
   --cat-height: min(55vw, 27.5dvh, 370px, (var(--preview-height) - var(--shop-paws) - var(--nav-top) - 48px) * .85);
-  --paws: max(30cqh, calc(var(--safe-bottom) + 124px + var(--bed-width) * .25));
+  --paws: max(30cqh, calc(var(--pet-controls-top, var(--safe-bottom) + 124px) + var(--bed-width) * .25));
   --horizon: calc(var(--paws) + 4cqh);
   --furniture-size: min(32cqw, 27cqh);
   --furniture-height: min(43cqw, 33cqh);

@@ -1,8 +1,10 @@
 @import "./components/StatisticsPage.css";
+@import "./components/AppNavigation.css";
 @import "./components/SettingsDrawer.css";
 @import "./components/PetShop.css";
 @import "./components/PetRoom.css";
 @import "./components/PetPage.css";
+@import "./components/PetFeeding.css";
 @import "tailwindcss";
 @import "./theme.css";
 
@@ -10,8 +12,9 @@
   :root {
     --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Noto Sans SC", "Plus Jakarta Sans", sans-serif;
     --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
-    --safe-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 16px), 34px);
-    --safe-bottom-compact: max(calc(env(safe-area-inset-bottom, 0px) + 10px), 24px);
+    --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-bottom: max(calc(var(--safe-area-bottom) + 16px), 34px);
+    --safe-bottom-compact: max(calc(var(--safe-area-bottom) + 10px), 24px);
   }
 
   html,
@@ -44,6 +47,24 @@
   input[type="number"] {
     -moz-appearance: textfield;
     appearance: textfield;
+  }
+}
+
+.ios-status-tint { display: none; }
+
+/* Keep one fixed colour across route changes. iOS samples the computed background
+   of boxes taller than 10px. Clipping to empty text leaves the scene untouched. */
+@supports (-webkit-touch-callout: none) and (-webkit-background-clip: text) {
+  .ios-status-tint {
+    display: block;
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 100;
+    height: 12px;
+    pointer-events: none;
+    background-color: var(--color-canvas);
+    -webkit-background-clip: text;
+    background-clip: text;
   }
 }
 

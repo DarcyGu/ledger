@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { X } from 'lucide-react';
 import type { PartnerStreak } from '../utils/streak';
-import { IosUserIcon } from './IosIcons';
+import { IosUserIcon, SparkGradients } from './IosIcons';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { useSheetMotion } from '../hooks/useSheetMotion';
 
@@ -27,6 +27,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const isLit = streak.status === 'active';
+  const sparkId = React.useId();
 
   return (
     <AnimatePresence>
@@ -65,7 +66,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                   }
                   transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
                   className={`absolute inset-3 rounded-full blur-xl ${
-                    isLit ? 'bg-amber-400/35' : 'bg-ink/10'
+                    isLit ? 'bg-streak/30' : 'bg-ink/10'
                   }`}
                 />
 
@@ -75,7 +76,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                     <motion.span
                       animate={{ y: [6, -22], opacity: [0, 1, 0], scale: [0.6, 1, 0.4] }}
                       transition={{ duration: 1.8, repeat: Infinity, ease: 'easeOut' }}
-                      className="absolute top-5 left-7 w-2 h-2 rounded-full bg-amber-400"
+                      className="absolute top-5 left-7 w-2 h-2 rounded-full bg-streak"
                     />
                     <motion.span
                       animate={{ y: [8, -24], opacity: [0, 0.9, 0], scale: [0.5, 1, 0.3] }}
@@ -85,7 +86,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                         repeat: Infinity,
                         ease: 'easeOut',
                       }}
-                      className="absolute top-6 right-7 w-1.5 h-1.5 rounded-full bg-amber-300"
+                      className="absolute top-6 right-7 w-1.5 h-1.5 rounded-full bg-orange-300"
                     />
                     <motion.span
                       animate={{ y: [4, -18], opacity: [0, 0.85, 0], scale: [0.5, 0.9, 0.4] }}
@@ -124,33 +125,15 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                     ease: 'easeInOut',
                   }}
                 >
-                  <defs>
-                    <linearGradient id="sparkOuterLit" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#FDE047" />
-                      <stop offset="55%" stopColor="#FBBF24" />
-                      <stop offset="100%" stopColor="#F59E0B" />
-                    </linearGradient>
-                    <linearGradient id="sparkInnerLit" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#FEF3C7" />
-                      <stop offset="100%" stopColor="#FCD34D" />
-                    </linearGradient>
-                    <linearGradient id="sparkOuterGray" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#CBD5E1" />
-                      <stop offset="100%" stopColor="#94A3B8" />
-                    </linearGradient>
-                    <linearGradient id="sparkInnerGray" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#F1F5F9" />
-                      <stop offset="100%" stopColor="#CBD5E1" />
-                    </linearGradient>
-                  </defs>
+                  <SparkGradients id={sparkId} lit={isLit} />
 
                   <path
                     d="M33.5 7C33.5 7 41 15.5 41 23.5C41 26.8 39.6 29.4 38.2 31.2C41.2 29.4 43.2 26 43.5 22C48.2 26.8 51 32.8 51 39C51 49.5 42.5 57 32 57C21.5 57 13 49.5 13 39C13 30.2 19.2 23.2 25.4 17.5C29.4 13.8 32.5 10.5 33.5 7Z"
-                    fill={isLit ? 'url(#sparkOuterLit)' : 'url(#sparkOuterGray)'}
+                    fill={`url(#${sparkId}-outer)`}
                   />
                   <motion.path
                     d="M32.5 31C32.5 31 39.5 37.5 39.5 44C39.5 48.7 36.1 52.5 32 52.5C27.9 52.5 24.5 48.7 24.5 44C24.5 39.2 28.8 35.2 32.5 31Z"
-                    fill={isLit ? 'url(#sparkInnerLit)' : 'url(#sparkInnerGray)'}
+                    fill={`url(#${sparkId}-inner)`}
                     animate={
                       prefersReducedMotion || !isLit
                         ? undefined
@@ -193,7 +176,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                 你们已经连续记录{' '}
                 <span
                   className={`font-num text-2xl mx-0.5 ${
-                    isLit ? 'text-warning' : 'text-muted'
+                    isLit ? 'text-streak' : 'text-muted'
                   }`}
                 >
                   {streak.days}

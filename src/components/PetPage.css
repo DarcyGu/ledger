@@ -56,11 +56,11 @@
   max-width: 1100px;
   margin-inline: auto;
 }
-.pet-glass, .pet-setup-note, .pet-recent, .pet-feed, .pet-controls .pet-primary {
+.pet-glass, .pet-setup-note, .pet-controls .pet-primary {
   -webkit-backdrop-filter: blur(17px) saturate(145%);
   backdrop-filter: blur(17px) saturate(145%);
 }
-.pet-glass, .pet-setup-note, .pet-recent {
+.pet-glass, .pet-setup-note {
   background: rgb(255 253 248 / 58%);
   color: #172e2a;
 }
@@ -75,9 +75,34 @@
   font-size: 15px;
   font-weight: 600;
 }
+.pet-shortcuts { margin-right: auto; padding: 0; gap: 0; flex: none; }
+.pet-shortcuts button {
+  position: relative;
+  min-height: 44px;
+  padding-inline: clamp(9px, 3.4cqw, 14px);
+}
+.pet-shortcuts button + button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 15px;
+  height: 14px;
+  width: 1px;
+  background: #23383232;
+}
+.pet-task-dot {
+  position: absolute;
+  top: 10px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  background: var(--color-notification);
+  border-radius: 50%;
+}
 .pet-back { padding: 0; width: 44px; margin-right: auto; }
-.pet-shop-entry svg, .pet-reward.available { color: #00523e; }
-.pet-balance { max-width: 42%; padding-inline: 12px; }
+.pet-shop-entry { flex: none; }
+.pet-shop-entry svg { color: #00523e; }
+.pet-balance { min-width: 0; max-width: 42%; padding-inline: 12px; }
 .pet-balance svg, .pet-name svg { opacity: .7; }
 .pet-nav h1 {
   position: absolute;
@@ -109,7 +134,7 @@
   letter-spacing: .01em;
 }
 .pet-name svg { margin-right: -16px; }
-button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
+button .pet-name, .pet-level, .pet-primary {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -155,8 +180,10 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   box-shadow: 1px 1px #fff6bb;
 }
 
-/* Leave the action row accessible when a notice replaces recent activity. */
-#root:has(.pet-content:not([inert])) { --toast-bottom: calc(var(--safe-bottom) + 64px); }
+.pet-content:has(.pet-feeder) {
+  --dock-tint: 20%;
+  --pet-controls-top: calc(var(--dock-edge) + 97px);
+}
 .pet-controls {
   position: absolute;
   bottom: var(--safe-bottom);
@@ -166,7 +193,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   translate: -50%;
   color: var(--color-ink);
 }
-.pet-setup-note, .pet-recent {
+.pet-setup-note {
   border-radius: 99px;
   padding-inline: 12px;
   width: max-content;
@@ -179,20 +206,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   font-weight: 500;
 }
 .pet-setup-note { display: grid; place-items: center; }
-.pet-recent .pet-coin-change { color: inherit; }
-.pet-recent :is(svg, .pet-when, .pet-task-bonus) { color: #344540; }
-.pet-when { flex-shrink: 0; color: var(--color-muted); font-size: 12px; }
-.pet-recent:has(.pet-task-bonus) { font-size: 13px; padding-inline: 10px 7px; }
-.pet-recent .pet-coin-change:has(.pet-task-bonus) { font-size: 12px; }
-.pet-actions {
-  display: flex;
-  gap: 10px;
-  height: 54px;
-  white-space: nowrap;
-  font-weight: 600;
-}
-.pet-reward { width: 32%; font-size: 15px; padding-inline: 4px; }
-.pet-feed, .pet-primary {
+.pet-primary {
   border-radius: 16px;
   background: var(--color-action);
   color: var(--color-on-action);
@@ -200,31 +214,16 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   font-weight: 600;
 }
 .pet-primary { width: 100%; min-height: 48px; }
-.pet-controls .pet-primary, .pet-feed {
+.pet-controls .pet-primary {
   border-radius: 99px;
   background: color-mix(in srgb, var(--color-action) 88%, transparent);
   box-shadow: none;
 }
-.pet-feed {
-  flex: 1;
-  display: flex;
-  overflow: hidden;
-  font-size: 16px;
-}
-.pet-price { gap: 4px; font-size: 14px; }
-.pet-price .pet-coin { width: 15px; }
-.pet-insufficient { font-size: 12px; font-weight: 500; }
 @container (width < 355px) or (height < 365px) {
   .pet-controls { padding-inline: 11px; }
-  .pet-actions { gap: 7px; }
-  .pet-feed, .pet-reward { font-size: 14px; }
-  .pet-feed, .pet-reward, .pet-recent { gap: 5px; }
-  .pet-setup-note, .pet-recent { font-size: 13px; }
+  .pet-setup-note { font-size: 13px; }
+  .pet-shortcuts { font-size: 14px; }
 }
-@container (width < 320px) {
-  .pet-feed > svg, .pet-reward svg { display: none; }
-}
-
 @media (orientation: landscape) and (max-height: 540px) {
   .pet-content { min-height: 284px; }
   .pet-title, .pet-controls {
@@ -235,8 +234,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   }
   .pet-title { top: 26cqh; }
   .pet-controls { bottom: max(var(--pet-inset-bottom, env(safe-area-inset-bottom)), 14px); }
-  .pet-actions { height: 48px; }
-  .pet-setup-note, .pet-recent { margin-bottom: 3px; }
+  .pet-setup-note { margin-bottom: 3px; }
 }
 @container (width < 355px) {
   .pet-nav { inset-inline: max(10px, var(--pet-inset-left, env(safe-area-inset-left))) max(10px, var(--pet-inset-right, env(safe-area-inset-right))); gap: 6px; }
@@ -245,7 +243,7 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   .pet-nav h1 { font-size: 16px; }
 }
 @container (width < 315px) {
-  .is-shopping .pet-balance svg { display: none; }
+  .pet-balance svg, .pet-shop-entry svg { display: none; }
   .is-shopping .pet-nav h1 { font-size: 14px; }
 }
 .pet-overlay {
@@ -419,6 +417,8 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
 }
 .pet-history h3 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
 .pet-history li {
+  position: relative;
+  padding-left: 15px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content 56px;
   align-items: center;
@@ -426,6 +426,26 @@ button .pet-name, .pet-level, .pet-primary, .pet-feed, .pet-recent, .pet-price {
   font-size: 13px;
   line-height: 20px;
 }
+.pet-history li::before, .pet-history li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 1px;
+  height: calc(100% + 12px);
+  background: var(--color-line);
+}
+.pet-history li::before {
+  z-index: 1;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  translate: 0 -50%;
+  border-radius: 50%;
+  background: var(--color-muted);
+  box-shadow: 0 0 0 4px var(--color-surface);
+}
+.pet-history:first-of-type li:first-child::before { background: var(--color-accent); }
 .pet-history li:not(:has(.pet-coin-change)) p { grid-column: span 2; }
 .pet-history time { font-size: 12px; line-height: inherit; text-align: right; white-space: nowrap; }
 .pet-history li + li { margin-top: 12px; }

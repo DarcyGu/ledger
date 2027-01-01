@@ -31,14 +31,14 @@ export interface CalendarCell {
 }
 
 /**
- * Generates a 35 or 42 cell Monday-first calendar grid for a given year & 0-indexed month.
+ * Include only the Monday–Sunday weeks that intersect the given month.
  */
 export function getMonthGrid(year: number, monthIndex: number, todayKey: string): CalendarCell[] {
   const firstDay = new Date(year, monthIndex, 1);
   // Convert Sunday=0..Saturday=6 into Monday=0..Sunday=6
   const startOffset = (firstDay.getDay() + 6) % 7;
   const daysInMonth = getMonthDaysCount(year, monthIndex);
-  const totalCells = startOffset + daysInMonth > 35 ? 42 : 35;
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
 
   const cells: CalendarCell[] = [];
   for (let i = 0; i < totalCells; i++) {

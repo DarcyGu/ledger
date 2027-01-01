@@ -52,51 +52,37 @@ export const IosUserIcon: React.FC<{ className?: string }> = ({ className }) => 
   );
 };
 
+export function SparkGradients({ id, lit }: { id: string; lit: boolean }) {
+  return (
+    <defs>
+      <linearGradient id={`${id}-outer`} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor={lit ? '#FFE361' : '#CBD5E1'} />
+        {lit && <stop offset="52%" stopColor="#FFB21F" />}
+        <stop offset="100%" stopColor={lit ? '#FF512B' : '#94A3B8'} />
+      </linearGradient>
+      <linearGradient id={`${id}-inner`} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor={lit ? '#FFF8BC' : '#F1F5F9'} />
+        <stop offset="100%" stopColor={lit ? '#FFDB42' : '#CBD5E1'} />
+      </linearGradient>
+    </defs>
+  );
+}
+
 export const MiniSparkIcon: React.FC<{ lit: boolean; className?: string }> = ({
   lit,
   className,
 }) => {
-  const outerGradId = useId();
-  const innerGradId = useId();
-
+  const id = useId();
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id={outerGradId} x1="0" y1="0" x2="0" y2="1">
-          {lit ? (
-            <>
-              <stop offset="0%" stopColor="#FDE047" />
-              <stop offset="55%" stopColor="#FBBF24" />
-              <stop offset="100%" stopColor="#F59E0B" />
-            </>
-          ) : (
-            <>
-              <stop offset="0%" stopColor="#CBD5E1" />
-              <stop offset="100%" stopColor="#94A3B8" />
-            </>
-          )}
-        </linearGradient>
-        <linearGradient id={innerGradId} x1="0" y1="0" x2="0" y2="1">
-          {lit ? (
-            <>
-              <stop offset="0%" stopColor="#FEF3C7" />
-              <stop offset="100%" stopColor="#FCD34D" />
-            </>
-          ) : (
-            <>
-              <stop offset="0%" stopColor="#F1F5F9" />
-              <stop offset="100%" stopColor="#CBD5E1" />
-            </>
-          )}
-        </linearGradient>
-      </defs>
+      <SparkGradients id={id} lit={lit} />
       <path
         d="M12.6 2.6C12.6 2.6 15.4 5.8 15.4 8.8C15.4 10.05 14.9 11.05 14.35 11.75C15.5 11.05 16.25 9.75 16.35 8.25C18.1 10.05 19.15 12.3 19.15 14.65C19.15 18.6 15.95 21.4 12 21.4C8.05 21.4 4.85 18.6 4.85 14.65C4.85 11.35 7.2 8.7 9.5 6.55C11.05 5.15 12.2 3.9 12.6 2.6Z"
-        fill={`url(#${outerGradId})`}
+        fill={`url(#${id}-outer)`}
       />
       <path
         d="M12.2 11.65C12.2 11.65 14.8 14.1 14.8 16.5C14.8 18.25 13.55 19.7 12 19.7C10.45 19.7 9.2 18.25 9.2 16.5C9.2 14.7 10.8 13.2 12.2 11.65Z"
-        fill={`url(#${innerGradId})`}
+        fill={`url(#${id}-inner)`}
       />
     </svg>
   );

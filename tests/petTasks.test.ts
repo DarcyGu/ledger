@@ -2,16 +2,20 @@ import { expenseMutation } from '../edge-functions/_lib/ledgerMonths.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   DEFAULT_PET_RULES, MAX_ACTION_HISTORY, sanitizePetCoinLedgerEntry, sanitizeSharedPetState, shiftUtcDateKey,
-  type SharedPetState,
+  type PetFoodId, type SharedPetState,
 } from '../edge-functions/_lib/petConfig.ts';
 import { applyFeedPet, applyPetTasks, assertPetCoinChange } from '../edge-functions/_lib/petLogic.ts';
 import { expensesHashKey, petCoinLedgerKey, petRoomKey, sessionKey, sha256Hex, userKeyById } from '../edge-functions/_lib/upstashLedger.ts';
 import { petRequest } from './petRequestFixture.ts';
 import { handlePetRequest } from '../edge-functions/_lib/petRequest.ts';
 import { petTasksApi } from '../src/api/client.ts';
-import { petActivity } from '../src/utils/petActivity.ts';
+import { petActivity, todaysServings } from '../src/utils/petActivity.ts';
+import { formatDateKey } from '../src/utils/date.ts';
+import { PetBowl } from '../src/components/PetFeeding.tsx';
 
 const a = { id: 'a', username: '阿青' };
 const b = { id: 'b', username: '小满' };
@@ -53,6 +57,65 @@ test('daily tasks are independent, verified, claimed once and survive history ev
   assert.throws(() => assertPetCoinChange(pet.coins, paid.pet.coins, paid.coinEntries.slice(1)));
   assert.equal(applyPetTasks(sanitizeSharedPetState(paid.pet), a, [], claim('touch')).ok, false);
   assert.ok(applyPetTasks(paid.pet, b, [], claim('feed')).ok);
+});
+
+test('the shared bowl combines identical portions and separates different foods', () => {
+  const bowl = (...servings: PetFoodId[]) =>
+    renderToStaticMarkup(createElement(PetBowl, { servings }));
+  assert.doesNotMatch(bowl(), /<img/);
+  assert.equal(bowl('salmon', 'salmon'), bowl('salmon'));
+  const mixed = bowl('kibble', 'chicken');
+  assert.match(mixed, /data-double="true"/);
+  assert.match(mixed, /<img[^>]*kibble\.webp.*<img[^>]*chicken\.webp/);
+});
+
+test('the bowl keeps only the last serving from each person, even after history eviction', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 31, 23, 59, 59).getTime() });
+  const localToday = () => formatDateKey(new Date());
+  const bowl = (pet: SharedPetState) => todaysServings(pet, a.id, b.id, localToday());
+  const feed = (pet: SharedPetState, actor: typeof a, foodId: string, expectedCost: number) => {
+    const result = applyFeedPet(pet, actor, { ...clock(), foodId, expectedCost });
+    assert.ok(result.ok);
+    assert.equal(result.gainedExp, expectedCost);
+    assert.equal(result.spentCoins, expectedCost);
+    assert.equal(sanitizePetCoinLedgerEntry(result.coinEntry)?.foodId, foodId);
+    return sanitizeSharedPetState(JSON.parse(JSON.stringify(result.pet)))!;
+  };
+  assert.deepEqual(bowl(room()), []);
+  const first = feed(room(), a, 'kibble', 10);
+  const paid = applyPetTasks(first, a, [], claim('feed'));
+  assert.ok(paid.ok);
+  const changed = feed(paid.pet, a, 'chicken', 15);
+  assert.deepEqual(bowl(changed), [{ uid: 'a', foodId: 'chicken' }]);
+  assert.deepEqual(changed.actionHistory.map(e => [e.foodId, e.reward]), [['chicken', undefined], ['kibble', 20]]);
+  assert.equal(changed.coins, 495);
+  assert.equal(changed.dailyTasksByUser?.a[today()].feed, 'claimed');
+  assert.equal(changed.dailyTasksByUser?.b?.[today()]?.feed, undefined);
+  let pet = changed;
+  for (let i = 0; i <= MAX_ACTION_HISTORY; i++) {
+    pet = i % 2 ? feed(pet, b, 'kibble', 10) : feed(pet, b, 'salmon', 20);
+  }
+  assert.ok(pet.actionHistory.every(entry => entry.actorId === b.id));
+  assert.equal(pet.dailyTasksByUser?.b[today()].feed, 'done');
+  assert.deepEqual(bowl(pet), [{ uid: 'a', foodId: 'chicken' }, { uid: 'b', foodId: 'salmon' }]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(bowl(pet), []);
+  assert.deepEqual(bowl(feed(pet, b, 'kibble', 10)), [{ uid: 'b', foodId: 'kibble' }]);
+});
+
+test('feeding checks the selected price, balance and food before charging', () => {
+  for (const params of [
+    { foodId: 'unknown', expectedCost: 10 }, { foodId: null }, { foodId: 'salmon' },
+    { foodId: 'salmon', expectedCost: 10 }, { foodId: 'kibble', expectedCost: 20 },
+  ]) assert.equal(applyFeedPet(room(), a, { ...clock(), ...params }).ok, false);
+  const params = { ...clock(), foodId: 'salmon', expectedCost: 20 };
+  assert.equal(applyFeedPet({ ...room(), coins: 19 }, a, params).ok, false);
+  const rules = { ...DEFAULT_PET_RULES, feedCostCoins: 15, feedGainExp: 12 };
+  assert.equal(applyFeedPet(room(), a, params, rules).ok, false);
+  const result = applyFeedPet(room(), a, { ...params, expectedCost: 30 }, rules);
+  assert.ok(result.ok);
+  assert.equal(result.gainedExp, 24);
+  assert.equal(result.pet.coins, 470);
 });
 
 test('a grouped feed shows the actual debits alongside just one collected reward', t => {

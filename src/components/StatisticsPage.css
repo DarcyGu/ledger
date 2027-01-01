@@ -1,17 +1,14 @@
 .stats-page {
   width: min(100%, 1024px);
   margin: 0 auto;
-  padding: 6px 14px 16px;
+  padding: 0 14px;
   font-variant-numeric: tabular-nums;
 }
 .stats-page button { cursor: pointer; transition: background-color .16s, color .16s; }
 .stats-page button:disabled { cursor: default; opacity: .35; }
 .stats-page button:active:not(:disabled) { opacity: .65; }
 .stats-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.stats-page h1 { font-size: 23px; font-weight: 700; letter-spacing: -.04em; }
 .stats-page h2 { font-size: 16px; font-weight: 650; }
-.stats-heading { padding-inline: 4px 2px; }
-.stats-heading h1 { flex-shrink: 0; }
 .stats-segment {
   position: relative;
   display: flex;
@@ -48,13 +45,23 @@
   font-weight: 500;
   transition: none;
 }
-.stats-heading .stats-segment button { min-width: 52px; flex-shrink: 1; }
 .stats-segment button[aria-pressed=true] {
   color: var(--color-accent);
   font-weight: 650;
 }
-.stats-controls { margin: 11px 0 12px; flex-wrap: wrap; }
-.stats-period { display: flex; align-items: center; margin-inline: -7px; }
+.stats-page .ledger-heading:has(.stats-segment) { padding-left: 0; }
+.stats-page .ledger-heading .stats-segment { flex: 1; max-width: 260px; margin-right: auto; }
+.stats-controls { max-width: 440px; margin-bottom: 12px; }
+.stats-page :is(.ledger-heading, .stats-controls) .stats-segment button {
+  flex: 1 1 0;
+  max-width: none;
+  min-height: 32px;
+  min-width: 0;
+  padding-inline: 2px;
+  font-size: 14px;
+}
+.stats-page :is(.ledger-heading, .stats-controls) .stats-segment button:last-child { min-width: 3.6em; }
+.stats-period { display: flex; align-items: center; margin-left: -9px; }
 .stats-period button {
   display: flex;
   align-items: center;
@@ -66,7 +73,6 @@
 }
 .stats-period button:nth-child(2) { font-size: 14px; font-weight: 600; color: var(--color-ink); }
 .stats-period button:nth-child(2):has(svg) { font-size: 12px; }
-.stats-controls .stats-segment { margin-left: auto; }
 .stats-grid { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 12px; }
 .stats-card, .stats-sheet-inner {
   color: var(--color-ink);
@@ -77,12 +83,13 @@
 .stats-card { padding: 18px 19px; }
 .stats-card small, .stats-sheet small { color: var(--color-muted); font-size: 12px; font-weight: 400; }
 .stats-card strong { font-weight: 600; }
-:is(.stats-card, .list-search) .stats-segment { background: var(--color-canvas); color: var(--color-muted); border-radius: 10px; }
+:is(.stats-card, .list-search) .stats-segment { background: var(--color-canvas); border-radius: 10px; }
 :is(.stats-card, .list-search) .stats-segment button { font-size: 12px; min-height: 26px; padding-inline: 11px; border-radius: 7px; }
+.list-search .stats-segment button { max-width: none; padding-inline: clamp(6px, 10vw - 26px, 11px); }
 :is(.stats-card, .list-search) .stats-segment::before { border-radius: 7px; }
 .stats-overview { padding-block: 12px 6px; }
-.stats-total-label { display: flex; align-items: baseline; gap: 9px; font-weight: 500; color: var(--color-secondary); }
-.stats-total-label button, .stats-link, .stats-expand {
+.stats-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.stats-total button, .stats-link, .stats-expand {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -91,7 +98,7 @@
   font-weight: 550;
   min-height: 36px;
 }
-.stats-link { margin-right: -4px; }
+.stats-link { margin-right: -4px; white-space: nowrap; }
 .stats-amount {
   font-size: clamp(30px, 9.1vw, 41px);
   font-weight: 670;
@@ -246,15 +253,12 @@
   .stats-plot { height: 182px; }
   .stats-grid .stats-records { grid-column: 2; }
 }
-@media (max-width: 389px) {
-  .stats-controls { gap: 4px; }
-  .stats-controls .stats-segment button { min-width: 30px; padding-inline: 6px; }
+@media (max-width: 374px) {
   .stats-period button { min-width: 28px; }
   .stats-period button:nth-child(2) svg { display: none; }
 }
 @media (max-width: 369px) {
   .stats-card { padding-inline: 14px; }
-  .stats-heading .stats-segment button { min-width: 45px; max-width: 72px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .stats-segment::before {

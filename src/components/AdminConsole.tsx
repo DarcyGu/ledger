@@ -885,7 +885,7 @@ export const AdminConsole: React.FC = () => {
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold">数值参数</h2>
-                    <p className="text-xs text-muted mt-1">调整投喂消耗、经验曲线和每日预算范围。</p>
+                    <p className="text-xs text-muted mt-1">鸡肉冻干和三文鱼的金币与经验分别按猫粮的 1.5 倍和 2 倍计算，四舍五入取整。</p>
                   </div>
                   <button
                     type="button"
@@ -899,8 +899,8 @@ export const AdminConsole: React.FC = () => {
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 tabular-nums">
                   {([
-                    ['feedCostCoins', '单次投喂金币'],
-                    ['feedGainExp', '单次投喂经验'],
+                    ['feedCostCoins', '每份猫粮金币'],
+                    ['feedGainExp', '每份猫粮经验'],
                     ['expPerLevel', '1级所需经验'],
                     ['expIncrementPerLevel', '每级递增经验'],
                     ['minDailyBudgetCny', '最低每日预算(¥)'],

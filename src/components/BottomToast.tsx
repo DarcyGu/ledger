@@ -32,6 +32,7 @@ export function ToastSlot({ children }: { children: ReactNode }) {
 interface ToastMessage {
   message: string;
   error?: boolean;
+  textOnly?: boolean;
 }
 
 interface BottomToastProps extends ToastMessage {
@@ -39,7 +40,7 @@ interface BottomToastProps extends ToastMessage {
   truncate?: boolean;
 }
 
-export function BottomToast({ message, error, onUndo, truncate }: BottomToastProps) {
+export function BottomToast({ message, error, textOnly, onUndo, truncate }: BottomToastProps) {
   const Icon = error ? CircleAlert : CheckCircle2;
   const messageClass = onUndo
     ? 'truncate max-w-[200px] sm:max-w-xs'
@@ -52,7 +53,7 @@ export function BottomToast({ message, error, onUndo, truncate }: BottomToastPro
         role={error ? 'alert' : 'status'}
         className={`flex max-w-full items-center rounded-2xl bg-raised border border-line text-ink text-xs sm:text-sm shadow-xl px-4 py-3 ${onUndo ? 'gap-3' : 'gap-2.5'}`}
       >
-        {!onUndo && (
+        {!onUndo && !textOnly && (
           <Icon aria-hidden="true" className={`w-4 h-4 shrink-0 ${error ? 'text-danger' : 'text-accent'}`} />
         )}
         <span className={messageClass}>{message}</span>
@@ -73,7 +74,9 @@ export function BottomToast({ message, error, onUndo, truncate }: BottomToastPro
 
 export function useToast(successDuration = 3500) {
   const [notice, setNotice] = useState<ToastMessage | null>(null);
-  const showSuccess = useCallback((message: string) => setNotice({ message }), []);
+  const showSuccess = useCallback((message: string, options?: { textOnly?: boolean }) => {
+    setNotice({ message, textOnly: options?.textOnly });
+  }, []);
   const showError = useCallback((message: string) => setNotice({ message, error: true }), []);
   const clearToast = useCallback(() => setNotice(null), []);
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Expense, PartnerInfo } from '../types/expense';
 import { addDaysToKey, formatChineseFullDate, formatChineseShortDate, parseDateKey } from '../utils/date';
@@ -11,6 +11,7 @@ import { StatisticsSegment } from './StatisticsSegment';
 import { StatisticsSheet } from './StatisticsSheet';
 
 interface PageProps {
+  accountButton?: ReactNode;
   expenses: Expense[];
   pending: boolean;
   today: string;
@@ -226,7 +227,7 @@ function PairCoverage({ stats, partnerName }: { stats: Stats; partnerName: strin
   );
 }
 
-export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerChange, period, onPeriodChange, partner }: PageProps) {
+export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerChange, period, onPeriodChange, partner, accountButton }: PageProps) {
   const partnerName = partner?.nickname || partner?.username || '搭档';
   const [picking, setPicking] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -253,45 +254,55 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
     onPeriodChange(next);
     setPicking(false);
   };
+  const periodControl = (
+    <StatisticsSegment label="统计周期" value={period.mode} options={periodOptions}
+      onChange={mode => mode === 'custom' ? setPicking(true) : onPeriodChange({ mode })} />
+  );
+  const periodNavigation = (
+    <div className="stats-period">
+      <button aria-label="上一时段" disabled={!canGoBack}
+        onClick={() => navigate(-1)}><ChevronLeft size={18} /></button>
+      <button aria-label={'选择时间段，' + pickerLabel} aria-haspopup="dialog" onClick={() => setPicking(true)}>
+        {period.mode === 'custom' || period.mode === 'week' ? <CalendarDays size={15} /> : null}
+        <span>{label}</span>
+      </button>
+      <button aria-label="下一时段" disabled={!canGoForward}
+        onClick={() => navigate(1)}><ChevronRight size={18} /></button>
+    </div>
+  );
 
   return (
-    <div className="stats-page" aria-busy={pending}>
-      <div className="stats-between stats-heading">
-        <h1>支出统计</h1>
-        {partner && <StatisticsSegment label="统计对象" value={owner} onChange={onOwnerChange}
-          options={[['mine', '我的'], ['partner', partnerName], ['both', '双人']]} />}
-      </div>
-      <div className="stats-between stats-controls">
-        <div className="stats-period">
-          <button aria-label="上一时段" disabled={!canGoBack}
-            onClick={() => navigate(-1)}><ChevronLeft size={18} /></button>
-          <button aria-label={'选择时间段，' + pickerLabel} onClick={() => setPicking(true)}>
-            {period.mode === 'custom' || period.mode === 'week' ? <CalendarDays size={15} /> : null}
-            <span>{label}</span>
-          </button>
-          <button aria-label="下一时段" disabled={!canGoForward}
-            onClick={() => navigate(1)}><ChevronRight size={18} /></button>
+    <section className="stats-page" aria-label="支出统计" aria-busy={pending}>
+      <header className="ledger-heading">
+        {partner ? (
+          <StatisticsSegment variant="tabs" label="统计对象" value={owner} onChange={onOwnerChange}
+            options={[['mine', '我的'], ['partner', partnerName, '搭档'], ['both', '双人']]} />
+        ) : periodControl}
+        {accountButton}
+      </header>
+      {partner && <div className="stats-controls">{periodControl}</div>}
+      {pending ? (
+        <div className="stats-card stats-overview">
+          {periodNavigation}
+          <p role="status" className="stats-empty">正在同步账本…</p>
         </div>
-        <StatisticsSegment label="统计周期" value={period.mode} options={periodOptions}
-          onChange={mode => mode === 'custom' ? setPicking(true) : onPeriodChange({ mode })} />
-      </div>
-      {pending ? <p role="status" className="stats-empty">正在同步账本…</p> : (
+      ) : (
         <div className="stats-grid">
-          <section className="stats-card stats-overview">
+          <section className="stats-card stats-overview" aria-label="总支出">
             <div className="stats-between">
-              <div className="stats-total-label">
-                总支出
-                {partial && <small>截至 {formatChineseShortDate(today)}</small>}
-                {!current && <button onClick={() => onPeriodChange({ mode: period.mode === 'custom' ? 'month' : period.mode })}>
-                  回到本{period.mode === 'custom' ? '月' : modes[period.mode]}
-                </button>}
-              </div>
+              {periodNavigation}
               {hasRows && <button className="stats-link" onClick={() => setDetail({ type: 'all' })}>
                 全部明细<ChevronRight size={14} />
               </button>}
             </div>
-            <div className={major[0].length > 8 ? 'stats-amount long' : 'stats-amount'}>
-              <span>¥</span>{major[0]}<span>.{major[1]}</span>
+            <div className="stats-total">
+              <div className={major[0].length > 8 ? 'stats-amount long' : 'stats-amount'}>
+                <span>¥</span>{major[0]}<span>.{major[1]}</span>
+              </div>
+              {partial && <small>截至 {formatChineseShortDate(today)}</small>}
+              {!current && <button onClick={() => onPeriodChange({ mode: period.mode === 'custom' ? 'month' : period.mode })}>
+                回到本{period.mode === 'custom' ? '月' : modes[period.mode]}
+              </button>}
             </div>
             <Comparison stats={stats} mode={period.mode} partial={partial} />
             <div className="stats-metrics">
@@ -344,6 +355,6 @@ export function StatisticsPage({ expenses, pending, today, rate, owner, onOwnerC
       )}
       {picking && <DatePicker today={today} range={range} onApply={onApply} onClose={() => setPicking(false)} />}
       {detail && <Details detail={detail} rows={rows} partner={partner} onClose={() => setDetail(null)} />}
-    </div>
+    </section>
   );
 }
